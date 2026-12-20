@@ -6,6 +6,7 @@
 
 using namespace vioavr::core;
 
+namespace {
 struct MockPeripheral : public IoPeripheral {
     u8 vec;
     bool pending = false;
@@ -25,6 +26,7 @@ struct MockPeripheral : public IoPeripheral {
     void tick(u64) noexcept override {}
     std::span<const AddressRange> mapped_ranges() const noexcept override { return {}; }
 };
+} // namespace
 
 TEST_CASE("MemoryBus - CPUINT Arbitration") {
     MemoryBus bus(devices::atmega4809);
