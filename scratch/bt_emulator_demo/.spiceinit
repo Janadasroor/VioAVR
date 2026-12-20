@@ -1,2 +1,0 @@
-* Load digital code models (d_cosim, dac_bridge, adc_bridge)
-codemodel ../../../VioMATRIXC/release/src/xspice/icm/digital/digital.cm

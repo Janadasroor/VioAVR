@@ -514,7 +514,7 @@ static constexpr DocEntry DOCS[] = {
         "  2. tools/gen_device_descriptor.py (3500 loc) parses ATDF, emits\n"
         "     C++20 constexpr DeviceDescriptor headers\n"
         "  3. Two code paths: generate() for classic/AVR8X, generate_xmega()\n"
-        "  4. Alternative: scripts/gen_device.py via JSON metadata export\n"
+        "  4. Alternative: tools/scripts/gen_device.py via JSON metadata export\n"
         "  5. Registration: manual in src/core/device_catalog.cpp (linear search)\n"
         "\n"
         "Descriptor struct fields (include/vioavr/core/device.hpp:1350-1608):\n"

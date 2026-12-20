@@ -1,0 +1,190 @@
+name: Release
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  linux:
+    name: Package (Linux x86_64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Microchip DFP packs
+        uses: actions/cache@v4
+        with:
+          path: avr-pack/
+          key: dfp-linux-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-release-linux-${{ github.sha }}
+          restore-keys: ccache-release-linux-
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build ccache \
+            gcc-avr avr-libc binutils-avr \
+            python3
+
+      - name: Configure & Build
+        run: |
+          cmake --preset ci-release
+          cmake --build --preset ci-release
+
+      - name: Test
+        run: ctest --preset ci-release
+
+      - name: Install & Archive
+        run: |
+          VERSION="${GITHUB_REF_NAME//\//-}"
+          PKG_DIR="vioavr-${VERSION}-linux-x86_64"
+          cmake --install build --prefix "${PKG_DIR}"
+          tar -czf "${PKG_DIR}.tar.gz" "${PKG_DIR}/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vioavr-linux-x64
+          path: vioavr-*-linux-x86_64.tar.gz
+
+  macos:
+    name: Package (macOS arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Microchip DFP packs
+        uses: actions/cache@v4
+        with:
+          path: avr-pack/
+          key: dfp-macos-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-release-macos-${{ github.sha }}
+          restore-keys: ccache-release-macos-
+
+      - name: Install dependencies
+        run: |
+          brew update
+          brew install ninja ccache
+          brew install avr-gcc 2>/dev/null || true
+
+      - name: Configure & Build
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          cmake --preset ci-release
+          cmake --build --preset ci-release
+
+      - name: Test
+        run: ctest --preset ci-release
+
+      - name: Install & Archive
+        run: |
+          VERSION="${GITHUB_REF_NAME//\//-}"
+          PKG_DIR="vioavr-${VERSION}-macos-arm64"
+          cmake --install build --prefix "${PKG_DIR}"
+          tar -czf "${PKG_DIR}.tar.gz" "${PKG_DIR}/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vioavr-macos-arm64
+          path: vioavr-*-macos-arm64.tar.gz
+
+  windows:
+    name: Package (Windows x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-avr-gcc
+            mingw-w64-ucrt-x86_64-avr-libc
+            zip
+
+      - name: Cache Microchip DFP packs
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/avr-pack/
+          key: dfp-windows-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Configure & Build
+        run: |
+          cmake --preset ci-release
+          cmake --build --preset ci-release
+
+      - name: Test
+        run: ctest --preset ci-release
+
+      - name: Install, Bundle DLLs & Archive
+        run: |
+          VERSION="${GITHUB_REF_NAME//\//-}"
+          PKG_DIR="vioavr-${VERSION}-windows-x64"
+          cmake --install build --prefix "${PKG_DIR}"
+          bash tools/package_windows.sh "${PKG_DIR}" /ucrt64/bin
+          for exe in $(find "${PKG_DIR}" -name '*.exe'); do
+            echo "== ${exe}"
+            objdump -p "${exe}" | grep "DLL Name" || true
+          done
+          zip -r "${PKG_DIR}.zip" "${PKG_DIR}/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vioavr-windows-x64
+          path: vioavr-*-windows-x64.zip
+
+  publish:
+    name: Create GitHub Release
+    needs: [ linux, macos, windows ]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Generate Checksums
+        run: |
+          sha256sum vioavr-* > checksums.txt
+          {
+            echo "### Release Asset Checksums (SHA-256)"
+            echo '```'
+            cat checksums.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            vioavr-*
+            checksums.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

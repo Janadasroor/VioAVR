@@ -4,12 +4,19 @@
 
 ```text
 VioAVR/
+├── .github/workflows/       # CI, release, coverage, CodeQL, dashboard workflows
 ├── CMakeLists.txt
-├── TODO.md
+├── CMakePresets.json
 ├── apps/
-│   └── vioavr-cli/
+│   ├── vioavr/              # Unified CLI
+│   └── vioavr-bridge-daemon/
+├── cmake/
+├── cosim/                   # NGSpice/XSPICE co-simulation shim & bridge model
+├── dashboard/               # Web dashboard & SHM gateway
 ├── docs/
-│   └── ARCHITECTURE.md
+│   ├── ARCHITECTURE.md
+│   └── accuracy/            # Per-MCU hardware accuracy audit reports
+├── examples/                # Curated circuit/firmware demos & viospice_poc
 ├── include/
 │   └── vioavr/
 │       ├── core/
@@ -17,8 +24,14 @@ VioAVR/
 ├── src/
 │   ├── core/
 │   └── qt/
-└── tests/
-    └── core/
+├── tests/
+│   ├── core/
+│   ├── cosim/
+│   ├── custom_chip/
+│   └── firmware/
+└── tools/
+    ├── oscope/
+    └── scripts/
 ```
 
 ## Build Split
@@ -27,8 +40,8 @@ VioAVR/
   Zero-Qt ISS library. Owns CPU state, Harvard memory model, peripheral abstraction, image loading, and synchronization hooks.
 - `VioAVR::qt`
   Optional Qt6 bridge layer. Adapts core callbacks into signals and later hosts UI-facing synchronization helpers.
-- `vioavr_cli`
-  Minimal non-Qt runner for smoke tests, headless tracing, and batch workflows.
+- `vioavr`
+  Unified non-Qt CLI for running firmware, tracing, interactive debugging, GDB RSP, built-in docs, and benchmarks.
 
 ## Core Design
 

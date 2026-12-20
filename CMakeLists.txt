@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
     VioAVR
-    VERSION 0.2.0
+    VERSION 0.2.6
     DESCRIPTION "Lightweight AVR ISS for ATmega8/328 co-simulation"
     LANGUAGES C CXX
 )
@@ -272,8 +272,6 @@ else()
 endif()
 add_subdirectory(src/core)
 add_subdirectory(apps/vioavr)
-add_subdirectory(apps/vioavr-cli)
-add_subdirectory(apps/viospice-poc)
 add_subdirectory(cosim)
 
 if(VIOAVR_ENABLE_QT)
@@ -281,18 +279,16 @@ if(VIOAVR_ENABLE_QT)
 endif()
 
 find_package(Qt6 QUIET COMPONENTS Core Gui Widgets Charts)
-if(Qt6Charts_FOUND AND Qt6_FOUND)
+if(Qt6Charts_FOUND AND Qt6_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/oscope/CMakeLists.txt")
     add_subdirectory(tools/oscope)
     message(STATUS "vioavr_oscope: enabled (Qt6 Charts found)")
 else()
     message(STATUS "vioavr_oscope: disabled (Qt6 Charts not found)")
 endif()
 
-if(Qt6_FOUND)
+if(Qt6_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/term/CMakeLists.txt")
     add_subdirectory(tools/term)
     message(STATUS "vioavr_term: enabled (Qt6 Widgets found)")
-else()
-    message(STATUS "vioavr_term: disabled (Qt6 not found)")
 endif()
 
 if(VIOAVR_BUILD_TESTS)

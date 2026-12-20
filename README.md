@@ -83,9 +83,12 @@ It delivers **146+ MHz simulation speeds** through a custom lightweight x86-64 D
 git clone https://github.com/Janadasroor/VioAVR.git
 cd VioAVR
 
-# Configure & Build using Ninja
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j$(nproc)
+# Configure & Build using CMake presets (Ninja)
+cmake --preset release
+cmake --build --preset release
+
+# Run tests
+ctest --preset release
 ```
 
 ### 3. Usage Examples
@@ -116,15 +119,19 @@ cmake --build build -j$(nproc)
 
 ## Project Structure
 
-```
-├── include/vioavr/core/     # Public C++20 core API & device descriptors
-├── src/core/                # Simulation engine & x86-64 JIT implementation
+```text
 ├── apps/
-│   └── vioavr/              # Unified CLI tool (run, trace, debug, docs, gdb, bridge)
-├── cosim/                   # NGSpice co-simulation shim & analog bridge models
-├── tests/                   # Core unit tests & mixed-signal co-simulation tests
-├── tools/                   # Microchip ATDF device descriptor auto-generator
-└── avr-pack/                # Official Microchip ATDF device family packs
+│   ├── vioavr/                  # Unified CLI (run, trace, debug, docs, gdb, bridge)
+│   └── vioavr-bridge-daemon/    # POSIX SHM bridge daemon
+├── cmake/                       # CMake package config template
+├── cosim/                       # NGSpice co-simulation shim & analog bridge models
+├── dashboard/                   # Web schematic/waveform dashboard & SHM gateway
+├── docs/                        # Architecture docs & accuracy/ per-MCU audits
+├── examples/                    # Curated circuit/firmware demos & viospice_poc
+├── include/vioavr/              # Public C++20 API & generated device descriptors
+├── src/                         # Core engine, x86-64 JIT, and optional Qt bridge
+├── tests/                       # Doctest suites, custom_chip kit, firmware/, cosim/
+└── tools/                       # ATDF generators, validators, scripts/, oscope/
 ```
 
 ---

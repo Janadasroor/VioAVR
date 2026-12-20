@@ -14,15 +14,9 @@ TEST_CASE("External UART firmware - Hello from ATmega328p (16MHz)") {
     REQUIRE(machine != nullptr);
     machine->reset();
 
-    std::string hex_path = "tests/uart_hello_16mhz.hex";
+    std::string hex_path = std::string(VIOAVR_ROOT_DIR) + "/tests/firmware/uart_hello_16mhz.hex";
     if (!std::filesystem::exists(hex_path)) {
-        hex_path = "../tests/uart_hello_16mhz.hex";
-    }
-    if (!std::filesystem::exists(hex_path)) {
-        hex_path = "../../tests/uart_hello_16mhz.hex";
-    }
-    if (!std::filesystem::exists(hex_path)) {
-        hex_path = "../../../tests/uart_hello_16mhz.hex";
+        hex_path = "tests/firmware/uart_hello_16mhz.hex";
     }
     if (!std::filesystem::exists(hex_path)) {
         hex_path = "build/tests/uart_hello_16mhz.hex";

@@ -1,3 +1,0 @@
-codemodel ../../../VioMATRIXC/release/src/xspice/icm/digital/digital.cm
-codemodel ../../../VioMATRIXC/release/src/xspice/icm/analog/analog.cm
-codemodel ../../build/cosim/avr_adc_bridge.cm

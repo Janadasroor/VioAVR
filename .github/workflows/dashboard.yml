@@ -1,0 +1,40 @@
+name: Dashboard
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'dashboard/**'
+      - '.github/workflows/dashboard.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'dashboard/**'
+      - '.github/workflows/dashboard.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build Dashboard (Vite + Gateway)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install & Build Frontend
+        working-directory: dashboard
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build SHM Gateway Helpers
+        working-directory: dashboard
+        run: npm run build:gateway

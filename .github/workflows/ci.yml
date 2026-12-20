@@ -1,0 +1,232 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  hygiene:
+    name: Repository Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check collisions and tracked binaries
+        run: python3 tools/scripts/check_repo_hygiene.py
+
+  linux:
+    name: Linux (${{ matrix.compiler }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - compiler: gcc
+            cc: gcc
+            cxx: g++
+          - compiler: clang
+            cc: clang
+            cxx: clang++
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Microchip DFP packs
+        uses: actions/cache@v4
+        with:
+          path: avr-pack/
+          key: dfp-linux-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-linux-${{ matrix.compiler }}-${{ github.sha }}
+          restore-keys: ccache-linux-${{ matrix.compiler }}-
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build ccache \
+            gcc-avr avr-libc binutils-avr \
+            python3 \
+            ${{ matrix.compiler == 'clang' && 'clang' || '' }}
+
+      - name: Configure
+        run: cmake --preset ci-release
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+
+      - name: Build
+        run: |
+          ccache -z
+          cmake --build --preset ci-release
+          ccache -s
+
+      - name: Test
+        run: ctest --preset ci-release
+
+      - name: Verify SDK install & find_package(VioAVR)
+        if: matrix.compiler == 'gcc'
+        run: |
+          cmake --install build --prefix "${PWD}/sdk-prefix"
+          mkdir -p consumer/build
+          cat > consumer/CMakeLists.txt << 'EOF'
+          cmake_minimum_required(VERSION 3.25)
+          project(vioavr_consumer LANGUAGES CXX)
+          find_package(VioAVR REQUIRED)
+          add_executable(consumer main.cpp)
+          target_link_libraries(consumer PRIVATE VioAVR::core)
+          EOF
+          cat > consumer/main.cpp << 'EOF'
+          #include "vioavr/core/device_catalog.hpp"
+          int main() {
+              return vioavr::core::DeviceCatalog::find("atmega328p") ? 0 : 1;
+          }
+          EOF
+          cmake -S consumer -B consumer/build -G Ninja -DCMAKE_PREFIX_PATH="${PWD}/sdk-prefix"
+          cmake --build consumer/build
+          ./consumer/build/consumer
+
+  macos:
+    name: macOS (AppleClang)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Microchip DFP packs
+        uses: actions/cache@v4
+        with:
+          path: avr-pack/
+          key: dfp-macos-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-macos-${{ github.sha }}
+          restore-keys: ccache-macos-
+
+      - name: Install dependencies
+        run: |
+          brew update
+          brew install ninja ccache
+          brew install avr-gcc 2>/dev/null || true
+
+      - name: Configure
+        run: cmake --preset ci-release
+        env:
+          CC: clang
+          CXX: clang++
+
+      - name: Build
+        run: |
+          ccache -z
+          cmake --build --preset ci-release
+          ccache -s
+
+      - name: Test
+        run: ctest --preset ci-release
+
+  windows:
+    name: Windows (MSYS2 UCRT64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-avr-gcc
+            mingw-w64-ucrt-x86_64-avr-libc
+            zip
+
+      - name: Cache Microchip DFP packs
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/avr-pack/
+          key: dfp-windows-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Configure
+        run: cmake --preset ci-release
+
+      - name: Build
+        run: cmake --build --preset ci-release
+
+      - name: Test
+        run: ctest --preset ci-release
+
+      - name: Install & Verify Self-Contained Package
+        run: |
+          VERSION="${GITHUB_REF_NAME//\//-}"
+          PKG_DIR="vioavr-${VERSION}-windows-x64"
+          cmake --install build --prefix "${PKG_DIR}"
+          bash tools/package_windows.sh "${PKG_DIR}" /ucrt64/bin
+          for exe in $(find "${PKG_DIR}" -name '*.exe'); do
+            echo "== ${exe}"
+            objdump -p "${exe}" | grep "DLL Name" || true
+          done
+
+  sanitizers:
+    name: ASan + UBSan (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Microchip DFP packs
+        uses: actions/cache@v4
+        with:
+          path: avr-pack/
+          key: dfp-linux-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-asan-${{ github.sha }}
+          restore-keys: ccache-asan-
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build ccache \
+            gcc-avr avr-libc binutils-avr \
+            python3
+
+      - name: Configure
+        run: cmake --preset ci-asan
+
+      - name: Build
+        run: |
+          ccache -z
+          cmake --build --preset ci-asan
+          ccache -s
+
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --preset ci-asan

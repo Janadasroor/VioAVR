@@ -1,134 +1,82 @@
 # Build artifacts
 build/
+build-*/
+build_release/
 bin/
 out/
 *.o
 *.a
 *.so
 *.dylib
+*.dll
 *.exe
+*.cm
+*.elf
 
-# Tooling and Caches
+# Tooling and caches
 .cache/
+.ccache/
 .clangd/
 compile_commands.json
 .ninja_deps
 .ninja_log
 CMakeCache.txt
 CMakeFiles/
+Testing/
 
-# IDEs
+# IDEs & OS
 .vscode/
 .idea/
 *.swp
 *.swo
 .project
 .settings/
+.DS_Store
 
 # Python
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
-GEMINI.md
-QWEN.md
+
+# Local logs, traces, and profiling outputs
+*.log
+*.vcd
+gmon.out
 full_out.txt
 *_log.txt
 *_out.txt
 *_compare.txt
 *_trace.txt
-*.log
-# Project specific
-docs/datasheets/
-/tmp/
-TODO_AVR_ACCURACY_ROADMAP.md
-TODO.md
-todo/
-
-# Device family packs (fetched at build time)
-/avr-pack/
-
+*_output_*.txt
 tests/programs/*.csv
+
+# Local notes & scratch directories
+scratch/
 tmp/
-# avr-libc
-avr-libc/
-
-# VCD trace files
-*.vcd
-
-# Testing artifacts
-Testing/
-build_release/
-
-# Debug artifacts
+/tmp/
 debug/
-
-# Scratch build artifacts
-scratch/cmpp_build/
-scratch/check_shm
-scratch/check_shm.cpp
-scratch/test_dlopen
-scratch/test_dlopen.c
-scratch/view_shm
-scratch/view_shm.cpp
-scratch/test_shm.py
+todo/
 TODO.md
 *_TODO.md
+TODO_AVR_ACCURACY_ROADMAP.md
 AGENTS.md
 AGENT.md
+GEMINI.md
+QWEN.md
 
-*_output_*.txt
-
-# Debug artifacts
-*.vcd
+# External / fetched dependencies
+/avr-pack/
+avr-libc/
 external_projects/
+docs/datasheets/
 
-# Profiling artifacts
-gmon.out
+# Runtime co-simulation artifacts
+.spiceinit
+**/.spiceinit
+examples/**/*_sim
+examples/**/*.lst
 
-# ngspice build artifacts (VioMATRIXC source in workspace)
-/Makefile
-/config.status
-/libtool
-/man/
-/ngspice.pc
-/tests/Makefile
-/tests/bsim*/
-/tests/filters/
-/tests/general/
-/tests/hfet/
-/tests/hicum2/
-/tests/hisim/
-/tests/hisimhv1/
-/tests/hisimhv2/
-/tests/jfet/
-/tests/mes/
-/tests/mesa/
-/tests/mos6/
-/tests/polezero/
-/tests/regression/
-/tests/resistance/
-/tests/sensitivity/
-/tests/transient/
-/tests/transmission/
-/tests/vbic/
-/tests/xspice/
-/tools/term/
-/src/Makefile
-/src/ciderlib/
-/src/frontend/
-/src/include/
-/src/maths/
-/src/misc/
-/src/osdi/
-/src/spicelib/
-/src/xspice/
-
-# Scratch demo build artifacts (not source)
-scratch/**/*.elf
-scratch/**/*.o
-# written by the co-simulation scripts at run time
-scratch/ngspice_device_tests/.spiceinit
-scratch/**/sim_matrix.log
-scratch/**/ngspice.log
-scratch/**/*_sim
+# Dashboard built gateway helpers
+dashboard/gateway/shm_bridge
+dashboard/gateway/shm_reader
