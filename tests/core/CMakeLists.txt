@@ -235,15 +235,18 @@ set(PERIPH_GROUP_2_SRCS
     peripherals/pinmux_fidelity_test.cpp
     peripherals/pll_test.cpp
 )
+set(PERF_TEST_SRCS "")
 if(AVR_FW_AVAILABLE)
     list(APPEND PERIPH_GROUP_2_SRCS
         peripherals/input_pin_fidelity_test.cpp
         peripherals/integration_stress_runner.cpp
         peripherals/math_fidelity_test.cpp
-        peripherals/performance_benchmark_test.cpp
-        peripherals/jit_benchmark_test.cpp
         peripherals/jit_debug.cpp
         peripherals/jit_divergence_test.cpp
+    )
+    list(APPEND PERF_TEST_SRCS
+        peripherals/performance_benchmark_test.cpp
+        peripherals/jit_benchmark_test.cpp
     )
 endif()
 
@@ -295,15 +298,21 @@ set(USB_GROUP_SRCS
     usb/usb_set_address_fidelity_test.cpp
 )
 
-set(VIOSPICE_GROUP_SRCS
+set(VIOSPICE_UNIT_SRCS
     viospice/viospice_timer2_async_test.cpp
     viospice/viospice_all_devices_test.cpp
     viospice/hc05_fidelity_test.cpp
 )
 
+# SHM bridge tests require POSIX shared memory (shm_open)
+if(HAVE_SHM_OPEN)
+    list(PREPEND VIOSPICE_UNIT_SRCS viospice/attiny_shm_test.cpp)
+endif()
+
 # Cosimulation tests require VioMATRIXC (ngspice fork) + libavr_cosim.so
+set(COSIM_GROUP_SRCS "")
 if(VIOAVR_BUILD_COSIM)
-    list(APPEND VIOSPICE_GROUP_SRCS
+    set(COSIM_GROUP_SRCS
         viospice/viospice_ngspice_all_devices_test.cpp
         viospice/viospice_attiny_tca_pwm_test.cpp
         viospice/viospice_peripheral_functional_test.cpp
@@ -314,11 +323,6 @@ if(VIOAVR_BUILD_COSIM)
         viospice/viospice_multi_i2c_test.cpp
         viospice/viospice_atmega4809_tca_pwm_test.cpp
     )
-endif()
-
-# SHM bridge tests require POSIX shared memory (shm_open)
-if(HAVE_SHM_OPEN)
-    list(PREPEND VIOSPICE_GROUP_SRCS viospice/attiny_shm_test.cpp)
 endif()
 
 set(ATTINY_GROUP_SRCS
@@ -463,30 +467,51 @@ function(add_doctest_group TARGET_NAME)
     endif()
 endfunction()
 
-# ---- Create group executables (5 CPU groups) ----
-add_doctest_group(vioavr_cpu_group_0 ${CPU_GROUP_0_SRCS})
-add_doctest_group(vioavr_cpu_group_1 ${CPU_GROUP_1_SRCS})
-add_doctest_group(vioavr_cpu_group_2 ${CPU_GROUP_2_SRCS})
-add_doctest_group(vioavr_cpu_group_3 ${CPU_GROUP_3_SRCS})
-add_doctest_group(vioavr_cpu_group_4 ${CPU_GROUP_4_SRCS})
+# ---- Unified doctest executable (1 link instead of 17 + PCH for fast builds) ----
+set(ALL_DOCTEST_SRCS
+    ${CPU_GROUP_0_SRCS}
+    ${CPU_GROUP_1_SRCS}
+    ${CPU_GROUP_2_SRCS}
+    ${CPU_GROUP_3_SRCS}
+    ${CPU_GROUP_4_SRCS}
+    ${AVR8X_GROUP_0_SRCS}
+    ${AVR8X_GROUP_1_SRCS}
+    ${AVR8X_GROUP_2_SRCS}
+    ${PERIPH_GROUP_0_SRCS}
+    ${PERIPH_GROUP_1_SRCS}
+    ${PERIPH_GROUP_2_SRCS}
+    ${PERIPH_GROUP_3_SRCS}
+    ${XMEGA_GROUP_SRCS}
+    ${USB_GROUP_SRCS}
+    ${VIOSPICE_UNIT_SRCS}
+    ${ATTINY_GROUP_SRCS}
+    ${CAN_GROUP_SRCS}
+)
+add_doctest_group(vioavr_tests ${ALL_DOCTEST_SRCS})
+target_precompile_headers(vioavr_tests PRIVATE
+    "doctest.h"
+    <vector>
+    <string>
+    <cstdint>
+    <vioavr/core/device.hpp>
+    <vioavr/core/memory_bus.hpp>
+    <vioavr/core/avr_cpu.hpp>
+    <vioavr/core/machine.hpp>
+    <vioavr/core/device_catalog.hpp>
+)
+set_source_files_properties(_group_main.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 
-# ---- 3 AVR8X groups ----
-add_doctest_group(vioavr_avr8x_group_0 ${AVR8X_GROUP_0_SRCS})
-add_doctest_group(vioavr_avr8x_group_1 ${AVR8X_GROUP_1_SRCS})
-add_doctest_group(vioavr_avr8x_group_2 ${AVR8X_GROUP_2_SRCS})
+# ---- Optional benchmark/stress suite (labeled "slow" so `ctest -LE slow` stays instant) ----
+if(PERF_TEST_SRCS)
+    add_doctest_group(vioavr_perf_tests ${PERF_TEST_SRCS})
+    set_tests_properties(vioavr_perf_tests PROPERTIES LABELS "slow")
+endif()
 
-# ---- 4 Peripherals groups ----
-add_doctest_group(vioavr_periph_group_0 ${PERIPH_GROUP_0_SRCS})
-add_doctest_group(vioavr_periph_group_1 ${PERIPH_GROUP_1_SRCS})
-add_doctest_group(vioavr_periph_group_2 ${PERIPH_GROUP_2_SRCS})
-add_doctest_group(vioavr_periph_group_3 ${PERIPH_GROUP_3_SRCS})
-
-# ---- Smaller groups ----
-add_doctest_group(vioavr_xmega_group ${XMEGA_GROUP_SRCS})
-add_doctest_group(vioavr_usb_group ${USB_GROUP_SRCS})
-add_doctest_group(vioavr_viospice_group ${VIOSPICE_GROUP_SRCS})
-add_doctest_group(vioavr_attiny_group ${ATTINY_GROUP_SRCS})
-add_doctest_group(vioavr_can_group ${CAN_GROUP_SRCS})
+# ---- Optional ngspice co-simulation group ----
+if(COSIM_GROUP_SRCS)
+    add_doctest_group(vioavr_cosim_group ${COSIM_GROUP_SRCS})
+    set_tests_properties(vioavr_cosim_group PROPERTIES LABELS "cosim")
+endif()
 
 # ---- Standalone non-doctest tests ----
 foreach(src ${NON_DOCTEST_TESTS})
