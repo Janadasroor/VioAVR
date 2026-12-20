@@ -73,7 +73,7 @@ if(AVR_GCC AND AVR_OBJCOPY)
         add_custom_target(${name}_hex ALL DEPENDS ${hex_file})
     endfunction()
 
-    file(GLOB C_TEST_SOURCES "*.c" "firmware/*.c")
+    file(GLOB C_TEST_SOURCES "firmware/*.c")
     foreach(source IN LISTS C_TEST_SOURCES)
         get_filename_component(name ${source} NAME_WE)
         add_avr_test(${name} ${source})

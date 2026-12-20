@@ -349,7 +349,7 @@ void MainWindow::scanCirFiles()
     m_cirList->clear();
     m_logList->clear();
 
-    QDir scratchDir(QStringLiteral(VIOAVR_ROOT_DIR) + "/scratch");
+    QDir scratchDir(QStringLiteral(VIOAVR_ROOT_DIR) + "/examples");
     if (!scratchDir.exists()) return;
 
     for (const QFileInfo &info : scratchDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
@@ -424,7 +424,7 @@ void MainWindow::onRunSimulation()
         if (!path.isEmpty())
             runNgspiceFor(path);
     } else {
-        QMessageBox::information(this, "No Circuits", "No circuit files found in scratch/");
+        QMessageBox::information(this, "No Circuits", "No circuit files found in examples/");
     }
 }
 

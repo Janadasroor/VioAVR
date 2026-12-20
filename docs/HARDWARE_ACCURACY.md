@@ -30,33 +30,33 @@ This document defines the requirements and process for ensuring that VioAVR simu
 
 The following scripts are provided to automate the accuracy audit:
 
-### 1. `scripts/atdf_export.py`
+### 1. `tools/scripts/atdf_export.py`
 Exports all hardware metadata from an ATDF file to a structured JSON.
 ```bash
-./scripts/atdf_export.py --mcu ATmega328P
+./tools/scripts/atdf_export.py --mcu ATmega328P
 ```
 
-### 2. `scripts/gen_audit_md.py`
+### 2. `tools/scripts/gen_audit_md.py`
 Generates a comprehensive Markdown audit checklist from the exported JSON metadata.
 ```bash
-python3 scripts/gen_audit_md.py --mcu ATmega328P --meta ATmega328P_metadata.json
+python3 tools/scripts/gen_audit_md.py --mcu ATmega328P --meta ATmega328P_metadata.json
 ```
 
-### 3. `scripts/re-audit.sh`
+### 3. `tools/scripts/re-audit.sh`
 A convenience script to export and generate a new audit report in one step.
 ```bash
-./scripts/re-audit.sh ATmega328P
+./tools/scripts/re-audit.sh ATmega328P
 ```
 
 ## Accuracy Workflow for New Chips
 
 When adding support for a new AVR chip (e.g., `ATmega2560`):
 
-1.  **Metadata Extraction**: Run `./scripts/atdf_export.py --mcu ATmega2560`.
-2.  **Generate Audit**: Run `python3 scripts/gen_audit_md.py --mcu ATmega2560 --meta ATmega2560_metadata.json`.
+1.  **Metadata Extraction**: Run `./tools/scripts/atdf_export.py --mcu ATmega2560`.
+2.  **Generate Audit**: Run `python3 tools/scripts/gen_audit_md.py --mcu ATmega2560 --meta ATmega2560_metadata.json`.
 3.  **Core Implementation**:
-    - Use `scripts/gen_device.py` to generate the initial C++ `DeviceDescriptor`.
-    - Manually verify against `docs/ACCURACY_ATmega2560.md`.
+    - Use `tools/scripts/gen_device.py` to generate the initial C++ `DeviceDescriptor`.
+    - Manually verify against `docs/accuracy/ACCURACY_ATmega2560.md`.
 4.  **Peripheral Validation**:
     - For each peripheral (Timer, UART, etc.), ensure bitmasks in `src/core/` match the audit file.
     - Check that `initval` in ATDF matches the `reset()` state in C++.

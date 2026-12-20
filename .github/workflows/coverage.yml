@@ -1,0 +1,64 @@
+name: Coverage
+
+on:
+  push:
+    branches: [ main, master ]
+  schedule:
+    - cron: '0 3 * * 0' # Every Sunday at 03:00 UTC
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+
+jobs:
+  coverage:
+    name: Code Coverage (Linux Debug)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Microchip DFP packs
+        uses: actions/cache@v4
+        with:
+          path: avr-pack/
+          key: dfp-linux-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build gcc-avr avr-libc binutils-avr \
+            python3 lcov
+
+      - name: Configure & Build
+        run: |
+          cmake -B build-cov -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DVIOAVR_ENABLE_COVERAGE=ON \
+            -DVIOAVR_USE_NATIVE_ARCH=OFF \
+            -DVIOAVR_ALLOW_ANY_GENERATOR=ON \
+            -DVIOAVR_BUILD_COSIM=OFF
+          cmake --build build-cov
+
+      - name: Run Tests & Generate Coverage
+        run: |
+          ctest --test-dir build-cov --output-on-failure -j4
+          lcov --directory build-cov --capture --output-file coverage.info
+          lcov --remove coverage.info \
+            '/usr/*' '*/tests/*' '*/avr-pack/*' \
+            --output-file coverage.info
+          {
+            echo "### Code Coverage Summary"
+            echo '```'
+            lcov --summary coverage.info
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: code-coverage-report
+          path: coverage.info

@@ -18,8 +18,8 @@
         },
         {
             "name": "debug",
-            "displayName": "Debug (Ninja, ccache, unity build)",
-            "description": "Debug build with tests and sanitisers",
+            "displayName": "Debug (Ninja, ccache, sanitizers)",
+            "description": "Debug build with tests, sanitizers, and warnings as errors",
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build/debug",
             "cacheVariables": {
@@ -31,13 +31,28 @@
         },
         {
             "name": "ci-release",
-            "displayName": "Release (CI — no native arch, any generator)",
-            "description": "CI build — portable, no cosim, no -march=native",
+            "displayName": "Release (CI — portable, no native arch)",
+            "description": "CI build — portable Release without -march=native or ngspice cosim",
             "generator": "Ninja",
             "binaryDir": "${sourceDir}/build",
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
                 "VIOAVR_BUILD_TESTS": "ON",
+                "VIOAVR_USE_NATIVE_ARCH": "OFF",
+                "VIOAVR_ALLOW_ANY_GENERATOR": "ON",
+                "VIOAVR_BUILD_COSIM": "OFF"
+            }
+        },
+        {
+            "name": "ci-asan",
+            "displayName": "Debug ASan/UBSan (CI)",
+            "description": "CI Debug build with AddressSanitizer and UndefinedBehaviorSanitizer",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-asan",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "VIOAVR_BUILD_TESTS": "ON",
+                "VIOAVR_ENABLE_SANITIZERS": "ON",
                 "VIOAVR_USE_NATIVE_ARCH": "OFF",
                 "VIOAVR_ALLOW_ANY_GENERATOR": "ON",
                 "VIOAVR_BUILD_COSIM": "OFF"
@@ -48,14 +63,22 @@
         {
             "name": "release",
             "configurePreset": "release",
-            "jobs": 8,
             "description": "Build all targets (Release)"
         },
         {
             "name": "debug",
             "configurePreset": "debug",
-            "jobs": 8,
             "description": "Build all targets (Debug)"
+        },
+        {
+            "name": "ci-release",
+            "configurePreset": "ci-release",
+            "description": "Build all targets (CI Release)"
+        },
+        {
+            "name": "ci-asan",
+            "configurePreset": "ci-asan",
+            "description": "Build all targets (CI ASan/UBSan)"
         }
     ],
     "testPresets": [
@@ -70,6 +93,30 @@
                 "timeout": 300
             },
             "description": "Run all tests (Release)"
+        },
+        {
+            "name": "ci-release",
+            "configurePreset": "ci-release",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "jobs": 4,
+                "timeout": 300
+            },
+            "description": "Run all tests (CI Release)"
+        },
+        {
+            "name": "ci-asan",
+            "configurePreset": "ci-asan",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "jobs": 4,
+                "timeout": 300
+            },
+            "description": "Run all tests (CI ASan/UBSan)"
         }
     ]
 }

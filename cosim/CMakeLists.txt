@@ -1,4 +1,8 @@
-option(VIOAVR_BUILD_COSIM "Build d_cosim co-simulation shim" ON)
+set(_vioavr_default_cosim OFF)
+if(EXISTS "${PROJECT_SOURCE_DIR}/../VioMATRIXC/src/include/ngspice")
+    set(_vioavr_default_cosim ON)
+endif()
+option(VIOAVR_BUILD_COSIM "Build d_cosim co-simulation shim" ${_vioavr_default_cosim})
 
 if(VIOAVR_BUILD_COSIM)
     set(VioMATRIXC_ROOT "${PROJECT_SOURCE_DIR}/../VioMATRIXC"

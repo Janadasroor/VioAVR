@@ -29,20 +29,21 @@ Ensure you have the following installed on your host system:
 git clone https://github.com/Janadasroor/VioAVR.git
 cd VioAVR
 
-# Configure build with Ninja generator
-cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-
-# Build all targets in parallel
-cmake --build build -j$(nproc)
+# Configure & build with the canonical Ninja preset
+cmake --preset release
+cmake --build --preset release
 ```
 
-### 3. Running Test Suites
+### 3. Running Tests & Hygiene Checks
 
-VioAVR requires 100% test suite pass rates before any pull request can be merged:
+VioAVR requires passing unit tests and repository hygiene checks before any pull request can be merged:
 
 ```bash
-# Run unit tests and co-simulation test suite
-ctest --test-dir build -j$(nproc) --output-on-failure
+# Run unit tests (and co-simulation tests when built with -DVIOAVR_BUILD_COSIM=ON)
+ctest --preset release
+
+# Verify no case-insensitive path collisions or tracked native binaries
+python3 tools/scripts/check_repo_hygiene.py
 ```
 
 ---
