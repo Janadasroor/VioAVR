@@ -86,15 +86,26 @@ void Timer8::reset() noexcept
 
 void Timer8::tick(const u64 elapsed_cycles) noexcept
 {
+    const u8 cs = tccrb_ & desc_.cs_mask;
+    const bool is_async = async_mode_enabled();
+    const bool has_assr = has_async_status_register();
+    const u8 busy_mask = has_assr
+        ? static_cast<u8>(desc_.tcn2ub_mask | desc_.ocr2aub_mask | desc_.ocr2bub_mask | desc_.tcr2aub_mask | desc_.tcr2bub_mask)
+        : 0U;
+
+    if (cs == 0U && !is_async && (assr_ & busy_mask) == 0U) {
+        return;
+    }
+
     if (power_reduction_enabled()) {
         return;
     }
 
-    if (elapsed_cycles > 0U) {
+    if (elapsed_cycles > 0U && (assr_ & busy_mask) != 0U) {
         retire_async_busy(elapsed_cycles);
     }
 
-    if (async_mode_enabled()) {
+    if (is_async) {
         if (!(assr_ & desc_.exclk_mask)) {
             tosc_accumulator_ += elapsed_cycles;
             const u64 tosc_ticks = tosc_accumulator_ / 488;
@@ -106,18 +117,15 @@ void Timer8::tick(const u64 elapsed_cycles) noexcept
         return;
     }
 
-    const u8 cs = tccrb_ & desc_.cs_mask;
-    if (cs == 0) return;
+    if (cs == 0U) return;
 
-
-    const bool is_async_timer = has_async_status_register();
-    if ((!is_async_timer && cs <= 5) || (is_async_timer && cs <= 7)) {
-        static const u16 sync_prescalers[] = {0, 1, 8, 64, 256, 1024};
-        static const u16 async_prescalers[] = {0, 1, 8, 32, 64, 128, 256, 1024};
-        const u16 divisor = is_async_timer ? async_prescalers[cs] : sync_prescalers[cs];
+    if ((!has_assr && cs <= 5) || (has_assr && cs <= 7)) {
+        static constexpr u8 sync_shifts[]  = {0, 0, 3, 6, 8, 10};
+        static constexpr u8 async_shifts[] = {0, 0, 3, 5, 6, 7, 8, 10};
+        const u8 shift = has_assr ? async_shifts[cs] : sync_shifts[cs];
         cycle_accumulator_ += elapsed_cycles;
-        const u64 ticks = cycle_accumulator_ / divisor;
-        cycle_accumulator_ %= divisor;
+        const u64 ticks = cycle_accumulator_ >> shift;
+        cycle_accumulator_ &= (1ULL << shift) - 1ULL;
         if (ticks > 0) perform_ticks(ticks);
     } else {
         // External clock via T pin

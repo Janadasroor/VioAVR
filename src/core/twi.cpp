@@ -79,9 +79,10 @@ void Twi::reset() noexcept
 
 void Twi::tick(const u64 elapsed_cycles) noexcept
 {
+    if (step_cycles_left_ == 0U) return;
     if (power_reduction_enabled()) return;
 
-    if (step_cycles_left_ > 0) {
+    {
         // Clock stretching: while a slave holds SCL low, the master's bit
         // clock freezes (the countdown resumes after the slave releases).
         // Only master-role steps consult the pin; slave steps are self-timed.

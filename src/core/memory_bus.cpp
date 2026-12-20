@@ -227,12 +227,12 @@ void MemoryBus::tick_peripherals(u64 elapsed_cycles, u8 active_domains) noexcept
         } while (gated != 0U);
     }
 
-    if (io_stall_cycles_ > 0U) {
+    if (__builtin_expect(io_stall_cycles_ > 0U, 0)) {
         if (elapsed_cycles >= io_stall_cycles_) io_stall_cycles_ = 0U;
         else io_stall_cycles_ -= static_cast<u32>(elapsed_cycles);
     }
 
-    if (lpm_special_mode_timeout_ > 0U) {
+    if (__builtin_expect(lpm_special_mode_timeout_ > 0U, 0)) {
         if (elapsed_cycles >= lpm_special_mode_timeout_) {
             lpm_special_mode_timeout_ = 0U;
             if (device_.spmcsr_address < data_.size())
@@ -248,29 +248,37 @@ void MemoryBus::tick_peripherals(u64 elapsed_cycles, u8 active_domains) noexcept
 
     for (auto* peripheral : active_ticking_peripherals_) {
         const u64 start = peripheral->last_update_cycle_;
-        if (start < target) {
+        if (__builtin_expect(start < target, 1)) {
             peripheral->last_update_cycle_ = target;
-            const u8 domain_bit = static_cast<u8>(peripheral->clock_domain());
-            if (domain_bit == 0U || (active_domains & domain_bit) != 0U) {
+            if (__builtin_expect(active_domains == 0xFFU, 1)) {
                 peripheral->tick(target - start);
+            } else {
+                const u8 domain_bit = static_cast<u8>(peripheral->clock_domain());
+                if (domain_bit == 0U || (active_domains & domain_bit) != 0U) {
+                    peripheral->tick(target - start);
+                }
             }
         }
     }
 
-    scheduler_.advance_to(target, [this](u64 event_cycle) {
-        for (auto* peripheral : active_ticking_peripherals_) {
-            const u64 start = peripheral->last_update_cycle_;
-            if (start < event_cycle) {
-                peripheral->last_update_cycle_ = event_cycle;
-                const u8 domain_bit = static_cast<u8>(peripheral->clock_domain());
-                if (domain_bit == 0U || (current_active_domains_ & domain_bit) != 0U) {
-                    peripheral->tick(event_cycle - start);
+    if (__builtin_expect(scheduler_.empty() || scheduler_.next_event_cycle() > target, 1)) {
+        scheduler_.set_current_cycle(target);
+    } else {
+        scheduler_.advance_to(target, [this](u64 event_cycle) {
+            for (auto* peripheral : active_ticking_peripherals_) {
+                const u64 start = peripheral->last_update_cycle_;
+                if (start < event_cycle) {
+                    peripheral->last_update_cycle_ = event_cycle;
+                    const u8 domain_bit = static_cast<u8>(peripheral->clock_domain());
+                    if (domain_bit == 0U || (current_active_domains_ & domain_bit) != 0U) {
+                        peripheral->tick(event_cycle - start);
+                    }
                 }
             }
-        }
-    });
+        });
+    }
 
-    if (spm_busy_cycles_left_ > 0U) {
+    if (__builtin_expect(spm_busy_cycles_left_ > 0U, 0)) {
         if (elapsed_cycles >= spm_busy_cycles_left_) {
             spm_busy_cycles_left_ = 0U;
             perform_deferred_nvm_operation();

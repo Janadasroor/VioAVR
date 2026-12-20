@@ -96,6 +96,7 @@ void GpioPort::reset() noexcept
     intflags_ = 0U;
     update_interrupt_state();
     pin_ctrl_.fill(0U);
+    level_irq_mask_ = 0U;
 
     if (pin_mux_) {
         for (u8 i = 0; i < 8; ++i) {
@@ -108,19 +109,23 @@ void GpioPort::reset() noexcept
 void GpioPort::tick(const u64 elapsed_cycles) noexcept
 {
     (void)elapsed_cycles;
-    bool has_analog = false;
-    for (u8 i = 0; i < 8; ++i) {
-        if (has_analog_binding_[i] || has_voltage_input_[i]) { has_analog = true; break; }
+    if ((analog_active_mask_ | level_irq_mask_) == 0U) {
+        return;
     }
-    if (has_analog) sample_levels();
+
+    if (analog_active_mask_ != 0U) {
+        sample_levels();
+    }
 
     // Level-sensitive interrupt retriggering (ISC=0x05: low level)
-    for (u8 i = 0; i < 8; ++i) {
-        u8 isc = pin_ctrl_[i] & 0x07U;
-        if (isc == 0x05U) {
-            bool is_low = (external_levels_ & (1U << i)) == 0U;
-            if (is_low && (intflags_ & (1U << i)) == 0U) {
-                intflags_ |= (1U << i);
+    if (level_irq_mask_ != 0U) {
+        u8 mask = level_irq_mask_;
+        while (mask != 0U) {
+            const u8 i = static_cast<u8>(__builtin_ctz(mask));
+            mask = static_cast<u8>(mask & (mask - 1U));
+            const u8 bit = static_cast<u8>(1U << i);
+            if ((external_levels_ & bit) == 0U && (intflags_ & bit) == 0U) {
+                intflags_ |= bit;
                 update_interrupt_state();
             }
         }
@@ -183,7 +188,11 @@ void GpioPort::write(const u16 address, const u8 value) noexcept
     if (address == desc_.intflags_address) { intflags_ &= static_cast<u8>(~value); update_interrupt_state(); return; }
 
     if (desc_.pin_ctrl_base != 0 && address >= desc_.pin_ctrl_base && address < desc_.pin_ctrl_base + 8) {
-        pin_ctrl_[address - desc_.pin_ctrl_base] = value;
+        const u8 idx = static_cast<u8>(address - desc_.pin_ctrl_base);
+        pin_ctrl_[idx] = value;
+        const u8 bit = static_cast<u8>(1U << idx);
+        if ((value & 0x07U) == 0x05U) level_irq_mask_ |= bit;
+        else level_irq_mask_ &= static_cast<u8>(~bit);
         update_pin_latched();
         return;
     }
@@ -392,6 +401,7 @@ void GpioPort::bind_input_signal(const u8 bit_index, const AnalogSignalBank& ban
         .active = true
     };
     has_analog_binding_[bit_index] = true;
+    analog_active_mask_ |= static_cast<u8>(1U << bit_index);
     if (bus_ != nullptr) {
         bus_->register_ticking_peripheral(*this);
     }
@@ -403,6 +413,7 @@ void GpioPort::set_input_voltage(const u8 bit_index, const double normalized_vol
     if (bit_index >= 8) return;
     pin_voltages_[bit_index] = normalized_voltage;
     has_voltage_input_[bit_index] = true;
+    analog_active_mask_ |= static_cast<u8>(1U << bit_index);
     
     if (bus_ != nullptr) {
         bus_->register_ticking_peripheral(*this);

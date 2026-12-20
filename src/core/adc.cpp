@@ -77,15 +77,13 @@ void Adc::reset() noexcept {
 }
 
 void Adc::tick(u64 elapsed_cycles) noexcept {
+    if (!converting_) return;
     if (power_reduction_enabled()) {
-        if (converting_) {
-            converting_ = false;
-            adcsra_ &= ~desc_.adsc_mask;
-            if (bus_) bus_->scheduler().cancel(adc_callback, this);
-        }
+        converting_ = false;
+        adcsra_ &= ~desc_.adsc_mask;
+        if (bus_) bus_->scheduler().cancel(adc_callback, this);
         return;
     }
-    if (!converting_) return;
 
     if (elapsed_cycles >= cycles_remaining_) {
         cycles_remaining_ = 0;

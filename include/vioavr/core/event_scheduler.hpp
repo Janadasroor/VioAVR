@@ -55,15 +55,14 @@ public:
      * @brief Advance time and process events.
      * @return Cycles until the next event.
      */
-    u64 advance_to(u64 target_cycle, const std::function<void(u64)>& pre_event_hook = nullptr) {
+    template <typename PreEventHook>
+    u64 advance_to(u64 target_cycle, PreEventHook&& pre_event_hook) {
         while (!events_.empty() && events_.front().target_cycle <= target_cycle) {
             ScheduledEvent event = events_.front();
             std::pop_heap(events_.begin(), events_.end(), std::greater<ScheduledEvent>());
             events_.pop_back();
 
-            if (pre_event_hook) {
-                pre_event_hook(event.target_cycle);
-            }
+            pre_event_hook(event.target_cycle);
 
             current_cycle_ = event.target_cycle;
             event.callback(current_cycle_, event.param);
@@ -71,6 +70,23 @@ public:
         current_cycle_ = target_cycle;
         return next_event_delay();
     }
+
+    u64 advance_to(u64 target_cycle) {
+        while (!events_.empty() && events_.front().target_cycle <= target_cycle) {
+            ScheduledEvent event = events_.front();
+            std::pop_heap(events_.begin(), events_.end(), std::greater<ScheduledEvent>());
+            events_.pop_back();
+
+            current_cycle_ = event.target_cycle;
+            event.callback(current_cycle_, event.param);
+        }
+        current_cycle_ = target_cycle;
+        return next_event_delay();
+    }
+
+    [[nodiscard]] bool empty() const noexcept { return events_.empty(); }
+    [[nodiscard]] u64 next_event_cycle() const noexcept { return events_.front().target_cycle; }
+    void set_current_cycle(u64 cycle) noexcept { current_cycle_ = cycle; }
 
     [[nodiscard]] u64 next_event_delay() const {
         if (events_.empty()) return 1000; // Arbitrary large quantum
