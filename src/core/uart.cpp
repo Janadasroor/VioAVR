@@ -331,6 +331,15 @@ void Uart::write(const u16 address, const u8 value) noexcept
                 pin_mux_->release_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart);
             }
         }
+    } else if (desc_.ucsrc_address != 0U && desc_.ucsrc_address == desc_.ubrrh_address &&
+               address == desc_.ucsrc_address) {
+        // Classic AVRs (ATmega8/16/32/162/8515/8535) share one address for UCSRC and UBRRH;
+        // bit 7 (URSEL) selects UCSRC when 1 and UBRRH when 0.
+        if (value & 0x80U) {
+            ucsrc_ = value;
+        } else {
+            ubrrh_ = value & 0x0FU;
+        }
     } else if (address == desc_.ucsrc_address) {
         ucsrc_ = value;
     } else if (address == desc_.ubrrl_address) {

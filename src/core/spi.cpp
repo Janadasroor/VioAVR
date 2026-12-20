@@ -27,10 +27,20 @@ Spi::Spi(std::string_view name, const SpiDescriptor& descriptor, PinMux* pin_mux
     : name_(name), desc_(descriptor), pin_mux_(pin_mux)
 {
     const std::array<u16, 3> addrs = {desc_.spcr_address, desc_.spsr_address, desc_.spdr_address};
-    ranges_[0] = {
-        *std::min_element(addrs.begin(), addrs.end()),
-        *std::max_element(addrs.begin(), addrs.end())
-    };
+    std::vector<u16> sorted;
+    sorted.reserve(addrs.size());
+    for (u16 a : addrs) {
+        if (a != 0U) sorted.push_back(a);
+    }
+    std::sort(sorted.begin(), sorted.end());
+    sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+    for (u16 a : sorted) {
+        if (!ranges_.empty() && a == ranges_.back().end + 1U) {
+            ranges_.back().end = a;
+        } else {
+            ranges_.push_back(AddressRange{a, a});
+        }
+    }
 }
 
 std::string_view Spi::name() const noexcept

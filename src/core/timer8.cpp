@@ -205,19 +205,21 @@ void Timer8::write(const u16 address, const u8 value) noexcept
         tcnt_ = value;
         mark_async_busy(address);
     }
-    else if (address == desc_.ocra_address) {
+    else if (desc_.ocra_address != 0U && address == desc_.ocra_address) {
         ocra_buffer_ = value;
         bool is_pwm = (mode_ != Mode::normal && mode_ != Mode::ctc_ocra);
-        const bool is_stopped = (tccrb_ & 0x07U) == 0U;
+        const u8 cs_mask = desc_.cs_mask ? desc_.cs_mask : 0x07U;
+        const bool is_stopped = (tccrb_ & cs_mask) == 0U;
         if (!is_pwm || is_stopped) {
             ocra_ = value;
         }
         mark_async_busy(address);
     }
-    else if (address == desc_.ocrb_address) {
+    else if (desc_.ocrb_address != 0U && address == desc_.ocrb_address) {
         ocrb_buffer_ = value;
         bool is_pwm = (mode_ != Mode::normal && mode_ != Mode::ctc_ocra);
-        const bool is_stopped = (tccrb_ & 0x07U) == 0U;
+        const u8 cs_mask = desc_.cs_mask ? desc_.cs_mask : 0x07U;
+        const bool is_stopped = (tccrb_ & cs_mask) == 0U;
         if (!is_pwm || is_stopped) {
             ocrb_ = value;
         }
@@ -308,6 +310,17 @@ bool Timer8::power_reduction_enabled() const noexcept
 
 void Timer8::update_mode() noexcept
 {
+    if (desc_.tccra_address == 0U && desc_.tccrb_address != 0U) {
+        // Classic single-register TCCR0/TCCR2 (ATmega8/16/32/64/128/162/8515/8535):
+        // bit 6 = WGM0, bit 3 = WGM1.
+        const u8 wgm = static_cast<u8>(((tccrb_ & 0x08U) >> 2U) | ((tccrb_ & 0x40U) >> 6U));
+        static const Mode single_modes[] = {
+            Mode::normal, Mode::pc_pwm_ff, Mode::ctc_ocra, Mode::fast_pwm_ff
+        };
+        mode_ = single_modes[wgm & 0x03U];
+        return;
+    }
+
     // Extract WGM bits. wgm0_mask is usually in TCCRA, wgm2_mask in TCCRB bit 3.
     const u8 wgm01 = (tccra_ & desc_.wgm0_mask);
     const u8 wgm2 = (tccrb_ & desc_.wgm2_mask) ? 4U : 0U;
@@ -372,13 +385,17 @@ void Timer8::perform_tick() noexcept
 
     // 3. Sample matches (use pre-update value for phase-correct at TOP to catch CMP==TOP)
     if (is_phase_correct) {
-        if (prev_tcnt == ocra_) handle_compare_match_a();
-        else if (tcnt_ == ocra_) handle_compare_match_a();
-        if (prev_tcnt == ocrb_) handle_compare_match_b();
-        else if (tcnt_ == ocrb_) handle_compare_match_b();
+        if (desc_.ocra_address != 0U) {
+            if (prev_tcnt == ocra_) handle_compare_match_a();
+            else if (tcnt_ == ocra_) handle_compare_match_a();
+        }
+        if (desc_.ocrb_address != 0U) {
+            if (prev_tcnt == ocrb_) handle_compare_match_b();
+            else if (tcnt_ == ocrb_) handle_compare_match_b();
+        }
     } else {
-        if (tcnt_ == ocra_) handle_compare_match_a();
-        if (tcnt_ == ocrb_) handle_compare_match_b();
+        if (desc_.ocra_address != 0U && tcnt_ == ocra_) handle_compare_match_a();
+        if (desc_.ocrb_address != 0U && tcnt_ == ocrb_) handle_compare_match_b();
         
         // Fast PWM: Set pins at BOTTOM (tcnt_ == 0 and we just wrapped)
         // Wait, the previous logic checked if tcnt_ == top before increment. 
@@ -512,11 +529,17 @@ void Timer8::update_pin_ownership() noexcept
 
 Timer8::PinAction Timer8::get_pin_action_a() const noexcept
 {
+    if (desc_.tccra_address == 0U && desc_.tccrb_address != 0U) {
+        return static_cast<PinAction>((tccrb_ >> 4U) & 0x03U);
+    }
     return static_cast<PinAction>((tccra_ >> 6U) & 0x03U);
 }
 
 Timer8::PinAction Timer8::get_pin_action_b() const noexcept
 {
+    if (desc_.tccra_address == 0U && desc_.tccrb_address != 0U) {
+        return PinAction::disconnected;
+    }
     return static_cast<PinAction>((tccra_ >> 4U) & 0x03U);
 }
 

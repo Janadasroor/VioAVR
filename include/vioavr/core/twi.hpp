@@ -57,7 +57,7 @@ private:
     TwiDescriptor desc_;
     MemoryBus* bus_ {};
     PinMux* pin_mux_ {};
-    std::array<AddressRange, 1> ranges_;
+    std::vector<AddressRange> ranges_;
 
     enum class Mode {
         idle,

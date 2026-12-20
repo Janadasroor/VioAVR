@@ -46,10 +46,20 @@ Twi::Twi(std::string_view name, const TwiDescriptor& descriptor, PinMux* pin_mux
         desc_.twbr_address, desc_.twsr_address, desc_.twar_address,
         desc_.twdr_address, desc_.twcr_address, desc_.twamr_address
     };
-    ranges_[0] = {
-        *std::min_element(addrs.begin(), addrs.end()),
-        *std::max_element(addrs.begin(), addrs.end())
-    };
+    std::vector<u16> sorted;
+    sorted.reserve(addrs.size());
+    for (u16 a : addrs) {
+        if (a != 0U) sorted.push_back(a);
+    }
+    std::sort(sorted.begin(), sorted.end());
+    sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
+    for (u16 a : sorted) {
+        if (!ranges_.empty() && a == ranges_.back().end + 1U) {
+            ranges_.back().end = a;
+        } else {
+            ranges_.push_back(AddressRange{a, a});
+        }
+    }
 }
 
 std::string_view Twi::name() const noexcept { return name_; }
