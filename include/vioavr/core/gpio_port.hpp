@@ -77,6 +77,8 @@ private:
     std::array<bool, 8> pin_levels_ {};
     std::array<bool, 8> has_voltage_input_ {};
     std::array<bool, 8> has_analog_binding_ {};
+    u8 analog_active_mask_ {0U};
+    u8 level_irq_mask_ {0U};
 };
 
 }  // namespace vioavr::core

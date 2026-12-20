@@ -86,6 +86,12 @@ void Uart::reset() noexcept
 
 void Uart::tick(const u64 elapsed_cycles) noexcept
 {
+    if (!tx_active_ && !tx_buffer_full_ && !rx_active_ &&
+        rx_pin_state_ == RxPinState::idle &&
+        (ucsrb_ & desc_.rxen_mask) == 0U &&
+        (partner_ == nullptr || !partner_->owns_peripheral())) {
+        return;
+    }
     if (power_reduction_enabled()) return;
 
     // In EUSART mode the partner engine runs the peripheral: this USART
