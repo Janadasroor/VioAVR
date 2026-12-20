@@ -27,20 +27,24 @@ extern "C" {
 #include "ngspice/cmtypes.h"
 #include "ngspice/cosim.h"
 }
+#include "avr_cosim_abi.h"
 #include "vioavr/core/viospice_c.h"
 
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
+#ifndef _WIN32
 #include <unistd.h>
 #include <fcntl.h>
-#include <errno.h>
 #include <termios.h>
+#endif
 
-#define MAX_CHIPS     8
-#define PINS_PER_CHIP 32
-#define MAX_PINS      (MAX_CHIPS * PINS_PER_CHIP)
-#define MAX_TIMED_INJECTS 16
+#define MAX_CHIPS            8
+#define MAX_REGISTERED_CHIPS 64
+#define PINS_PER_CHIP        32
+#define MAX_PINS             (MAX_CHIPS * PINS_PER_CHIP)
+#define MAX_TIMED_INJECTS    16
 
 static const char* PORT_NAMES[4] = {"PORTA", "PORTB", "PORTC", "PORTD"};
 
@@ -78,6 +82,7 @@ static int hex_to_bytes(const char* hex, uint8_t* out, int max_out)
 
 struct MultiCosimInst {
     struct ChipState chips[MAX_CHIPS];
+    int              registry_slots[MAX_CHIPS];
     int              num_chips;
     /* Timed HC-05 data injections (from inject_at= sim_args) */
     double   inject_vtime[MAX_TIMED_INJECTS];
@@ -90,12 +95,59 @@ struct MultiCosimInst {
     int      pins_initialized;   /* flag: override XSPICE's default {ZERO,STRONG} once */
 };
 
-/* Process-global active handle (chip 0, for avr_adc_bridge) */
-static VioSpiceHandle g_active_handle = NULL;
+/* Process-global registry of active AVR chip handles (indexed by global chip ID).
+ * Supports both multi-chip single d_cosim instances and multiple d_cosim instances. */
+static VioSpiceHandle g_chip_handles[MAX_REGISTERED_CHIPS] = {NULL};
 
-extern "C" VioSpiceHandle vioavr_cosim_get_active_handle(void)
+static int register_chip_handle(VioSpiceHandle handle)
 {
-    return g_active_handle;
+    for (int i = 0; i < MAX_REGISTERED_CHIPS; i++) {
+        if (!g_chip_handles[i]) {
+            g_chip_handles[i] = handle;
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void unregister_chip_handle(int slot, VioSpiceHandle handle)
+{
+    if (slot >= 0 && slot < MAX_REGISTERED_CHIPS && g_chip_handles[slot] == handle) {
+        g_chip_handles[slot] = NULL;
+    }
+}
+
+extern "C" VIOAVR_COSIM_EXPORT const char* vioavr_cosim_abi_tag(void)
+{
+    return VIOAVR_COSIM_ABI_TAG;
+}
+
+extern "C" VIOAVR_COSIM_EXPORT int vioavr_cosim_bridge_abi_version(void)
+{
+    return VIOAVR_COSIM_BRIDGE_ABI_VERSION;
+}
+
+extern "C" VIOAVR_COSIM_EXPORT int vioavr_cosim_get_chip_count(void)
+{
+    int count = 0;
+    for (int i = 0; i < MAX_REGISTERED_CHIPS; i++) {
+        if (g_chip_handles[i]) count = i + 1;
+    }
+    return count;
+}
+
+extern "C" VIOAVR_COSIM_EXPORT void* vioavr_cosim_get_chip_handle(int chip_index)
+{
+    if (chip_index < 0 || chip_index >= MAX_REGISTERED_CHIPS) return NULL;
+    return g_chip_handles[chip_index];
+}
+
+extern "C" VIOAVR_COSIM_EXPORT void* vioavr_cosim_get_active_handle(void)
+{
+    for (int i = 0; i < MAX_REGISTERED_CHIPS; i++) {
+        if (g_chip_handles[i]) return g_chip_handles[i];
+    }
+    return NULL;
 }
 
 static void shim_step(struct co_info* info)
@@ -133,6 +185,7 @@ static void shim_step(struct co_info* info)
                 chip->accumulated_time = 0.0;
 
                 /* Read from live PTY (interactive Bluetooth injection) */
+#ifndef _WIN32
                 if (multi->pty_fd >= 0) {
                     uint8_t ptybuf[64];
                     int r = (int)read(multi->pty_fd, ptybuf, sizeof(ptybuf));
@@ -142,6 +195,7 @@ static void shim_step(struct co_info* info)
                         fprintf(stderr, "[COSIM] PTY read error: %s\n", strerror(errno));
                     }
                 }
+#endif
 
                 /* Fire any timed HC-05 injections whose vtime has been reached */
                 if (multi->inject_count > 0) {
@@ -222,15 +276,18 @@ static void shim_input(struct co_info* info, unsigned int bit, Digital_t* value)
 static void shim_cleanup(struct co_info* info)
 {
     struct MultiCosimInst* multi = (struct MultiCosimInst*)info->handle;
-    g_active_handle = NULL;
     if (multi) {
+#ifndef _WIN32
         if (multi->pty_fd >= 0) {
             close(multi->pty_fd);
             if (multi->pty_link_path[0])
                 unlink(multi->pty_link_path);
         }
+#endif
 
         for (int c = 0; c < multi->num_chips; c++) {
+            unregister_chip_handle(multi->registry_slots[c], multi->chips[c].avr);
+            multi->registry_slots[c] = -1;
             if (multi->chips[c].avr) vioavr_destroy(multi->chips[c].avr);
         }
         free(multi);
@@ -448,7 +505,7 @@ static int setup_chip(struct ChipState* chip, const char* mcu,
     return 1;
 }
 
-void Cosim_setup(struct co_info* info)
+VIOAVR_COSIM_EXPORT void Cosim_setup(struct co_info* info)
 {
     info->handle      = NULL;
     info->in_count    = 0;
@@ -471,6 +528,7 @@ void Cosim_setup(struct co_info* info)
     if (!multi) return;
 
     multi->num_chips = 0;
+    for (int c = 0; c < MAX_CHIPS; c++) multi->registry_slots[c] = -1;
 
     for (int c = 0; c < n; c++) {
         if (!setup_chip(&multi->chips[c], cfg.mcu[c], cfg.hex[c],
@@ -548,6 +606,9 @@ void Cosim_setup(struct co_info* info)
     multi->pty_fd = -1;
     multi->pty_link_path[0] = '\0';
     if (cfg.pty_path && cfg.hc05_enabled && multi->chips[0].avr) {
+#ifdef _WIN32
+        fprintf(stderr, "[COSIM] PTY injection is not supported on Windows (%s)\n", cfg.pty_path);
+#else
         int master = posix_openpt(O_RDWR | O_NOCTTY);
         if (master < 0) {
             fprintf(stderr, "[COSIM] PTY: posix_openpt() failed: %s\n", strerror(errno));
@@ -582,9 +643,19 @@ void Cosim_setup(struct co_info* info)
                 }
             }
         }
+#endif
     }
 
-    g_active_handle = multi->chips[0].avr;
+    for (int c = 0; c < multi->num_chips; c++) {
+        if (multi->chips[c].avr) {
+            int slot = register_chip_handle(multi->chips[c].avr);
+            multi->registry_slots[c] = slot;
+            if (slot < 0) {
+                fprintf(stderr, "[COSIM] Warning: chip handle registry full (max %d)\n",
+                        MAX_REGISTERED_CHIPS);
+            }
+        }
+    }
 
     int total_pins = multi->num_chips * PINS_PER_CHIP;
 

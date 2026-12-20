@@ -17,6 +17,7 @@
 
 static IFparm MIFmPTable[] = {
     IOP("channel", 0, IF_REAL, "Starting analog signal bank channel (0-127)"),
+    IOP("chip", 1, IF_REAL, "Global AVR chip index in cosim registry (default 0)"),
 };
 
 
@@ -91,6 +92,10 @@ static union Mif_Parse_Value channel_default[] = {
     { .rvalue=0.000000e+00 },
 };
 
+static union Mif_Parse_Value chip_default[] = {
+    { .rvalue=0.000000e+00 },
+};
+
 
 static Mif_Param_Info_t MIFparamTable[] = {
   {
@@ -99,6 +104,25 @@ static Mif_Param_Info_t MIFparamTable[] = {
     MIF_REAL,
     1,
     channel_default,
+    MIF_FALSE,
+    { .bvalue=MIF_FALSE },
+    MIF_FALSE,
+    { .bvalue=MIF_FALSE },
+    MIF_FALSE,
+    MIF_FALSE,
+    0,
+    MIF_FALSE,
+    0,
+    MIF_FALSE,
+    0,
+    MIF_TRUE,
+  },
+  {
+    "chip",
+    "Global AVR chip index in cosim registry (default 0)",
+    MIF_REAL,
+    1,
+    chip_default,
     MIF_FALSE,
     { .bvalue=MIF_FALSE },
     MIF_FALSE,
@@ -124,7 +148,7 @@ extern void cm_avr_vcc_bridge(Mif_Private_t *);
 static int adc_val_terms             = 0;
 static int adc_val_numNames          = 0;
 static int adc_val_numInstanceParms  = 0;
-static int adc_val_numModelParms     = 1;
+static int adc_val_numModelParms     = 2;
 static int adc_val_sizeofMIFinstance = sizeof(MIFinstance);
 static int adc_val_sizeofMIFmodel    = sizeof(MIFmodel);
 
@@ -144,7 +168,7 @@ SPICEdev cm_avr_adc_bridge_info = {
         .cm_func = cm_avr_adc_bridge,
         .num_conn = 2,
         .conn = MIFconnTable,
-        .num_param = 1,
+        .num_param = 2,
         .param = MIFparamTable,
         .num_inst_var = 0,
         .inst_var = NULL,
@@ -197,6 +221,7 @@ SPICEdev cm_avr_adc_bridge_info = {
 
 static IFparm DAC_MIFmPTable[] = {
     IOP("channel", 0, IF_REAL, "DAC output channel index (0-3)"),
+    IOP("chip", 1, IF_REAL, "Global AVR chip index in cosim registry (default 0)"),
 };
 
 static Mif_Port_Type_t DAC_MIFportEnum0[] = {
@@ -266,6 +291,10 @@ static union Mif_Parse_Value DAC_channel_default[] = {
     { .rvalue=0.000000e+00 },
 };
 
+static union Mif_Parse_Value DAC_chip_default[] = {
+    { .rvalue=0.000000e+00 },
+};
+
 static Mif_Param_Info_t DAC_MIFparamTable[] = {
   {
     "channel",
@@ -286,12 +315,31 @@ static Mif_Param_Info_t DAC_MIFparamTable[] = {
     0,
     MIF_TRUE,
   },
+  {
+    "chip",
+    "Global AVR chip index in cosim registry (default 0)",
+    MIF_REAL,
+    1,
+    DAC_chip_default,
+    MIF_FALSE,
+    { .bvalue=MIF_FALSE },
+    MIF_FALSE,
+    { .bvalue=MIF_FALSE },
+    MIF_FALSE,
+    MIF_FALSE,
+    0,
+    MIF_FALSE,
+    0,
+    MIF_FALSE,
+    0,
+    MIF_TRUE,
+  },
 };
 
 static int dac_val_terms             = 0;
 static int dac_val_numNames          = 0;
 static int dac_val_numInstanceParms  = 0;
-static int dac_val_numModelParms     = 1;
+static int dac_val_numModelParms     = 2;
 static int dac_val_sizeofMIFinstance = sizeof(MIFinstance);
 static int dac_val_sizeofMIFmodel    = sizeof(MIFmodel);
 
@@ -311,7 +359,7 @@ SPICEdev cm_avr_dac_bridge_info = {
         .cm_func = cm_avr_dac_bridge,
         .num_conn = 2,
         .conn = DAC_MIFconnTable,
-        .num_param = 1,
+        .num_param = 2,
         .param = DAC_MIFparamTable,
         .num_inst_var = 0,
         .inst_var = NULL,
@@ -363,7 +411,8 @@ SPICEdev cm_avr_dac_bridge_info = {
 /* ======================== avr_vcc_bridge ======================== */
 
 static IFparm VCC_MIFmPTable[] = {
-    IOP("dummy", 0, IF_REAL, "unused (no parameters needed)"),
+    IOP("dummy", 0, IF_REAL, "unused (kept for netlist compatibility)"),
+    IOP("chip", 1, IF_REAL, "Global AVR chip index in cosim registry (default 0)"),
 };
 
 static Mif_Port_Type_t VCC_MIFportEnum0[] = {
@@ -433,13 +482,36 @@ static union Mif_Parse_Value VCC_dummy_default[] = {
     { .rvalue=0.000000e+00 },
 };
 
+static union Mif_Parse_Value VCC_chip_default[] = {
+    { .rvalue=0.000000e+00 },
+};
+
 static Mif_Param_Info_t VCC_MIFparamTable[] = {
   {
     "dummy",
-    "unused (no parameters)",
+    "unused (kept for netlist compatibility)",
     MIF_REAL,
     1,
     VCC_dummy_default,
+    MIF_FALSE,
+    { .bvalue=MIF_FALSE },
+    MIF_FALSE,
+    { .bvalue=MIF_FALSE },
+    MIF_FALSE,
+    MIF_FALSE,
+    0,
+    MIF_FALSE,
+    0,
+    MIF_FALSE,
+    0,
+    MIF_TRUE,
+  },
+  {
+    "chip",
+    "Global AVR chip index in cosim registry (default 0)",
+    MIF_REAL,
+    1,
+    VCC_chip_default,
     MIF_FALSE,
     { .bvalue=MIF_FALSE },
     MIF_FALSE,
@@ -458,7 +530,7 @@ static Mif_Param_Info_t VCC_MIFparamTable[] = {
 static int vcc_val_terms             = 0;
 static int vcc_val_numNames          = 0;
 static int vcc_val_numInstanceParms  = 0;
-static int vcc_val_numModelParms     = 1;
+static int vcc_val_numModelParms     = 2;
 static int vcc_val_sizeofMIFinstance = sizeof(MIFinstance);
 static int vcc_val_sizeofMIFmodel    = sizeof(MIFmodel);
 
@@ -478,7 +550,7 @@ SPICEdev cm_avr_vcc_bridge_info = {
         .cm_func = cm_avr_vcc_bridge,
         .num_conn = 2,
         .conn = VCC_MIFconnTable,
-        .num_param = 1,
+        .num_param = 2,
         .param = VCC_MIFparamTable,
         .num_inst_var = 0,
         .inst_var = NULL,
