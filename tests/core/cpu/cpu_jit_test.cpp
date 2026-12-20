@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include <memory>
 #include "vioavr/core/device.hpp"
 #include "vioavr/core/hex_image.hpp"
 #include "vioavr/core/memory_bus.hpp"
@@ -127,19 +128,25 @@ constexpr u16 encode_bclr(u8 bit) {
 // Run the same firmware with and without JIT, compare snapshots
 static void run_with_and_without_jit(const HexImage& image, u32 steps) {
     // Run without JIT (interpreter only)
-    MemoryBus bus_ref{atmega328p};
-    AvrCpu cpu_ref{bus_ref};
-    bus_ref.load_image(image);
-    cpu_ref.run(steps);
-    auto ref = cpu_ref.snapshot();
+    CpuSnapshot ref {};
+    {
+        auto bus_ref = std::make_unique<MemoryBus>(atmega328p);
+        auto cpu_ref = std::make_unique<AvrCpu>(*bus_ref);
+        bus_ref->load_image(image);
+        cpu_ref->run(steps);
+        ref = cpu_ref->snapshot();
+    }
 
     // Run with JIT
-    MemoryBus bus_jit{atmega328p};
-    AvrCpu cpu_jit{bus_jit};
-    cpu_jit.enable_jit(true);
-    bus_jit.load_image(image);
-    cpu_jit.run(steps);
-    auto jit = cpu_jit.snapshot();
+    CpuSnapshot jit {};
+    {
+        auto bus_jit = std::make_unique<MemoryBus>(atmega328p);
+        auto cpu_jit = std::make_unique<AvrCpu>(*bus_jit);
+        cpu_jit->enable_jit(true);
+        bus_jit->load_image(image);
+        cpu_jit->run(steps);
+        jit = cpu_jit->snapshot();
+    }
 
     CHECK_MESSAGE(ref.gpr == jit.gpr, "GPR mismatch at " << image.entry_word);
     CHECK(ref.sreg == jit.sreg);

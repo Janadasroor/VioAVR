@@ -2,6 +2,7 @@
 #include "vioavr/core/avr_cpu.hpp"
 #include "vioavr/core/device_catalog.hpp"
 #include "vioavr/core/memory_bus.hpp"
+#include <memory>
 #include <vector>
 
 using namespace vioavr::core;
@@ -11,16 +12,20 @@ TEST_CASE("Instruction Timing Fidelity: 2-byte PC (ATmega328P) vs 3-byte PC (ATm
     // 1. ATmega328P (PC=16 bit, flash=32KB)
     const auto* m328p_desc = DeviceCatalog::find("ATmega328P");
     REQUIRE(m328p_desc != nullptr);
-    MemoryBus bus328p(*m328p_desc);
-    AvrCpu cpu328p(bus328p);
+    auto bus328p_ptr = std::make_unique<MemoryBus>(*m328p_desc);
+    auto cpu328p_ptr = std::make_unique<AvrCpu>(*bus328p_ptr);
+    auto& bus328p = *bus328p_ptr;
+    auto& cpu328p = *cpu328p_ptr;
     cpu328p.reset();
     cpu328p.set_stack_pointer(0x08FF);
 
     // 2. ATmega2560 (PC=22 bit, flash=256KB)
     const auto* m2560_desc = DeviceCatalog::find("ATmega2560");
     REQUIRE(m2560_desc != nullptr);
-    MemoryBus bus2560(*m2560_desc);
-    AvrCpu cpu2560(bus2560);
+    auto bus2560_ptr = std::make_unique<MemoryBus>(*m2560_desc);
+    auto cpu2560_ptr = std::make_unique<AvrCpu>(*bus2560_ptr);
+    auto& bus2560 = *bus2560_ptr;
+    auto& cpu2560 = *cpu2560_ptr;
     cpu2560.reset();
     cpu2560.set_stack_pointer(0x21FF);
 
