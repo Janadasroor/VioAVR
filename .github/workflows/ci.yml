@@ -101,6 +101,22 @@ jobs:
           cmake --build consumer/build
           ./consumer/build/consumer
 
+      - name: Verify standalone avr_cosim build (no ngspice/config.h)
+        if: matrix.compiler == 'gcc'
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Janadasroor/VioMATRIXC.git .viomatrixc
+          git -C .viomatrixc sparse-checkout set src/include/ngspice
+          cmake -S . -B build-cosim -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DVIOAVR_BUILD_COSIM=ON \
+            -DVIOAVR_BUILD_TESTS=OFF \
+            -DVioMATRIXC_INCLUDE_DIR="${PWD}/.viomatrixc/src/include"
+          cmake --build build-cosim --target avr_cosim
+          for sym in Cosim_setup vioavr_cosim_abi_tag vioavr_cosim_bridge_abi_version vioavr_cosim_get_chip_handle vioavr_cosim_get_chip_count vioavr_cosim_get_active_handle; do
+            nm -D --defined-only build-cosim/cosim/libavr_cosim.so | grep -q " ${sym}$" || { echo "Missing symbol: ${sym}"; exit 1; }
+          done
+          rm -rf build-cosim .viomatrixc
+
   macos:
     name: macOS (AppleClang)
     runs-on: macos-latest
