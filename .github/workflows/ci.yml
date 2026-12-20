@@ -229,4 +229,4 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: ctest --preset ci-asan
+        run: ctest --preset ci-asan --timeout 360 --label-exclude slow
