@@ -9,7 +9,7 @@ inline constexpr DeviceDescriptor at90pwm3 {
     .sram_bytes = 512U,
     .eeprom_bytes = 512U,
     .interrupt_vector_count = 32U,
-    .interrupt_vector_size = 4U,
+    .interrupt_vector_size = 2U,
     .flash_page_size = 64U,
     .spl_address = 0x5DU,
     .sph_address = 0x5EU,
