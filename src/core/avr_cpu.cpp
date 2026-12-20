@@ -29,7 +29,11 @@ AvrCpu::AvrCpu(MemoryBus& bus) noexcept
 {
     if (bus_ != nullptr) {
         bus_->attach_peripheral(*control_regs_);
-        bus_->attach_peripheral(*register_file_);
+        // Only classic AVRs map r0..r31 into data space (0x00..0x1F).
+        // On AVR8X/megaAVR-0/XMEGA devices (io_range.begin == 0), 0x00..0x1F hold VPORT/GPIO.
+        if (bus_->device().io_range.begin != 0U) {
+            bus_->attach_peripheral(*register_file_);
+        }
 
         // Connect bus to timers that need it for external clocking
         for (auto* peripheral : bus_->peripherals()) {
@@ -230,64 +234,87 @@ void AvrCpu::run(const u64 cycle_budget)
         }
 
 #ifdef VIOAVR_HAVE_JIT
-        // JIT execution path
-        if (__builtin_expect(jit_enabled_ && jit_ && (trace_hook_ == nullptr || !trace_hook_->is_active()), 0)) {
+        // JIT execution path: stay in a tight inner loop across consecutive
+        // blocks so GPRs/state are copied once instead of on every basic block.
+        if (jit_enabled_ && jit_ && (trace_hook_ == nullptr || !trace_hook_->is_active())) {
             if (pending_cycles > 0) {
                 advance_cycles(pending_cycles, cached_domains);
                 pending_cycles = 0;
                 cached_domains = active_clock_domains();
             }
 
-                bool jit_ok = jit_->has_block(program_counter_);
-            if (!jit_ok) {
-                jit_ok = jit_->translate(program_counter_, flash, loaded_words,
-                                          bus_->device().sreg_address);
-            }
+            std::memcpy(jit_state.gpr, gpr_.data(), 32);
+            jit_state.pc = program_counter_;
+            jit_state.sp = stack_pointer_;
+            jit_state.sreg = sreg_;
+            jit_state.cycles = cycles_;
+            jit_state.instructions_executed = instructions_executed_;
+            jit_state.bus = bus_;
+            jit_state.bus_data = bus_data;
+            jit_state.interrupt_depth = interrupt_depth_;
+            jit_state.interrupt_delay = interrupt_delay_;
+            jit_state.spm_lock_timeout = spm_lock_timeout_;
+            jit_state.jit_block_cycles = 0;
+            jit_state.jit_synced_cycles = 0;
 
-            if (jit_ok) {
-                std::copy(gpr_.begin(), gpr_.end(), jit_state.gpr);
-                jit_state.pc = program_counter_;
-                jit_state.sp = stack_pointer_;
-                jit_state.sreg = sreg_;
-                jit_state.cycles = cycles_;
-                jit_state.instructions_executed = instructions_executed_;
-                jit_state.bus = bus_;
-                jit_state.bus_data = bus_->data_space().data();
-                jit_state.interrupt_depth = interrupt_depth_;
-                jit_state.interrupt_delay = interrupt_delay_;
-                jit_state.spm_lock_timeout = spm_lock_timeout_;
+            bool ran_any_jit = false;
+            const u16 sreg_addr = bus_->device().sreg_address;
+            const u16 io_base = bus_->device().io_range.begin;
+            while (state_ == CpuState::running &&
+                   jit_state.cycles < cycle_target &&
+                   !interrupt_pending_ &&
+                   !reset_triggered_ &&
+                   jit_state.pc < loaded_words &&
+                   !bus_->should_stall_cpu(jit_state.pc)) {
+                jit::JitBlock* block = jit_->lookup_block(jit_state.pc);
+                if (!block) {
+                    if (!jit_->translate(jit_state.pc, flash, static_cast<u32>(loaded_words), sreg_addr, io_base)) {
+                        break;
+                    }
+                    block = jit_->lookup_block(jit_state.pc);
+                    if (!block) break;
+                }
 
-                const u64 cycles_before = cycles_;
+                const u64 max_slice = (jit_state.sreg & 0x80U) ? check_interval : 65536ULL;
+                jit_state.cycle_budget_limit = std::min(cycle_target, jit_state.cycles + max_slice);
+                const u64 cycles_before = jit_state.cycles;
+                jit_->execute_block(block, &jit_state);
+                ran_any_jit = true;
 
-                jit_->execute(program_counter_, &jit_state);
-
-                // If reset triggered (e.g. WDT reset) during JIT block execution,
-                // do not overwrite the clean reset state with pre-reset jit_state.
                 if (__builtin_expect(reset_triggered_, 0)) {
-                    pending_cycles = 0;
                     break;
                 }
 
-                std::copy(jit_state.gpr, jit_state.gpr + 32, gpr_.begin());
-                program_counter_ = jit_state.pc;
-                stack_pointer_ = jit_state.sp;
-                write_sreg(jit_state.sreg);
-                interrupt_depth_ = jit_state.interrupt_depth;
-                interrupt_delay_ = jit_state.interrupt_delay;
-
                 const u64 delta = jit_state.cycles - cycles_before;
                 cycles_ = jit_state.cycles;
+                program_counter_ = jit_state.pc;
                 instructions_executed_ = jit_state.instructions_executed;
 
-                if (bus_ != nullptr) {
-                    if (bus_->has_pending_pin_changes())
-                        publish_pending_pin_changes();
+                if (__builtin_expect(bus_->has_pending_pin_changes(), 0)) {
+                    publish_pending_pin_changes();
                 }
-                spm_lock_timeout_ = jit_state.spm_lock_timeout;
-                if (sync_engine_ != nullptr)
+                if (__builtin_expect(has_sync, 0)) {
                     sync_engine_->on_cycles_advanced(cycles_, delta);
-                refresh_interrupt_pending();
+                }
+                if (__builtin_expect(bus_->interrupts_dirty(), 0)) {
+                    refresh_interrupt_pending();
+                }
+            }
 
+            if (__builtin_expect(reset_triggered_, 0)) {
+                pending_cycles = 0;
+                break;
+            }
+
+            if (ran_any_jit) {
+                std::memcpy(gpr_.data(), jit_state.gpr, 32);
+                program_counter_ = jit_state.pc;
+                stack_pointer_ = jit_state.sp;
+                sreg_ = jit_state.sreg;
+                interrupt_depth_ = jit_state.interrupt_depth;
+                interrupt_delay_ = jit_state.interrupt_delay;
+                spm_lock_timeout_ = jit_state.spm_lock_timeout;
+                cached_domains = active_clock_domains();
                 continue;
             }
         }
@@ -612,7 +639,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 }
                 const u8 reg = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
-                regs[reg] = read_data_bus(MemoryBus::low_io_address(io_offset));
+                regs[reg] = read_data_bus(bus_->io_address(io_offset));
                 pc += 1U;
                 pending_cycles += 1;
                 break;
@@ -624,37 +651,47 @@ void AvrCpu::run(const u64 cycle_budget)
                 }
                 const u8 reg = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
-                write_data_bus(MemoryBus::low_io_address(io_offset), regs[reg]);
+                write_data_bus(bus_->io_address(io_offset), regs[reg]);
                 pc += 1U;
                 pending_cycles += 1;
                 break;
             }
             if ((opcode & 0xFE0F) == 0x9000) { // LDS
-                if (pending_cycles > 0) {
-                    advance_cycles(pending_cycles);
-                    pending_cycles = 0;
-                }
                 const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 if (pc + 1U >= flash_size) {
                     state_ = CpuState::halted; break;
                 }
                 const u16 addr = flash[pc + 1U];
-                regs[dest] = read_data_bus(addr);
+                if (addr >= sram_begin && addr <= sram_end) {
+                    regs[dest] = bus_data[addr];
+                } else {
+                    if (pending_cycles > 0) {
+                        advance_cycles(pending_cycles, cached_domains);
+                        pending_cycles = 0;
+                        cached_domains = active_clock_domains();
+                    }
+                    regs[dest] = read_data_bus(addr);
+                }
                 pc += 2U;
                 pending_cycles += 2;
                 break;
             }
             if ((opcode & 0xFE0F) == 0x9200) { // STS
-                if (pending_cycles > 0) {
-                    advance_cycles(pending_cycles);
-                    pending_cycles = 0;
-                }
                 const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 if (pc + 1U >= flash_size) {
                     state_ = CpuState::halted; break;
                 }
                 const u16 addr = flash[pc + 1U];
-                write_data_bus(addr, regs[src]);
+                if (addr >= sram_begin && addr <= sram_end) {
+                    bus_data[addr] = regs[src];
+                } else {
+                    if (pending_cycles > 0) {
+                        advance_cycles(pending_cycles, cached_domains);
+                        pending_cycles = 0;
+                        cached_domains = active_clock_domains();
+                    }
+                    write_data_bus(addr, regs[src]);
+                }
                 pc += 2U;
                 pending_cycles += 2;
                 break;
@@ -905,7 +942,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                         decode_destination_register(opcode) : 
                         static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
-                    const u16 addr = MemoryBus::low_io_address(io_offset);
+                    const u16 addr = bus_->io_address(io_offset);
                     if (descriptor_index == 44) regs[reg] = bus_->read_data(addr);
                     else bus_->write_data(addr, regs[reg]);
                     program_counter_ += 1U;
@@ -1573,13 +1610,13 @@ void AvrCpu::step()
         if ((opcode & 0xF800) == 0xB000) { // IN
             const u8 reg = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
-            regs[reg] = read_data_bus(MemoryBus::low_io_address(io_offset));
+            regs[reg] = read_data_bus(bus_->io_address(io_offset));
             program_counter_ += 1U; advance_cycles(1U); return;
         }
         if ((opcode & 0xF800) == 0xB800) { // OUT
             const u8 reg = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
-            write_data_bus(MemoryBus::low_io_address(io_offset), regs[reg]);
+            write_data_bus(bus_->io_address(io_offset), regs[reg]);
             program_counter_ += 1U; advance_cycles(1U); return;
         }
         if ((opcode & 0xFE0F) == 0x9000) { // LDS
@@ -2158,6 +2195,8 @@ u32 AvrCpu::interrupt_vector_word_address(u8 vector_index) const noexcept
             // On AVR8X, IVSEL typically moves vectors to the start of the boot section.
             // We use the boot_start_address from the device descriptor if available.
             base_addr = bus_->device().boot_start_address;
+        } else if (bus_->reset_word_address() != 0U) {
+            base_addr = bus_->reset_word_address();
         }
     }
 
@@ -2868,7 +2907,7 @@ void AvrCpu::execute_cbi(const DecodedInstruction& instruction)
 
     const u8 io_offset = static_cast<u8>((instruction.opcode >> 3U) & 0x1FU);
     const u8 bit_index = static_cast<u8>(instruction.opcode & 0x07U);
-    const u16 address = MemoryBus::low_io_address(io_offset);
+    const u16 address = bus_->io_address(io_offset);
     bus_->set_in_rmw(true);
     const u8 value = static_cast<u8>(read_data_bus(address) & static_cast<u8>(~(1U << bit_index)));
     bus_->set_in_rmw(false);
@@ -2886,7 +2925,7 @@ void AvrCpu::execute_sbic(const DecodedInstruction& instruction)
 
     const u8 io_offset = static_cast<u8>((instruction.opcode >> 3U) & 0x1FU);
     const u8 bit_index = static_cast<u8>(instruction.opcode & 0x07U);
-    const u16 address = MemoryBus::low_io_address(io_offset);
+    const u16 address = bus_->io_address(io_offset);
     const bool bit_is_clear = (read_data_bus(address) & (1U << bit_index)) == 0U;
     if (bit_is_clear) {
         const u8 skip_words = classify_word_size(bus_->read_program_word(instruction.word_address + 1U));
@@ -2908,7 +2947,7 @@ void AvrCpu::execute_sbi(const DecodedInstruction& instruction)
 
     const u8 io_offset = static_cast<u8>((instruction.opcode >> 3U) & 0x1FU);
     const u8 bit_index = static_cast<u8>(instruction.opcode & 0x07U);
-    const u16 address = MemoryBus::low_io_address(io_offset);
+    const u16 address = bus_->io_address(io_offset);
     bus_->set_in_rmw(true);
     const u8 value = static_cast<u8>(read_data_bus(address) | static_cast<u8>(1U << bit_index));
     bus_->set_in_rmw(false);
@@ -2926,7 +2965,7 @@ void AvrCpu::execute_sbis(const DecodedInstruction& instruction)
 
     const u8 io_offset = static_cast<u8>((instruction.opcode >> 3U) & 0x1FU);
     const u8 bit_index = static_cast<u8>(instruction.opcode & 0x07U);
-    const u16 address = MemoryBus::low_io_address(io_offset);
+    const u16 address = bus_->io_address(io_offset);
     const bool bit_is_set = (read_data_bus(address) & (1U << bit_index)) != 0U;
     if (bit_is_set) {
         const u8 skip_words = classify_word_size(bus_->read_program_word(instruction.word_address + 1U));
@@ -2949,7 +2988,7 @@ void AvrCpu::execute_in(const DecodedInstruction& instruction)
     const u8 destination =
         static_cast<u8>(((instruction.opcode >> 4U) & 0x1FU));
     const u8 io_offset = static_cast<u8>(((instruction.opcode >> 5U) & 0x30U) | (instruction.opcode & 0x0FU));
-    write_register(destination, read_data_bus(MemoryBus::low_io_address(io_offset)));
+    write_register(destination, read_data_bus(bus_->io_address(io_offset)));
     ++program_counter_;
     advance_cycles(1U);
 }
@@ -2963,7 +3002,7 @@ void AvrCpu::execute_out(const DecodedInstruction& instruction)
 
     const u8 source = static_cast<u8>(((instruction.opcode >> 4U) & 0x1FU));
     const u8 io_offset = static_cast<u8>(((instruction.opcode >> 5U) & 0x30U) | (instruction.opcode & 0x0FU));
-    write_data_bus(MemoryBus::low_io_address(io_offset), gpr_[source]);
+    write_data_bus(bus_->io_address(io_offset), gpr_[source]);
     ++program_counter_;
     advance_cycles(1U);
 }

@@ -562,6 +562,28 @@ public:
         label.resolved = true;
     }
 
+    // cmp r64, [base+offset]  (3B /r)
+    void cmp_membase(Reg64 reg, Reg64 base, int32_t offset) {
+        rex_for_op(base, reg); // w=1, r=reg, b=base
+        emit8(0x3B);
+        encode_membase(static_cast<uint8_t>(reg) & 7, base, offset);
+    }
+
+    // Conditional jump above-or-equal (unsigned >=) rel32: 0F 83 rel32
+    Label jae_forward() {
+        Label label;
+        label.patch_offset = code_.size();
+        emit8(0x0F);
+        emit8(0x83);
+        emit32(0);
+        label.resolved = false;
+        return label;
+    }
+
+    void patch_jae(Label& label) {
+        patch_jnz(label); // identical 0F 8x rel32 layout
+    }
+
     // Conditional jump rel8 (short form, for backwards jumps)
     void jz_rel8(int8_t offset) {
         emit8(0x74);

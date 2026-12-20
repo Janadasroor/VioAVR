@@ -50,8 +50,11 @@ struct alignas(64) JitState {
     uint64_t instructions_executed{0};
     uint64_t jit_block_cycles{0};    // cycles accumulated in this block (mid-block peripheral sync)
     uint64_t jit_synced_cycles{0};   // cycles already ticked to peripherals in this block
-    uint8_t _pad[32]{};              // pad to 128 bytes (2×64 cache lines)
+    uint64_t cycle_budget_limit{0};  // absolute cycle limit for inlined backward loops
+    uint8_t _pad[24]{};              // pad to 128 bytes (2×64 cache lines)
 };
+static_assert(offsetof(JitState, cycle_budget_limit) == 96, "cycle_budget_limit offset mismatch");
+static_assert(sizeof(JitState) == 128, "JitState size mismatch");
 
 inline uint8_t sreg_to_byte(bool c, bool z, bool n, bool v, bool s, bool h, bool t, bool i) {
     return (static_cast<uint8_t>(c) << 0) |
@@ -128,13 +131,19 @@ public:
 
     // Try to translate a block starting at PC. Returns true on success.
     bool translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
-                   u16 sreg_address = 0x5F);
+                   u16 sreg_address = 0x5F, u16 io_base = 0x20);
 
     // Execute a cached block. JitState is pre-populated with current CPU state.
     void execute(uint32_t start_pc, JitState* state);
 
+    // Fast direct-mapped lookup and execution (avoids repeated hash lookups).
+    [[nodiscard]] JitBlock* lookup_block(uint32_t pc) const noexcept {
+        return (pc < blocks_by_pc_.size()) ? blocks_by_pc_[pc] : nullptr;
+    }
+    void execute_block(JitBlock* block, JitState* state);
+
     // Returns true if a block for PC is cached.
-    bool has_block(uint32_t pc) const { return cache_.blocks.count(pc) > 0; }
+    bool has_block(uint32_t pc) const { return lookup_block(pc) != nullptr; }
 
     // Invalidate all cached blocks (SPM write, etc.)
     void invalidate_all();
@@ -158,10 +167,12 @@ private:
     struct BlockCache {
         std::unordered_map<uint32_t, JitBlock> blocks;
     } cache_;
+    std::vector<JitBlock*> blocks_by_pc_{};
 
     const u16* flash_{nullptr};
     uint32_t flash_size_{0};
     u16 sreg_address_{0x5F};
+    u16 io_base_{0x20};
 
     // Block translation context (set by translate() before calling translate_instruction)
     uint32_t block_start_pc_{0};
