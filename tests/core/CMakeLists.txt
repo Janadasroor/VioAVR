@@ -309,9 +309,9 @@ if(HAVE_SHM_OPEN)
     list(PREPEND VIOSPICE_UNIT_SRCS viospice/attiny_shm_test.cpp)
 endif()
 
-# Cosimulation tests require VioMATRIXC (ngspice fork) + libavr_cosim.so
+# Cosimulation tests require VioMATRIXC (ngspice fork) + viospice.cm + libavr_cosim.so
 set(COSIM_GROUP_SRCS "")
-if(VIOAVR_BUILD_COSIM)
+if(VIOAVR_BUILD_COSIM AND TARGET viospice_cm AND _ngspice)
     set(COSIM_GROUP_SRCS
         viospice/viospice_ngspice_all_devices_test.cpp
         viospice/viospice_attiny_tca_pwm_test.cpp

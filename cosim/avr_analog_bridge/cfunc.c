@@ -1,10 +1,136 @@
 #include "ngspice/cm.h"
+#include "../avr_cosim_abi.h"
+
 extern void cm_avr_adc_bridge(Mif_Private_t *);
 extern void cm_avr_dac_bridge(Mif_Private_t *);
 extern void cm_avr_vcc_bridge(Mif_Private_t *);
 
-#include <dlfcn.h>
+#include <stdio.h>
 #include <string.h>
+
+#if defined(_WIN32) || defined(__MINGW32__) || defined(__CYGWIN__)
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  include <windows.h>
+#  include <psapi.h>
+static void* cosim_lookup_symbol(const char* name)
+{
+    static const char* const candidates[] = {
+        "libavr_cosim.dll",
+        "avr_cosim.dll",
+        NULL
+    };
+    for (int i = 0; candidates[i]; i++) {
+        HMODULE mod = GetModuleHandleA(candidates[i]);
+        if (mod) {
+            FARPROC sym = GetProcAddress(mod, name);
+            if (sym) return (void*)sym;
+        }
+    }
+    /* Fallback: scan loaded modules in case the shim was renamed. */
+    HMODULE mods[256];
+    DWORD needed = 0;
+    if (EnumProcessModules(GetCurrentProcess(), mods, sizeof(mods), &needed)) {
+        DWORD count = needed / (DWORD)sizeof(HMODULE);
+        if (count > 256) count = 256;
+        for (DWORD i = 0; i < count; i++) {
+            FARPROC sym = GetProcAddress(mods[i], name);
+            if (sym) return (void*)sym;
+        }
+    }
+    return NULL;
+}
+#else
+#  include <dlfcn.h>
+static void* cosim_lookup_symbol(const char* name)
+{
+    return dlsym(RTLD_DEFAULT, name);
+}
+#endif
+
+/* Shared symbol cache across all three analog bridge models */
+static void* (*g_get_chip_handle)(int) = NULL;
+static void* (*g_get_active_handle)(void) = NULL;
+static int   (*g_get_bridge_abi_version)(void) = NULL;
+static const char* (*g_get_abi_tag)(void) = NULL;
+static int   g_abi_checked = 0;
+static int   g_abi_ok = 1;
+
+static void (*g_set_voltage)(void*, int, double) = NULL;
+static int  (*g_get_analog_outputs)(void*, double*, int) = NULL;
+static void (*g_set_operating_voltage)(void*, double) = NULL;
+
+static int resolve_common_symbols(void)
+{
+    if (!g_get_chip_handle) {
+        g_get_chip_handle = (void* (*)(int))cosim_lookup_symbol(
+            "vioavr_cosim_get_chip_handle");
+    }
+    if (!g_get_active_handle) {
+        g_get_active_handle = (void* (*)(void))cosim_lookup_symbol(
+            "vioavr_cosim_get_active_handle");
+    }
+    if (!g_abi_checked) {
+        if (!g_get_bridge_abi_version) {
+            g_get_bridge_abi_version = (int (*)(void))cosim_lookup_symbol(
+                "vioavr_cosim_bridge_abi_version");
+        }
+        if (!g_get_abi_tag) {
+            g_get_abi_tag = (const char* (*)(void))cosim_lookup_symbol(
+                "vioavr_cosim_abi_tag");
+        }
+        if (g_get_bridge_abi_version || g_get_abi_tag) {
+            g_abi_checked = 1;
+            if (g_get_bridge_abi_version) {
+                int ver = g_get_bridge_abi_version();
+                if (ver != VIOAVR_COSIM_BRIDGE_ABI_VERSION) {
+                    fprintf(stderr,
+                            "[COSIM] Bridge ABI version mismatch: shim=%d bridge=%d\n",
+                            ver, VIOAVR_COSIM_BRIDGE_ABI_VERSION);
+                    g_abi_ok = 0;
+                }
+            }
+            if (g_get_abi_tag) {
+                const char* tag = g_get_abi_tag();
+                if (!tag || strcmp(tag, VIOAVR_COSIM_ABI_TAG) != 0) {
+                    fprintf(stderr,
+                            "[COSIM] Cosim ABI tag mismatch: shim=%s bridge=%s\n",
+                            tag ? tag : "(null)", VIOAVR_COSIM_ABI_TAG);
+                    g_abi_ok = 0;
+                }
+            }
+        } else if (g_get_chip_handle || g_get_active_handle) {
+            /* Legacy shim without ABI query symbols — allow backwards compat. */
+            g_abi_checked = 1;
+            g_abi_ok = 1;
+        }
+    }
+    return g_abi_ok;
+}
+
+static void* lookup_chip_handle(int chip_index)
+{
+    if (!resolve_common_symbols() || !g_abi_ok) return NULL;
+    if (chip_index < 0) chip_index = 0;
+    if (g_get_chip_handle) {
+        return g_get_chip_handle(chip_index);
+    }
+    if (chip_index == 0 && g_get_active_handle) {
+        return g_get_active_handle();
+    }
+    return NULL;
+}
+
+static int read_int_param(Mif_Private_t* mif_private, int index, int fallback)
+{
+    if (!mif_private || index < 0 || index >= mif_private->num_param)
+        return fallback;
+    if (!mif_private->param || !mif_private->param[index] ||
+        !mif_private->param[index]->element)
+        return fallback;
+    return (int)mif_private->param[index]->element[0].rvalue;
+}
 
 /*
  * cm_avr_adc_bridge — XSPICE analog code model
@@ -12,72 +138,31 @@ extern void cm_avr_vcc_bridge(Mif_Private_t *);
  * Reads analog voltage from circuit node and injects it into the
  * VioAVR analog signal bank for processing by the emulated ADC.
  *
- * Ports:
- *   in  — analog voltage input (scalar)
- *   out — unity-gain voltage output (mirrors input)
- *
  * Parameters:
- *   channel — analog signal bank channel (default 0)
- *
- * Lazy-initializes via dlsym to find the active VioAVR handle
- * exported by libavr_cosim.so (loaded by d_cosim).
+ *   channel — analog signal bank channel (default 0, range 0-127)
+ *   chip    — global AVR chip index in cosim registry (default 0)
  *
  * Netlist usage:
  *   A_avr_adc [adc_node 0] [dummy 0] avr_adc_bridge
- *   .model avr_adc_bridge avr_adc_bridge(channel=0)
+ *   .model avr_adc_bridge avr_adc_bridge(channel=0 chip=0)
  */
-
-/* Function pointer cache (shared across instances) */
-static void* (*g_get_handle)(void) = NULL;
-static void (*g_set_voltage)(void*, int, double) = NULL;
-static void* g_avr_handle = NULL;
-static int   g_initialized = 0;
-
-static void try_resolve_symbols(void)
-{
-    if (g_get_handle) return;
-
-    /* Resolve from any loaded library (RTLD_DEFAULT).
-     * libavr_cosim.so must be loaded with RTLD_GLOBAL for this to work. */
-    g_get_handle = (void* (*)(void))dlsym(RTLD_DEFAULT,
-                                          "vioavr_cosim_get_active_handle");
-    g_set_voltage = (void (*)(void*, int, double))dlsym(
-        RTLD_DEFAULT, "vioavr_set_external_voltage");
-
-    if (g_get_handle) {
-        g_avr_handle = g_get_handle();
-        if (g_avr_handle) {
-            g_initialized = 1;
-        }
-    }
-}
-
 void cm_avr_adc_bridge(Mif_Private_t *mif_private)
 {
-    double voltage;
-    int channel;
-
-    /* On first call, try to resolve symbols from the loaded cosim shim. */
-    if (!g_initialized) {
-        try_resolve_symbols();
+    if (!g_set_voltage) {
+        g_set_voltage = (void (*)(void*, int, double))cosim_lookup_symbol(
+            "vioavr_set_external_voltage");
     }
 
-    /* Read the analog input voltage */
-    voltage = mif_private->conn[0]->port[0]->input.rvalue;
-
-    /* Read channel parameter */
-    channel = (int)mif_private->param[0]->element[0].rvalue;
+    double voltage = mif_private->conn[0]->port[0]->input.rvalue;
+    int channel = read_int_param(mif_private, 0, 0);
+    int chip    = read_int_param(mif_private, 1, 0);
     if (channel < 0)   channel = 0;
     if (channel > 127) channel = 127;
 
-    /* Inject into AVR analog signal bank (if handle is alive) */
-    if (g_initialized && g_avr_handle && g_set_voltage) {
-        /* Attempt to get fresh handle each time (handle may change
-         * across simulation restarts within the same ngspice session) */
-        void* current_handle = g_get_handle ? g_get_handle() : NULL;
-        if (current_handle) {
-            g_avr_handle = current_handle;
-            g_set_voltage(g_avr_handle, channel, voltage);
+    if (g_set_voltage) {
+        void* avr = lookup_chip_handle(chip);
+        if (avr) {
+            g_set_voltage(avr, channel, voltage);
         }
     }
 
@@ -86,70 +171,34 @@ void cm_avr_adc_bridge(Mif_Private_t *mif_private)
     mif_private->conn[1]->port[0]->partial[0].port[0] = 1.0;
 }
 
-/* ------------------------------------------------------------------ */
-/* cm_avr_dac_bridge — XSPICE analog code model                       */
-/*                                                                    */
-/* Reads DAC voltage from VioAVR analog outputs and presents it       */
-/* as an analog node voltage to ngspice.                              */
-/*                                                                    */
-/* Ports:                                                             */
-/*   out — analog voltage output (scalar)                             */
-/*                                                                    */
-/* Parameters:                                                        */
-/*   channel — index into analog outputs vector (default 0)           */
-/*                                                                    */
-/* Lazy-initializes via dlsym to find the active VioAVR handle        */
-/* exported by libavr_cosim.so (loaded by d_cosim).                   */
-/*                                                                    */
-/* Netlist usage:                                                     */
-/*   A_avr_dac [dac_node 0] avr_dac_bridge                            */
-/*   .model avr_dac_bridge avr_dac_bridge(channel=0)                  */
-/* ------------------------------------------------------------------ */
-
-/* Function pointer cache for get_analog_outputs */
-static int (*g_get_analog_outputs)(void*, double*, int) = NULL;
-static int g_dac_initialized = 0;
-
-static void try_resolve_dac_symbols(void)
-{
-    if (g_get_analog_outputs) return;
-
-    if (!g_get_handle) {
-        g_get_handle = (void* (*)(void))dlsym(RTLD_DEFAULT,
-                                              "vioavr_cosim_get_active_handle");
-    }
-    g_get_analog_outputs = (int (*)(void*, double*, int))dlsym(
-        RTLD_DEFAULT, "vioavr_get_analog_outputs");
-
-    if (g_get_handle && g_get_analog_outputs) {
-        void* h = g_get_handle();
-        if (h) {
-            g_avr_handle = h;
-            g_initialized = 1;
-            g_dac_initialized = 1;
-        }
-    }
-}
-
+/*
+ * cm_avr_dac_bridge — XSPICE analog code model
+ *
+ * Reads DAC voltage from VioAVR analog outputs and presents it
+ * as an analog node voltage to ngspice.
+ *
+ * Parameters:
+ *   channel — index into analog outputs vector (default 0, range 0-3)
+ *   chip    — global AVR chip index in cosim registry (default 0)
+ */
 void cm_avr_dac_bridge(Mif_Private_t *mif_private)
 {
-    int channel;
-    double outputs[4];
-
-    if (!g_dac_initialized) {
-        try_resolve_dac_symbols();
+    if (!g_get_analog_outputs) {
+        g_get_analog_outputs = (int (*)(void*, double*, int))cosim_lookup_symbol(
+            "vioavr_get_analog_outputs");
     }
 
-    channel = (int)mif_private->param[0]->element[0].rvalue;
-    if (channel < 0)   channel = 0;
-    if (channel > 3)   channel = 3;
+    int channel = read_int_param(mif_private, 0, 0);
+    int chip    = read_int_param(mif_private, 1, 0);
+    if (channel < 0) channel = 0;
+    if (channel > 3) channel = 3;
 
     double vout = 0.0;
-    if (g_dac_initialized && g_avr_handle && g_get_analog_outputs) {
-        void* current_handle = g_get_handle ? g_get_handle() : NULL;
-        if (current_handle) {
-            g_avr_handle = current_handle;
-            int n = g_get_analog_outputs(g_avr_handle, outputs, 4);
+    double outputs[4];
+    if (g_get_analog_outputs) {
+        void* avr = lookup_chip_handle(chip);
+        if (avr) {
+            int n = g_get_analog_outputs(avr, outputs, 4);
             if (channel < n) {
                 vout = outputs[channel];
             }
@@ -157,68 +206,37 @@ void cm_avr_dac_bridge(Mif_Private_t *mif_private)
     }
 
     /* Input: dummy read (grounded) */
-    double vin = mif_private->conn[0]->port[0]->input.rvalue;
+    (void)mif_private->conn[0]->port[0]->input.rvalue;
 
     /* Output: DAC voltage */
     mif_private->conn[1]->port[0]->output.rvalue = vout;
     mif_private->conn[1]->port[0]->partial[0].port[0] = 1.0;
 }
 
-/* ------------------------------------------------------------------ */
-/* cm_avr_vcc_bridge — Dynamic VCC tracking for co-simulation          */
-/*                                                                     */
-/* Reads VCC voltage from an analog circuit node and injects it into   */
-/* the AVR core via vioavr_set_operating_voltage(), which propagates   */
-/* to all VDD-dependent peripherals (ADC, AC, DAC, ZCD, Opamp).       */
-/*                                                                     */
-/* Ports:                                                             */
-/*   vcc — analog voltage input (VCC node)                            */
-/*   out — unity-gain voltage output (mirrors input for Newton)       */
-/*                                                                     */
-/* Netlist usage:                                                     */
-/*   A_avr_vcc [vcc_node 0] [dummy 0] avr_vcc_bridge                  */
-/*   .model avr_vcc_bridge avr_vcc_bridge                             */
-/* ------------------------------------------------------------------ */
-
-static void (*g_set_operating_voltage)(void*, double) = NULL;
-static int g_vcc_initialized = 0;
-
-static void try_resolve_vcc_symbols(void)
-{
-    if (g_set_operating_voltage) return;
-
-    if (!g_get_handle) {
-        g_get_handle = (void* (*)(void))dlsym(RTLD_DEFAULT,
-                                              "vioavr_cosim_get_active_handle");
-    }
-    g_set_operating_voltage = (void (*)(void*, double))dlsym(
-        RTLD_DEFAULT, "vioavr_set_operating_voltage");
-
-    if (g_get_handle && g_set_operating_voltage) {
-        void* h = g_get_handle();
-        if (h) {
-            g_avr_handle = h;
-            g_initialized = 1;
-            g_vcc_initialized = 1;
-        }
-    }
-}
-
+/*
+ * cm_avr_vcc_bridge — Dynamic VCC tracking for co-simulation
+ *
+ * Reads VCC voltage from an analog circuit node and injects it into
+ * the AVR core via vioavr_set_operating_voltage().
+ *
+ * Parameters:
+ *   dummy — unused (kept for netlist compatibility)
+ *   chip  — global AVR chip index in cosim registry (default 0)
+ */
 void cm_avr_vcc_bridge(Mif_Private_t *mif_private)
 {
-    if (!g_vcc_initialized) {
-        try_resolve_vcc_symbols();
+    if (!g_set_operating_voltage) {
+        g_set_operating_voltage = (void (*)(void*, double))cosim_lookup_symbol(
+            "vioavr_set_operating_voltage");
     }
 
-    /* Read VCC voltage from analog input port */
     double vcc = mif_private->conn[0]->port[0]->input.rvalue;
+    int chip   = read_int_param(mif_private, 1, 0);
 
-    /* Inject into AVR core via set_operating_voltage (dlsym'd) */
-    if (g_vcc_initialized && g_avr_handle && g_set_operating_voltage) {
-        void* current_handle = g_get_handle ? g_get_handle() : NULL;
-        if (current_handle) {
-            g_avr_handle = current_handle;
-            g_set_operating_voltage(g_avr_handle, vcc);
+    if (g_set_operating_voltage) {
+        void* avr = lookup_chip_handle(chip);
+        if (avr) {
+            g_set_operating_voltage(avr, vcc);
         }
     }
 
