@@ -118,10 +118,12 @@ void jit_write_data(JitState* state, uint16_t addr, uint8_t value) {
         state->bus->write_data(addr, value);
         return;
     }
-    auto reg_range = dev.register_file_range;
-    if (addr >= reg_range.begin && addr <= reg_range.end) {
-        state->gpr[addr - reg_range.begin] = value;
-        return;
+    if (dev.io_range.begin != 0U) {
+        auto reg_range = dev.register_file_range;
+        if (addr >= reg_range.begin && addr <= reg_range.end) {
+            state->gpr[addr - reg_range.begin] = value;
+            return;
+        }
     }
     auto sram = dev.sram_range();
     if (addr >= sram.begin && addr <= sram.end) {
@@ -320,14 +322,14 @@ void jit_dec(JitState* state, uint8_t rd) {
 }
 
 void jit_sbi(JitState* state, uint8_t io_offset, uint8_t bit_index) {
-    uint16_t addr = static_cast<uint16_t>(0x20 + io_offset);
+    uint16_t addr = state->bus->io_address(io_offset);
     uint8_t val = jit_read_data(state, addr);
     val |= static_cast<uint8_t>(1u << bit_index);
     jit_write_data(state, addr, val);
 }
 
 void jit_cbi(JitState* state, uint8_t io_offset, uint8_t bit_index) {
-    uint16_t addr = static_cast<uint16_t>(0x20 + io_offset);
+    uint16_t addr = state->bus->io_address(io_offset);
     uint8_t val = jit_read_data(state, addr);
     val &= static_cast<uint8_t>(~(1u << bit_index));
     jit_write_data(state, addr, val);
@@ -482,6 +484,7 @@ void AvrJit::invalidate_all() {
     for (auto& [pc, block] : cache_.blocks)
         block.release_code();
     cache_.blocks.clear();
+    std::fill(blocks_by_pc_.begin(), blocks_by_pc_.end(), nullptr);
 }
 
 // ---------------------------------------------------------------------------
@@ -869,7 +872,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xF800) == 0xB000) {
             uint8_t reg = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t io_offset = static_cast<uint8_t>(((opcode >> 5) & 0x30) | (opcode & 0x0F));
-            uint16_t data_addr = 0x20 + io_offset;
+            uint16_t data_addr = io_base_ + io_offset;
             if (data_addr == sreg_address_) {
                 buf.movzx_membase(Reg64::rax, Reg64::r14, 38); // al = JitState.sreg
             } else {
@@ -884,7 +887,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xF800) == 0xB800) {
             uint8_t reg = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t io_offset = static_cast<uint8_t>(((opcode >> 5) & 0x30) | (opcode & 0x0F));
-            uint16_t data_addr = 0x20 + io_offset;
+            uint16_t data_addr = io_base_ + io_offset;
 #ifdef _WIN32
             buf.movzx_membase(Reg64::r8, Reg64::r14, reg);
             buf.mov(Reg64::rcx, Reg64::r14);
@@ -1121,7 +1124,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xFF00) == 0x9B00) {
             uint8_t io_offset = static_cast<uint8_t>((opcode >> 3) & 0x1F);
             uint8_t bit_index = static_cast<uint8_t>(opcode & 0x07);
-            uint16_t data_addr = static_cast<uint16_t>(0x20 + io_offset);
+            uint16_t data_addr = static_cast<uint16_t>(io_base_ + io_offset);
             bool next_2word = false;
             if (pc + 1 < flash_size_) {
                 u16 n = flash_[pc + 1];
@@ -1150,7 +1153,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xFF00) == 0x9900) {
             uint8_t io_offset = static_cast<uint8_t>((opcode >> 3) & 0x1F);
             uint8_t bit_index = static_cast<uint8_t>(opcode & 0x07);
-            uint16_t data_addr = static_cast<uint16_t>(0x20 + io_offset);
+            uint16_t data_addr = static_cast<uint16_t>(io_base_ + io_offset);
             bool next_2word = false;
             if (pc + 1 < flash_size_) {
                 u16 n = flash_[pc + 1];
@@ -1342,10 +1345,11 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 // translate: build a basic block starting at start_pc
 // ---------------------------------------------------------------------------
 bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
-                       u16 sreg_address) {
+                       u16 sreg_address, u16 io_base) {
     flash_ = flash;
     flash_size_ = flash_size;
     sreg_address_ = sreg_address;
+    io_base_ = io_base;
     translate_count_++;
     CodeBuffer buf;
 
@@ -1368,6 +1372,7 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
     // Record block start for backward branch inlining
     block_start_pc_ = start_pc;
     block_start_offset_ = buf.size();
+    std::vector<CodeBuffer::Label> loop_yield_patches;
 
     while (pc < flash_size && !block_ended && insn_count < MAX_INSTRUCTIONS) {
         u16 opcode = flash[pc];
@@ -1390,45 +1395,48 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
                 // - BRBC loops back if bit is CLEAR (ZF=1). So it must exit loop if bit is SET (ZF=0), using jnz.
                 // - BRBS loops back if bit is SET (ZF=0). So it must exit loop if bit is CLEAR (ZF=1), using jz.
                 // Failure to invert the exit check leads to severe loop inversion and CPU hangs.
+                CodeBuffer::Label exit_label;
                 if (is_brbc) {
-                    auto exit_label = buf.jnz_forward();  // exit loop if condition false (bit SET -> ZF=0)
-                    // Taken (bit CLEAR): loop back
-                    buf.add_membase_imm32(Reg64::r14, 80, loop_cycles);
-                    buf.add_membase_imm32(Reg64::r14, 72, loop_insns);
-                    
-                    // Backward branch selector:
-                    // If target fits in a signed 8-bit offset (rel8: [-128, 127]), use fast jmp_rel8 (size 2).
-                    // Otherwise, fall back to jmp_rel32 (size 5) to avoid out-of-range displacement overflow crashes.
-                    int32_t offset = static_cast<int32_t>(block_start_offset_ - buf.size());
-                    int32_t rel8 = offset - 2;
-                    if (rel8 >= -128 && rel8 <= 127) {
-                        buf.jmp_rel8(static_cast<int8_t>(rel8));
-                    } else {
-                        buf.jmp_rel32(offset - 5);
-                    }
-                    buf.patch_jnz(exit_label);
-                    // Not taken: 1 cycle for the branch, fall through
-                    buf.add_membase_imm32(Reg64::r14, 80, 1);
-                    emit_set_pc(buf, pc + 1);
+                    exit_label = buf.jnz_forward();  // exit loop if condition false (bit SET -> ZF=0)
                 } else {
-                    auto exit_label = buf.jz_forward(); // exit loop if condition false (bit CLEAR -> ZF=1)
-                    // Taken (bit SET): loop back
-                    buf.add_membase_imm32(Reg64::r14, 80, loop_cycles);
-                    buf.add_membase_imm32(Reg64::r14, 72, loop_insns);
-                    
-                    // Backward branch selector (same hybrid rel8/rel32 logic)
-                    int32_t offset = static_cast<int32_t>(block_start_offset_ - buf.size());
-                    int32_t rel8 = offset - 2;
-                    if (rel8 >= -128 && rel8 <= 127) {
-                        buf.jmp_rel8(static_cast<int8_t>(rel8));
-                    } else {
-                        buf.jmp_rel32(offset - 5);
-                    }
-                    buf.patch_jz(exit_label);
-                    // Not taken: 1 cycle for the branch, fall through
-                    buf.add_membase_imm32(Reg64::r14, 80, 1);
-                    emit_set_pc(buf, pc + 1);
+                    exit_label = buf.jz_forward();   // exit loop if condition false (bit CLEAR -> ZF=1)
                 }
+
+                // Taken: accumulate cycles & instruction count for this iteration
+                buf.add_membase_imm32(Reg64::r14, 80, loop_cycles);
+                buf.add_membase_imm32(Reg64::r14, 72, loop_insns);
+
+                // Check cycle budget / interrupt slice limit so inlined loops cannot
+                // starve interrupts or overshoot cycle_budget.
+                buf.mov_load_reg(Reg64::rax, Reg64::r14, 80); // jit_block_cycles
+                buf.mov_load_reg(Reg64::rcx, Reg64::r14, 88); // jit_synced_cycles
+                buf.sub(Reg64::rax, Reg64::rcx);              // unsynced cycles
+                buf.mov_load_reg(Reg64::rcx, Reg64::r14, 40); // cycles
+                buf.add(Reg64::rax, Reg64::rcx);              // total cycles
+                buf.cmp_membase(Reg64::rax, Reg64::r14, 96);  // cycle_budget_limit
+                loop_yield_patches.push_back(buf.jae_forward());
+
+                // Backward branch selector:
+                // If target fits in a signed 8-bit offset (rel8: [-128, 127]), use fast jmp_rel8 (size 2).
+                // Otherwise, fall back to jmp_rel32 (size 5) to avoid out-of-range displacement overflow crashes.
+                int32_t offset = static_cast<int32_t>(block_start_offset_ - buf.size());
+                int32_t rel8 = offset - 2;
+                if (rel8 >= -128 && rel8 <= 127) {
+                    buf.jmp_rel8(static_cast<int8_t>(rel8));
+                } else {
+                    buf.jmp_rel32(offset - 5);
+                }
+
+                if (is_brbc) {
+                    buf.patch_jnz(exit_label);
+                } else {
+                    buf.patch_jz(exit_label);
+                }
+                // Not taken: 1 cycle for the branch, account for exit-iteration instructions
+                buf.add_membase_imm32(Reg64::r14, 80, 1);
+                buf.add_membase_imm32(Reg64::r14, 72, loop_insns);
+                emit_set_pc(buf, pc + 1);
+
                 // Reset accumulators — post-loop instructions start fresh
                 block_cycles = 0;
                 insn_count = 0;
@@ -1459,7 +1467,7 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
         }
     }
 
-    if (insn_count == 0) return false;
+    if (insn_count == 0 && loop_yield_patches.empty()) return false;
 
     // Epilogue: add base cycles, sync pending cycles to peripherals, update instructions_executed
     if (block_cycles > 0)
@@ -1476,6 +1484,18 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
     buf.pop(Reg64::r14); // restore r14
     buf.ret();
 
+    // Cold yield stub for inlined backward loops that hit cycle_budget_limit.
+    // Instructions and cycles for the taken iteration were already accumulated.
+    if (!loop_yield_patches.empty()) {
+        for (auto& lbl : loop_yield_patches) {
+            buf.patch_jae(lbl);
+        }
+        emit_set_pc(buf, block_start_pc_);
+        JIT_CALL_2ARG(&jit_block_end_tick, 0);
+        buf.pop(Reg64::r14);
+        buf.ret();
+    }
+
     // Allocate executable memory and copy code
     size_t code_size = buf.size();
     void* exec_mem = allocate_executable(code_size);
@@ -1489,21 +1509,25 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
     block.code = exec_mem;
     block.code_size = code_size;
 
-    cache_.blocks[start_pc] = std::move(block);
+    auto& slot = cache_.blocks[start_pc];
+    slot = std::move(block);
+    if (start_pc >= blocks_by_pc_.size()) {
+        blocks_by_pc_.resize(std::max<size_t>(flash_size, start_pc + 1), nullptr);
+    }
+    blocks_by_pc_[start_pc] = &slot;
     return true;
 }
 
 // ---------------------------------------------------------------------------
-// execute: run a cached block
+// execute_block: run a pre-looked-up cached block (zero hash lookups)
 // ---------------------------------------------------------------------------
-void AvrJit::execute(uint32_t start_pc, JitState* state) {
-    auto it = cache_.blocks.find(start_pc);
-    if (it == cache_.blocks.end()) return;
+void AvrJit::execute_block(JitBlock* block, JitState* state) {
+    if (!block) return;
     execute_count_++;
     uint64_t cycles_before = state->cycles;
 
     executing_ = true;
-    it->second.func()(state);
+    block->func()(state);
     executing_ = false;
 
     execute_cycles_ += state->cycles - cycles_before;
@@ -1512,6 +1536,19 @@ void AvrJit::execute(uint32_t start_pc, JitState* state) {
         pending_invalidate_ = false;
         invalidate_all();
     }
+}
+
+// ---------------------------------------------------------------------------
+// execute: run a cached block
+// ---------------------------------------------------------------------------
+void AvrJit::execute(uint32_t start_pc, JitState* state) {
+    JitBlock* block = lookup_block(start_pc);
+    if (!block) {
+        auto it = cache_.blocks.find(start_pc);
+        if (it == cache_.blocks.end()) return;
+        block = &it->second;
+    }
+    execute_block(block, state);
 }
 
 } // namespace vioavr::core::jit

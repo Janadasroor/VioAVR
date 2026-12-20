@@ -517,10 +517,12 @@ inline u8 AvrCpu::read_data_bus(const u16 address) noexcept
 {
     if (bus_ == nullptr) return 0U;
     
-    // Fast-path 1: GPR (register_file_range)
-    auto reg_range = bus_->device().register_file_range;
-    if (address >= reg_range.begin && address <= reg_range.end) {
-        return gpr_[address - reg_range.begin];
+    // Fast-path 1: GPR (register_file_range) — only classic AVRs map r0..r31 into data space.
+    if (bus_->device().io_range.begin != 0U) {
+        auto reg_range = bus_->device().register_file_range;
+        if (address >= reg_range.begin && address <= reg_range.end) {
+            return gpr_[address - reg_range.begin];
+        }
     }
     
     // Fast-path 2: Standard SRAM (within sram_range)
@@ -542,11 +544,13 @@ inline void AvrCpu::write_data_bus(const u16 address, const u8 value) noexcept
 {
     if (bus_ == nullptr) return;
 
-    // Fast-path 1: GPR (register_file_range)
-    auto reg_range = bus_->device().register_file_range;
-    if (address >= reg_range.begin && address <= reg_range.end) {
-        gpr_[address - reg_range.begin] = value;
-        return;
+    // Fast-path 1: GPR (register_file_range) — only classic AVRs map r0..r31 into data space.
+    if (bus_->device().io_range.begin != 0U) {
+        auto reg_range = bus_->device().register_file_range;
+        if (address >= reg_range.begin && address <= reg_range.end) {
+            gpr_[address - reg_range.begin] = value;
+            return;
+        }
     }
 
     // Fast-path 2: Standard SRAM (within sram_range)

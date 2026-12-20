@@ -148,6 +148,14 @@ public:
         return static_cast<u16>(kLowIoBase + io_offset);
     }
 
+    // Translates an I/O instruction operand (0x00..0x3F) into a data-space
+    // address using the device's I/O base (0x20 on classic AVR, 0x00 on
+    // AVR8X/megaAVR-0/XMEGA).
+    [[nodiscard]] constexpr u16 io_address(u8 io_offset) const noexcept
+    {
+        return static_cast<u16>(device_.io_range.begin + io_offset);
+    }
+
     [[nodiscard]] std::span<IoPeripheral* const> peripherals() const noexcept
     {
         return peripherals_;
