@@ -28,7 +28,8 @@ MemoryBus::MemoryBus(const DeviceDescriptor& device) : device_(device)
         user_row_.resize(device_.mapped_user_signatures.size, 0xFFU);
     }
     if (device_.nvm_ctrl_count > 0) {
-        eeprom_page_buffer_.resize(device_.eeprom_bytes > 0 ? device_.eeprom_bytes : 32, 0xFFU);
+        const u32 ee_size = std::max(device_.eeprom_bytes, device_.mapped_eeprom.size);
+        eeprom_page_buffer_.resize(ee_size > 0U ? ee_size : 32U, 0xFFU);
         eeprom_buffer_dirty_.assign(eeprom_page_buffer_.size(), false);
     }
     // Devices without an EEPOM peripheral (AVR-Dx/Ex) keep the EEPROM array
