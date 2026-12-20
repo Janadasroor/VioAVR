@@ -153,6 +153,22 @@ jobs:
           done
           zip -r "${PKG_DIR}.zip" "${PKG_DIR}/"
 
+      - name: Smoke Test Release Zip (clean PATH)
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '/', '-'
+          $zip = "vioavr-$version-windows-x64.zip"
+          $dest = Join-Path $env:RUNNER_TEMP "vioavr-smoke"
+          if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+          Expand-Archive -Path $zip -DestinationPath $dest
+          $exe = Get-ChildItem -Path $dest -Recurse -Filter "vioavr.exe" | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $exe) { throw "vioavr.exe not found in $zip" }
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $out = & $exe list-devices
+          if ($LASTEXITCODE -ne 0) { throw "vioavr.exe list-devices failed with exit code $LASTEXITCODE" }
+          if (-not ($out -match "ATmega328P")) { throw "Expected ATmega328P in list-devices output" }
+          Write-Host "Smoke test passed: $exe ($($out.Count) lines)"
+
       - uses: actions/upload-artifact@v4
         with:
           name: vioavr-windows-x64
