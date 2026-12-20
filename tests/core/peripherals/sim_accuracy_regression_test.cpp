@@ -2254,3 +2254,109 @@ TEST_CASE("Regression: USART RXDATAH carries FERR and mode-gated PERR")
     CHECK(uart.read(D.rxdata_address) == 0x3CU);
     CHECK((uart.read(static_cast<u16>(D.rxdata_address + 1U)) & 0x02U) != 0U); // PERR
 }
+
+TEST_CASE("Regression: classic UART shared UCSRC/UBRRH (URSEL) and real UBRRL addresses")
+{
+    for (const char* name : {"ATmega8", "ATmega16", "ATmega32", "ATmega128"}) {
+        const auto* dev = DeviceCatalog::find(name);
+        REQUIRE(dev != nullptr);
+        REQUIRE(dev->uart_count >= 1U);
+        const auto& u0 = dev->uarts[0];
+        CHECK(u0.ubrrl_address == 0x29U);
+        CHECK(u0.ubrrh_address != 0x01U);
+        CHECK(u0.ubrrh_address != 0x00U);
+    }
+
+    // ATmega8/16/32 share 0x40 between UCSRC (URSEL=1) and UBRRH (URSEL=0).
+    const auto* m8 = DeviceCatalog::find("ATmega8");
+    REQUIRE(m8 != nullptr);
+    const auto& udesc = m8->uarts[0];
+    CHECK(udesc.ucsrc_address == 0x40U);
+    CHECK(udesc.ubrrh_address == 0x40U);
+
+    PinMux pm(4);
+    Uart uart("USART", udesc, pm);
+    uart.reset();
+    uart.write(udesc.ubrrl_address, 0x67U);
+    uart.write(udesc.ubrrh_address, 0x02U); // URSEL=0 -> UBRRH
+    uart.write(udesc.ucsrc_address, 0x86U); // URSEL=1 -> UCSRC (8N1)
+    CHECK(uart.read(udesc.ubrrl_address) == 0x67U);
+    CHECK(uart.read(udesc.ucsrc_address) == 0x86U);
+    // Verify UBRRH was not overwritten by the URSEL=1 write:
+    // UBRR = (0x02 << 8) | 0x67 = 615 -> TX bit duration = 16 * 616 = 9856 cycles.
+    // Over 2000 cycles, a byte must NOT finish transmitting yet.
+    uart.write(udesc.ucsrb_address, udesc.txen_mask);
+    uart.write(udesc.udr_address, 'A');
+    uart.tick(2000U);
+    u16 tx = 0;
+    CHECK_FALSE(uart.consume_transmitted_byte(tx));
+}
+
+TEST_CASE("Regression: classic single-TCCR Timer8 (TCCR0/TCCR2) CTC mode and Twi/Spi ranges")
+{
+    const auto* m16 = DeviceCatalog::find("ATmega16");
+    REQUIRE(m16 != nullptr);
+    const auto& t0 = m16->timers8[0];
+    CHECK(t0.tccra_address == 0x00U);
+    CHECK(t0.tccrb_address == 0x53U);
+    CHECK(t0.ocra_address == 0x5CU);
+    CHECK(t0.cs_mask == 0x07U);
+    CHECK(t0.compare_a_vector_index == 19U);
+
+    // Classic Twi must NOT blanket-claim 0x0000..0x0056 (overlaps TCCR0=0x53, GPRs, etc.).
+    Twi twi("TWI", m16->twis[0], nullptr);
+    for (const auto& r : twi.mapped_ranges()) {
+        CHECK(r.begin >= 0x20U);
+        const bool overlaps_tccr0 = (r.begin <= 0x53U && r.end >= 0x53U);
+        CHECK_FALSE(overlaps_tccr0);
+    }
+
+    // Single-TCCR CTC mode: WGM01=1 (bit 3 = 0x08), CS00=1 (0x01), OCR0=4.
+    PinMux pm(4);
+    Timer8 timer0("TIMER0", t0, &pm);
+    timer0.reset();
+    timer0.write(t0.ocra_address, 4U);
+    timer0.write(t0.timsk_address, t0.compare_a_enable_mask);
+    timer0.write(t0.tccrb_address, 0x09U); // WGM01 | CS00
+    timer0.tick(4U);
+    InterruptRequest req{};
+    CHECK(timer0.pending_interrupt_request(req));
+    CHECK(req.vector_index == 19U);
+    timer0.tick(1U);
+    CHECK(timer0.read(t0.tcnt_address) == 0U); // cleared after OCR0 + 1 (5) ticks in CTC
+
+    // ATmega328PB SPI0 must map SPDR0 at 0x4E and not claim 0x0000.
+    const auto* m328pb = DeviceCatalog::find("ATmega328PB");
+    REQUIRE(m328pb != nullptr);
+    CHECK(m328pb->spis[0].spdr_address == 0x4EU);
+    Spi spi0("SPI0", m328pb->spis[0], &pm);
+    for (const auto& r : spi0.mapped_ranges()) {
+        CHECK(r.begin >= 0x4CU);
+    }
+}
+
+TEST_CASE("Regression: AVR8L I/O base, AVR8X eeprom_bytes, and RFR2 vector counts")
+{
+    // AVR8L (ATtiny10) uses io_range 0x00..0x3F with SPL=0x3D, SPH=0x3E, SREG=0x3F.
+    const auto* tn10 = DeviceCatalog::find("ATtiny10");
+    REQUIRE(tn10 != nullptr);
+    CHECK(tn10->io_range.begin == 0x00U);
+    CHECK(tn10->io_range.end == 0x3FU);
+    CHECK(tn10->spl_address == 0x3DU);
+    CHECK(tn10->sph_address == 0x3EU);
+    CHECK(tn10->sreg_address == 0x3FU);
+
+    // AVR8X devices must report full eeprom_bytes matching mapped_eeprom.size.
+    for (const char* name : {"ATtiny412", "ATtiny1614", "AVR128DB32"}) {
+        const auto* dev = DeviceCatalog::find(name);
+        REQUIRE(dev != nullptr);
+        CHECK(dev->eeprom_bytes > 0U);
+        CHECK(dev->eeprom_bytes == dev->mapped_eeprom.size);
+    }
+
+    // ATmega128RFR2 has 77 interrupt vectors (indices 0..76).
+    const auto* rfr2 = DeviceCatalog::find("ATmega128RFR2");
+    REQUIRE(rfr2 != nullptr);
+    CHECK(rfr2->interrupt_vector_count == 77U);
+}
+

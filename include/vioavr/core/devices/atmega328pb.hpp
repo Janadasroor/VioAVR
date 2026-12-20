@@ -320,7 +320,7 @@ inline constexpr DeviceDescriptor atmega328pb {
     
     .spi_count = 2U,
     .spis = {{ {
-            .spcr_address = 0x4CU, .spsr_address = 0x4DU, .spdr_address = 0x0U,
+            .spcr_address = 0x4CU, .spsr_address = 0x4DU, .spdr_address = 0x4EU,
             .spcr_reset = 0x0U, .spsr_reset = 0x0U, .vector_index = 17U,
             .spe_mask = 0x40U, .spie_mask = 0x80U, .mstr_mask = 0x10U, .spif_mask = 0x80U, .wcol_mask = 0x40U, .sp2x_mask = 0x1U,
             .pr_address = 100, .pr_bit = 2,

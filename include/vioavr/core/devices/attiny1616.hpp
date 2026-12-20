@@ -8,7 +8,7 @@ inline constexpr DeviceDescriptor attiny1616 {
     .flash_words = 8192U,
     .sram_bytes = 2048U,
     .sram_start = 0x3800U,
-    .eeprom_bytes = 0U,
+    .eeprom_bytes = 256U,
     .interrupt_vector_count = 31U,
     .interrupt_vector_size = 4U,
     .flash_page_size = 0x40U,

@@ -8,7 +8,7 @@ inline constexpr DeviceDescriptor avr64ea32 {
     .flash_words = 32768U,
     .sram_bytes = 6144U,
     .sram_start = 0x6800U,
-    .eeprom_bytes = 0U,
+    .eeprom_bytes = 512U,
     .interrupt_vector_count = 43U,
     .interrupt_vector_size = 4U,
     .flash_page_size = 0x80U,
