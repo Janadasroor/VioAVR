@@ -36,16 +36,16 @@ inline constexpr ArduinoPin kUnoPins[] = {
     { 0, 'D', 0, "RX"  },
     { 1, 'D', 1, "TX"  },
     { 13, 'B', 5, "LED" },
-    { 18, 'D', 3, "SCL" }, // A5
-    { 19, 'D', 2, "SDA" }, // A4
+    { 18, 'C', 4, "SDA" }, // A4
+    { 19, 'C', 5, "SCL" }, // A5
 };
 
 inline constexpr ArduinoPin kNanoPins[] = {
     { 0, 'D', 0, "RX"  },
     { 1, 'D', 1, "TX"  },
     { 13, 'B', 5, "LED" },
-    { 18, 'D', 3, "SCL" }, // A5
-    { 19, 'D', 2, "SDA" }, // A4
+    { 18, 'C', 4, "SDA" }, // A4
+    { 19, 'C', 5, "SCL" }, // A5
 };
 
 inline constexpr ArduinoPin kMegaPins[] = {
@@ -71,9 +71,9 @@ inline constexpr ArduinoPin kLeonardoPins[] = {
 };
 
 inline constexpr ArduinoPin kNanoEveryPins[] = {
-    { 0, 'B', 0, "RX"  },
-    { 1, 'B', 1, "TX"  },
-    { 13, 'F', 5, "LED" },
+    { 0, 'C', 5, "RX"  },
+    { 1, 'C', 4, "TX"  },
+    { 13, 'E', 2, "LED" },
 };
 
 // Full Arduino pin mappings (all pins exposed on board headers)
@@ -224,7 +224,7 @@ inline constexpr ArduinoBoard kArduinoBoards[] = {
         "Nano Every",
         "arduino:megaavr:nona4809",
         "ATmega4809",
-        20'000'000,
+        16'000'000,
         6144, 49152,
         13, 8, true,
         kNanoEveryPins,
@@ -250,7 +250,7 @@ inline constexpr ArduinoBoard kArduinoBoards[] = {
         2048, 32256,
         13, 8, true,
         kUnoPins,
-        {},
+        "cpu=16MHzatmega328",
         "atmega/ATmegaBOOT_168_atmega328.hex"
     },
     {
@@ -261,7 +261,7 @@ inline constexpr ArduinoBoard kArduinoBoards[] = {
         2048, 32256,
         13, 8, true,
         kUnoPins,
-        {},
+        "cpu=8MHzatmega328",
         "atmega/ATmegaBOOT_168_atmega328_pro_8MHz.hex"
     },
     {
@@ -333,12 +333,13 @@ inline constexpr ArduinoBoard kArduinoBoards[] = {
     {
         "Gemma",
         "arduino:avr:gemma",
-        "ATmega328P",
+        "ATtiny85",
         8'000'000,
-        2048, 32256,
+        512, 5310,
         1, 3, false,
         {},
-        ""
+        {},
+        "gemma/gemma_v1.hex"
     },
     {
         "Esplora",
