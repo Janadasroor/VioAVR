@@ -74,12 +74,10 @@ TEST_CASE("ATmega16 inverter firmware — register initialisation")
     lo = machine->bus().read_data(OCR1AL);
     hi = machine->bus().read_data(OCR1AH);
     u16 ocr1a = (hi << 8) | lo;
-    // After init_pwm() sets OCR1A=OUTA_END (392), main() completes its two ADC
-    // conversions within 5000 cycles and calls set_duty(5) with 0V input:
-    // 5 * (HALF_TOP - DEAD_TIME) / 100 == 19.
-    constexpr u16 expected_ocr1a_min_duty = (5U * OUTA_END) / 100U;
-    CHECK_MESSAGE(ocr1a == expected_ocr1a_min_duty,
-                  "OCR1A = " << ocr1a << " (expected " << expected_ocr1a_min_duty << ")");
+    // With TWI no longer hijacking ADCSRA (0x26), real ADC conversions take
+    // 25+13 ADC clock cycles (/128 = ~4864 CPU cycles), matching ATmega328P,
+    // so init_pwm()'s OUTA_END (392) is still active at cycle 5000.
+    CHECK_MESSAGE(ocr1a == OUTA_END, "OCR1A = " << ocr1a << " (expected " << OUTA_END << ")");
 
     lo = machine->bus().read_data(OCR1BL);
     hi = machine->bus().read_data(OCR1BH);
@@ -106,10 +104,11 @@ TEST_CASE("ATmega16 inverter firmware — register initialisation")
                   "PD1 (TXD) unclaimed (available for GPIO)");
 
     // -- LED timer ----------------------------------------------------
-    // Timer0 on ATmega16 uses classic TCCR0 register at 0x53.
-    // The simulator maps TCNT0(0x52), TIFR(0x58), TIMSK(0x59) but not
-    // TCCR0 (the TWI peripheral claims 0x00-0x56 as a blanket range).
-    // We verify TIMSK OCIE0 which IS in the simulated range.
+    // Timer0 on ATmega16 uses classic single TCCR0 (0x53) and OCR0 (0x5C).
+    CHECK_MESSAGE(machine->bus().read_data(0x53) == 0x0D, // WGM01 | CS02 | CS00
+                  "TCCR0 = " << (int)machine->bus().read_data(0x53) << " (expected 0x0D)");
+    CHECK_MESSAGE(machine->bus().read_data(0x5C) == 255,
+                  "OCR0 = " << (int)machine->bus().read_data(0x5C) << " (expected 255)");
     u8 timsk = machine->bus().read_data(TIMSK);
     CHECK_MESSAGE((timsk & 0x02) == 0x02,
                   "TIMSK OCIE0 = " << ((timsk >> 1) & 1) << " (expected 1)");

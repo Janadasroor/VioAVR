@@ -8,7 +8,7 @@ inline constexpr DeviceDescriptor attiny804 {
     .flash_words = 4096U,
     .sram_bytes = 512U,
     .sram_start = 0x3E00U,
-    .eeprom_bytes = 0U,
+    .eeprom_bytes = 128U,
     .interrupt_vector_count = 31U,
     .interrupt_vector_size = 2U,
     .flash_page_size = 0x40U,

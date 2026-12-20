@@ -9,7 +9,7 @@ inline constexpr DeviceDescriptor atmega1284rfr2 {
     .sram_bytes = 16384U,
     .sram_start = 0x200U,
     .eeprom_bytes = 4096U,
-    .interrupt_vector_count = 71U,
+    .interrupt_vector_count = 77U,
     .interrupt_vector_size = 4U,
     .flash_page_size = 256U,
     .io_range = { 0x20U, 0x5FU },
