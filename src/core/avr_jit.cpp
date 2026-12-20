@@ -500,25 +500,25 @@ void AvrJit::invalidate_all() {
 #ifdef _WIN32
 #define JIT_CALL_1ARG(func_) \
     buf.mov(Reg64::rcx, Reg64::r14); \
-    buf.sub_imm8(Reg64::rsp, 40); \
+    buf.sub_imm8(Reg64::rsp, 32); \
     buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(func_)); \
     buf.call(Reg64::r11); \
-    buf.add_imm8(Reg64::rsp, 40)
+    buf.add_imm8(Reg64::rsp, 32)
 #define JIT_CALL_2ARG(func_, a1_) \
     buf.mov(Reg64::rcx, Reg64::r14); \
     buf.mov(Reg64::rdx, (a1_)); \
-    buf.sub_imm8(Reg64::rsp, 40); \
+    buf.sub_imm8(Reg64::rsp, 32); \
     buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(func_)); \
     buf.call(Reg64::r11); \
-    buf.add_imm8(Reg64::rsp, 40)
+    buf.add_imm8(Reg64::rsp, 32)
 #define JIT_CALL_3ARG(func_, a1_, a2_) \
     buf.mov(Reg64::rcx, Reg64::r14); \
     buf.mov(Reg64::rdx, (a1_)); \
     buf.mov(Reg64::r8, (a2_)); \
-    buf.sub_imm8(Reg64::rsp, 40); \
+    buf.sub_imm8(Reg64::rsp, 32); \
     buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(func_)); \
     buf.call(Reg64::r11); \
-    buf.add_imm8(Reg64::rsp, 40)
+    buf.add_imm8(Reg64::rsp, 32)
 #else
 #define JIT_CALL_1ARG(func_) \
     buf.mov(Reg64::rdi, Reg64::r14); \
@@ -547,10 +547,10 @@ static void emit_flag_call(CodeBuffer& buf, const void* helper_addr) {
     buf.mov(Reg64::rcx, Reg64::r14);
     buf.mov(Reg64::rdx, Reg64::rdx);
     buf.mov(Reg64::r9, Reg64::rax);
-    buf.sub_imm8(Reg64::rsp, 40);
+    buf.sub_imm8(Reg64::rsp, 32);
     buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(helper_addr));
     buf.call(Reg64::r11);
-    buf.add_imm8(Reg64::rsp, 40);
+    buf.add_imm8(Reg64::rsp, 32);
 #else
     buf.mov(Reg64::rdi, Reg64::r14);
     buf.mov(Reg64::rsi, Reg64::rdx);
@@ -823,10 +823,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             buf.movzx_membase(Reg64::r8, Reg64::r14, src);
             buf.mov(Reg64::rcx, Reg64::r14);
             buf.mov(Reg64::rdx, Reg64::rax);
-            buf.sub_imm8(Reg64::rsp, 40);
+            buf.sub_imm8(Reg64::rsp, 32);
             buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(&jit_write_data));
             buf.call(Reg64::r11);
-            buf.add_imm8(Reg64::rsp, 40);
+            buf.add_imm8(Reg64::rsp, 32);
 #else
             buf.movzx_membase(Reg64::rdx, Reg64::r14, src);
             buf.mov(Reg64::rdi, Reg64::r14);
@@ -852,10 +852,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             buf.movzx_membase(Reg64::r8, Reg64::r14, src);
             buf.mov(Reg64::rcx, Reg64::r14);
             buf.mov(Reg64::rdx, Reg64::rax);
-            buf.sub_imm8(Reg64::rsp, 40);
+            buf.sub_imm8(Reg64::rsp, 32);
             buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(&jit_write_data));
             buf.call(Reg64::r11);
-            buf.add_imm8(Reg64::rsp, 40);
+            buf.add_imm8(Reg64::rsp, 32);
 #else
             buf.movzx_membase(Reg64::rdx, Reg64::r14, src);
             buf.mov(Reg64::rdi, Reg64::r14);
@@ -892,10 +892,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             buf.movzx_membase(Reg64::r8, Reg64::r14, reg);
             buf.mov(Reg64::rcx, Reg64::r14);
             buf.mov(Reg64::rdx, static_cast<int32_t>(data_addr));
-            buf.sub_imm8(Reg64::rsp, 40);
+            buf.sub_imm8(Reg64::rsp, 32);
             buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(&jit_write_data));
             buf.call(Reg64::r11);
-            buf.add_imm8(Reg64::rsp, 40);
+            buf.add_imm8(Reg64::rsp, 32);
 #else
             buf.movzx_membase(Reg64::rdx, Reg64::r14, reg);
             buf.mov(Reg64::rdi, Reg64::r14);
@@ -913,10 +913,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 #ifdef _WIN32
             buf.movzx_membase(Reg64::rdx, Reg64::r14, reg);
             buf.mov(Reg64::rcx, Reg64::r14);
-            buf.sub_imm8(Reg64::rsp, 40);
+            buf.sub_imm8(Reg64::rsp, 32);
             buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(&jit_push));
             buf.call(Reg64::r11);
-            buf.add_imm8(Reg64::rsp, 40);
+            buf.add_imm8(Reg64::rsp, 32);
 #else
             buf.movzx_membase(Reg64::rsi, Reg64::r14, reg);
             buf.mov(Reg64::rdi, Reg64::r14);
@@ -985,10 +985,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
                 buf.movzx_membase(Reg64::r8, Reg64::r14, rr);
                 buf.mov(Reg64::rcx, Reg64::r14);
                 buf.mov(Reg64::rdx, static_cast<int32_t>(addr));
-                buf.sub_imm8(Reg64::rsp, 40);
+                buf.sub_imm8(Reg64::rsp, 32);
                 buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(&jit_write_data));
                 buf.call(Reg64::r11);
-                buf.add_imm8(Reg64::rsp, 40);
+                buf.add_imm8(Reg64::rsp, 32);
 #else
                 buf.movzx_membase(Reg64::rdx, Reg64::r14, rr);
                 buf.mov(Reg64::rdi, Reg64::r14);

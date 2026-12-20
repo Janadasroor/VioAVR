@@ -178,6 +178,14 @@ jobs:
       - name: Test
         run: ctest --preset ci-release
 
+      - name: Diagnose Test Failure
+        if: failure()
+        run: |
+          echo "=== Running vioavr_tests unbuffered ==="
+          PYTHONUNBUFFERED=1 ./build/tests/core/vioavr_tests.exe --no-color --test-case-exclude="*all devices*" --duration=true 2>&1 | tail -n 60 || true
+          echo "=== Checking PE/stack size ==="
+          objdump -p ./build/tests/core/vioavr_tests.exe | grep -i "stack" || true
+
       - name: Install & Verify Self-Contained Package
         run: |
           VERSION="${GITHUB_REF_NAME//\//-}"

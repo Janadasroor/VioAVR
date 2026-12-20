@@ -49,7 +49,7 @@ jobs:
           ctest --test-dir build-cov --output-on-failure -j4
           lcov --directory build-cov --capture --ignore-errors inconsistent,mismatch --output-file coverage.info
           lcov --remove coverage.info \
-            '/usr/*' '*/tests/*' '*/avr-pack/*' \
+            '/usr/*' '*/tests/*' \
             --ignore-errors inconsistent,mismatch \
             --output-file coverage.info
           {
