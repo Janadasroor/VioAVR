@@ -207,7 +207,7 @@ void Timer16::perform_tick() noexcept {
             if (tcnt_ == 0) {
                 counting_up_ = true;
                 tcnt_++;
-                tifr_ |= kTov1;
+                tifr_ |= (desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1);
                 if (update_ocr_at_bottom) { ocra_ = ocra_buffer_; ocrb_ = ocrb_buffer_; ocrc_ = ocrc_buffer_; ocrd_ = ocrd_buffer_; ocr_loaded_this_tick = true; }
                 for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.overflow_trigger_source);
             } else {
@@ -217,7 +217,7 @@ void Timer16::perform_tick() noexcept {
     } else {
         if (tcnt_ >= top) {
             tcnt_ = 0;
-            tifr_ |= kTov1;
+            tifr_ |= (desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1);
             if (update_ocr_at_top) { ocra_ = ocra_buffer_; ocrb_ = ocrb_buffer_; ocrc_ = ocrc_buffer_; ocrd_ = ocrd_buffer_; ocr_loaded_this_tick = true; }
             for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.overflow_trigger_source);
             update_pwm_pins(false); // Set pin HIGH at BOTTOM for Fast PWM non-inverting (COM=2)
@@ -229,17 +229,17 @@ void Timer16::perform_tick() noexcept {
     // Matches (skip if OCR was just loaded to prevent spurious same-tick match)
     if (!ocr_loaded_this_tick) {
     if (tcnt_ == ocra_) {
-        tifr_ |= kOcf1a;
+        tifr_ |= (desc_.compare_a_enable_mask ? desc_.compare_a_enable_mask : kOcf1a);
         update_pwm_pins(true);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_a_trigger_source);
     }
     if (tcnt_ == ocrb_) {
-        tifr_ |= kOcf1b;
+        tifr_ |= (desc_.compare_b_enable_mask ? desc_.compare_b_enable_mask : kOcf1b);
         update_pwm_pins(true);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_b_trigger_source);
     }
     if (tcnt_ == ocrc_ && desc_.ocrc_address != 0) {
-        tifr_ |= kOcf1c;
+        tifr_ |= (desc_.compare_c_enable_mask ? desc_.compare_c_enable_mask : kOcf1c);
         update_pwm_pins(true);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_c_trigger_source);
     }
@@ -444,7 +444,7 @@ void Timer16::notify_input_capture(bool high) noexcept {
 
 void Timer16::handle_input_capture() noexcept {
     icr_ = tcnt_;
-    tifr_ |= kIcf1;
+    tifr_ |= (desc_.capture_enable_mask ? desc_.capture_enable_mask : kIcf1);
     update_interrupt_state();
     for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.capture_trigger_source);
 }
@@ -555,22 +555,32 @@ void Timer16::update_pwm_pins(bool is_match, u8 channel_mask) noexcept {
 }
 
 bool Timer16::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    if ((tifr_ & kIcf1) && (timsk_ & kIcie1)) { request = {desc_.capture_vector_index, 0}; return true; }
-    if ((tifr_ & kOcf1a) && (timsk_ & kOcie1a)) { request = {desc_.compare_a_vector_index, 0}; return true; }
-    if ((tifr_ & kOcf1b) && (timsk_ & kOcie1b)) { request = {desc_.compare_b_vector_index, 0}; return true; }
-    if ((tifr_ & kOcf1c) && (timsk_ & kOcie1c)) { request = {desc_.compare_c_vector_index, 0}; return true; }
+    const u8 ic_mask = desc_.capture_enable_mask ? desc_.capture_enable_mask : kIcf1;
+    const u8 oa_mask = desc_.compare_a_enable_mask ? desc_.compare_a_enable_mask : kOcf1a;
+    const u8 ob_mask = desc_.compare_b_enable_mask ? desc_.compare_b_enable_mask : kOcf1b;
+    const u8 oc_mask = desc_.compare_c_enable_mask ? desc_.compare_c_enable_mask : kOcf1c;
+    const u8 ov_mask = desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1;
+    if ((tifr_ & ic_mask) && (timsk_ & ic_mask)) { request = {desc_.capture_vector_index, 0}; return true; }
+    if ((tifr_ & oa_mask) && (timsk_ & oa_mask)) { request = {desc_.compare_a_vector_index, 0}; return true; }
+    if ((tifr_ & ob_mask) && (timsk_ & ob_mask)) { request = {desc_.compare_b_vector_index, 0}; return true; }
+    if ((tifr_ & oc_mask) && (timsk_ & oc_mask)) { request = {desc_.compare_c_vector_index, 0}; return true; }
     if ((tifr_ & kOcf1d) && (timsk_ & kOcie1d) && desc_.compare_d_vector_index != 0) { request = {desc_.compare_d_vector_index, 0}; return true; }
-    if ((tifr_ & kTov1) && (timsk_ & kToie1)) { request = {desc_.overflow_vector_index, 0}; return true; }
+    if ((tifr_ & ov_mask) && (timsk_ & ov_mask)) { request = {desc_.overflow_vector_index, 0}; return true; }
     return false;
 }
 
 bool Timer16::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (request.vector_index == desc_.capture_vector_index) tifr_ &= static_cast<u8>(~kIcf1);
-    else if (request.vector_index == desc_.compare_a_vector_index) tifr_ &= static_cast<u8>(~kOcf1a);
-    else if (request.vector_index == desc_.compare_b_vector_index) tifr_ &= static_cast<u8>(~kOcf1b);
-    else if (request.vector_index == desc_.compare_c_vector_index) tifr_ &= static_cast<u8>(~kOcf1c);
+    const u8 ic_mask = desc_.capture_enable_mask ? desc_.capture_enable_mask : kIcf1;
+    const u8 oa_mask = desc_.compare_a_enable_mask ? desc_.compare_a_enable_mask : kOcf1a;
+    const u8 ob_mask = desc_.compare_b_enable_mask ? desc_.compare_b_enable_mask : kOcf1b;
+    const u8 oc_mask = desc_.compare_c_enable_mask ? desc_.compare_c_enable_mask : kOcf1c;
+    const u8 ov_mask = desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1;
+    if (request.vector_index == desc_.capture_vector_index) tifr_ &= static_cast<u8>(~ic_mask);
+    else if (request.vector_index == desc_.compare_a_vector_index) tifr_ &= static_cast<u8>(~oa_mask);
+    else if (request.vector_index == desc_.compare_b_vector_index) tifr_ &= static_cast<u8>(~ob_mask);
+    else if (request.vector_index == desc_.compare_c_vector_index) tifr_ &= static_cast<u8>(~oc_mask);
     else if (request.vector_index == desc_.compare_d_vector_index && desc_.compare_d_vector_index != 0) tifr_ &= static_cast<u8>(~kOcf1d);
-    else if (request.vector_index == desc_.overflow_vector_index) tifr_ &= static_cast<u8>(~kTov1);
+    else if (request.vector_index == desc_.overflow_vector_index) tifr_ &= static_cast<u8>(~ov_mask);
     update_interrupt_state();
     return true;
 }
@@ -587,13 +597,18 @@ void Timer16::on_power_state_change() noexcept {
 }
 
 void Timer16::update_interrupt_state() noexcept {
+    const u8 ic_mask = desc_.capture_enable_mask ? desc_.capture_enable_mask : kIcf1;
+    const u8 oa_mask = desc_.compare_a_enable_mask ? desc_.compare_a_enable_mask : kOcf1a;
+    const u8 ob_mask = desc_.compare_b_enable_mask ? desc_.compare_b_enable_mask : kOcf1b;
+    const u8 oc_mask = desc_.compare_c_enable_mask ? desc_.compare_c_enable_mask : kOcf1c;
+    const u8 ov_mask = desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1;
     bool pending = false;
-    if ((tifr_ & kIcf1) && (timsk_ & kIcie1)) pending = true;
-    else if ((tifr_ & kOcf1a) && (timsk_ & kOcie1a)) pending = true;
-    else if ((tifr_ & kOcf1b) && (timsk_ & kOcie1b)) pending = true;
-    else if ((tifr_ & kOcf1c) && (timsk_ & kOcie1c)) pending = true;
+    if ((tifr_ & ic_mask) && (timsk_ & ic_mask)) pending = true;
+    else if ((tifr_ & oa_mask) && (timsk_ & oa_mask)) pending = true;
+    else if ((tifr_ & ob_mask) && (timsk_ & ob_mask)) pending = true;
+    else if ((tifr_ & oc_mask) && (timsk_ & oc_mask)) pending = true;
     else if ((tifr_ & kOcf1d) && (timsk_ & kOcie1d) && desc_.compare_d_vector_index != 0) pending = true;
-    else if ((tifr_ & kTov1) && (timsk_ & kToie1)) pending = true;
+    else if ((tifr_ & ov_mask) && (timsk_ & ov_mask)) pending = true;
     set_interrupt_pending(pending);
 }
 

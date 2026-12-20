@@ -5,6 +5,7 @@
 #include "vioavr/core/hex_image.hpp"
 #include "vioavr/core/gpio_port.hpp"
 #include "vioavr/core/uart.hpp"
+#include "vioavr/core/uart8x.hpp"
 #include "vioavr/core/usb.hpp"
 #include "vioavr/core/usb_host_sim.hpp"
 #include "vioavr/core/logger.hpp"
@@ -383,22 +384,31 @@ int cmd_arduino_list() {
               << "Arduino Boards (" << names.size() << ")"
               << Terminal::reset_all() << "\n\n";
 
-    std::string last_mcu;
+    std::vector<std::string> mcu_order;
+    std::map<std::string, std::vector<const vioavr::core::ArduinoBoard*>> by_mcu;
     for (auto& name : names) {
         auto* board = vioavr::core::find_arduino_board(name);
         if (!board) continue;
-        if (board->mcu != last_mcu) {
-            if (!last_mcu.empty()) std::cout << "\n";
-            last_mcu = board->mcu;
-            std::cout << Terminal::fg(Terminal::Color::green) << Terminal::style(Terminal::Style::bold)
-                      << board->mcu << Terminal::reset_all() << "\n";
+        std::string mcu(board->mcu);
+        if (by_mcu.find(mcu) == by_mcu.end()) {
+            mcu_order.push_back(mcu);
         }
-        std::cout << "  " << Terminal::fg(Terminal::Color::yellow) << std::left
-                  << std::setw(20) << board->name << Terminal::reset_all()
-                  << Terminal::fg(Terminal::Color::bright_black)
-                  << std::setw(16) << board->fqbn
-                  << std::setw(6) << (std::to_string(board->f_cpu / 1'000'000) + "MHz")
-                  << Terminal::reset_all() << "\n";
+        by_mcu[mcu].push_back(board);
+    }
+
+    for (size_t gi = 0; gi < mcu_order.size(); ++gi) {
+        if (gi > 0) std::cout << "\n";
+        const auto& mcu = mcu_order[gi];
+        std::cout << Terminal::fg(Terminal::Color::green) << Terminal::style(Terminal::Style::bold)
+                  << mcu << Terminal::reset_all() << "\n";
+        for (const auto* board : by_mcu[mcu]) {
+            std::cout << "  " << Terminal::fg(Terminal::Color::yellow) << std::left
+                      << std::setw(20) << board->name << Terminal::reset_all()
+                      << Terminal::fg(Terminal::Color::bright_black)
+                      << std::setw(34) << board->fqbn
+                      << (std::to_string(board->f_cpu / 1'000'000) + "MHz")
+                      << Terminal::reset_all() << "\n";
+        }
     }
     std::cout << "\n";
     return 0;
@@ -869,6 +879,23 @@ int cmd_arduino_run(const std::vector<std::string>& positional,
     };
 
     Uart* serial_uart = nullptr;
+    std::vector<Uart8x*> serial_uarts8x;
+    auto drain_tx8x = [&]() {
+        bool wrote = false;
+        for (auto* u8x : serial_uarts8x) {
+            u16 data = 0;
+            while (u8x->consume_transmitted_byte(data)) {
+                u8 byte = static_cast<u8>(data & 0xFF);
+                if (serial_mode == SerialMode::pty && pty_master_fd != -1) {
+                    [[maybe_unused]] ssize_t n = ::write(pty_master_fd, &byte, 1);
+                } else {
+                    std::cout.put(static_cast<char>(byte));
+                }
+                wrote = true;
+            }
+        }
+        if (wrote) std::cout.flush();
+    };
 #ifndef _WIN32
     int dtr_state = -1; // -1 = unknown, 0 = high, 1 = low
     u64 dtr_reset_cooldown = 0;
@@ -876,7 +903,8 @@ int cmd_arduino_run(const std::vector<std::string>& positional,
     if (serial_mode != SerialMode::none && (board ? board->has_serial : true)) {
         auto uarts = machine->peripherals_of_type<Uart>();
         if (!uarts.empty()) serial_uart = uarts[0];
-        if (serial_uart) {
+        if (!serial_uart) serial_uarts8x = machine->peripherals_of_type<Uart8x>();
+        if (serial_uart || !serial_uarts8x.empty()) {
 #ifndef _WIN32
             if (serial_mode == SerialMode::pty) {
                 pty_master_fd = create_pty(pty_slave_path);
@@ -948,7 +976,7 @@ int cmd_arduino_run(const std::vector<std::string>& positional,
         if (!use_bootloader && cpu.state() != CpuState::running)
             break;
         u64 chunk = kSerialPollInterval;
-        if (!serial_uart && !usb_host) chunk = max_cycles;
+        if (!serial_uart && serial_uarts8x.empty() && !usb_host) chunk = max_cycles;
         cpu.run(chunk);
 
         // Simulate USB connect after bootloader initializes USB
@@ -995,6 +1023,8 @@ int cmd_arduino_run(const std::vector<std::string>& positional,
         if (serial_uart) {
             drain_tx(serial_uart);
             inject_rx(serial_uart);
+        } else if (!serial_uarts8x.empty()) {
+            drain_tx8x();
         }
     }
 
@@ -1017,6 +1047,11 @@ int cmd_arduino_run(const std::vector<std::string>& positional,
             machine->step();
         }
         drain_tx(serial_uart);
+        std::cout.flush();
+    } else if (!serial_uarts8x.empty()) {
+        drain_tx8x();
+        machine->run(50000);
+        drain_tx8x();
         std::cout.flush();
     }
 
@@ -1235,7 +1270,23 @@ int cmd_arduino(int argc, char** argv) {
             ++i;
         } else if (arg.substr(0, 2) == "--") {
             std::string key(arg.substr(2));
-            if (i + 1 < argc && argv[i + 1][0] != '-') {
+            if (key == "show-state") {
+                options[key] = "true";
+            } else if (key == "serial") {
+                if (i + 1 < argc && (std::string_view(argv[i + 1]) == "stdio" ||
+                                     std::string_view(argv[i + 1]) == "pty")) {
+                    options[key] = argv[++i];
+                } else {
+                    options[key] = "true";
+                }
+            } else if (key == "bootloader") {
+                if (i + 1 < argc && argv[i + 1][0] != '-' &&
+                    std::string_view(argv[i + 1]).ends_with(".hex")) {
+                    options[key] = argv[++i];
+                } else {
+                    options[key] = "true";
+                }
+            } else if (i + 1 < argc && argv[i + 1][0] != '-') {
                 options[key] = argv[++i];
             } else {
                 options[key] = "true";

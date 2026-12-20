@@ -67,6 +67,7 @@ HexImage HexImageLoader::load_text(const std::string_view text, const DeviceDesc
     bool eof_seen = false;
     u32 upper_linear_base = 0U;
     u32 image_end = 0U;
+    u32 min_address = UINT32_MAX;
 
     std::size_t cursor = 0U;
     while (cursor <= text.size()) {
@@ -128,6 +129,9 @@ HexImage HexImageLoader::load_text(const std::string_view text, const DeviceDesc
                 throw std::out_of_range("HEX image exceeds configured flash capacity");
             }
             std::ranges::copy(record_bytes, flash_bytes.begin() + static_cast<std::ptrdiff_t>(absolute_address));
+            if (byte_count > 0U) {
+                min_address = std::min(min_address, absolute_address);
+            }
             image_end = std::max(image_end, record_end);
             break;
         }
@@ -171,7 +175,9 @@ HexImage HexImageLoader::load_text(const std::string_view text, const DeviceDesc
 
     HexImage image;
     image.flash_words = bytes_to_words(flash_bytes);
-    image.entry_word = 0U;
+    image.entry_word = (min_address != UINT32_MAX && min_address > 0U && min_address < image_end)
+        ? (min_address / 2U)
+        : 0U;
     return image;
 }
 

@@ -74,7 +74,12 @@ TEST_CASE("ATmega16 inverter firmware — register initialisation")
     lo = machine->bus().read_data(OCR1AL);
     hi = machine->bus().read_data(OCR1AH);
     u16 ocr1a = (hi << 8) | lo;
-    CHECK_MESSAGE(ocr1a == OUTA_END, "OCR1A = " << ocr1a << " (expected " << OUTA_END << ")");
+    // After init_pwm() sets OCR1A=OUTA_END (392), main() completes its two ADC
+    // conversions within 5000 cycles and calls set_duty(5) with 0V input:
+    // 5 * (HALF_TOP - DEAD_TIME) / 100 == 19.
+    constexpr u16 expected_ocr1a_min_duty = (5U * OUTA_END) / 100U;
+    CHECK_MESSAGE(ocr1a == expected_ocr1a_min_duty,
+                  "OCR1A = " << ocr1a << " (expected " << expected_ocr1a_min_duty << ")");
 
     lo = machine->bus().read_data(OCR1BL);
     hi = machine->bus().read_data(OCR1BH);
