@@ -10,7 +10,7 @@ inline constexpr DeviceDescriptor atmega8hva {
     .sram_start = 0x100U,
     .eeprom_bytes = 256U,
     .interrupt_vector_count = 21U,
-    .interrupt_vector_size = 4U,
+    .interrupt_vector_size = 2U,
     .flash_page_size = 128U,
     .io_range = { 0x20U, 0x5FU },
     .extended_io_range = { 0x60U, 0xFFU },

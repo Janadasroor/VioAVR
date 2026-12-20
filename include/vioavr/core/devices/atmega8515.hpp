@@ -10,7 +10,7 @@ inline constexpr DeviceDescriptor atmega8515 {
     .sram_start = 0x60U,
     .eeprom_bytes = 512U,
     .interrupt_vector_count = 17U,
-    .interrupt_vector_size = 4U,
+    .interrupt_vector_size = 2U,
     .flash_page_size = 64U,
     .io_range = { 0x20U, 0x5FU },
     .extended_io_range = { 0x60U, 0x5FU },

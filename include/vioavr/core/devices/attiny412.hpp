@@ -10,7 +10,7 @@ inline constexpr DeviceDescriptor attiny412 {
     .sram_start = 0x3F00U,
     .eeprom_bytes = 0U,
     .interrupt_vector_count = 26U,
-    .interrupt_vector_size = 4U,
+    .interrupt_vector_size = 2U,
     .flash_page_size = 0x40U,
     .register_file_range = { 0x0000, 0x001F },
     .io_range = { 0x0000, 0x003F },

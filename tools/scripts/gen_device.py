@@ -1534,7 +1534,7 @@ inline constexpr DeviceDescriptor {safe_name} {{
     .sram_start = {hx(sram_start)},
     .eeprom_bytes = {eeprom['size']}U,
     .interrupt_vector_count = {len(data['interrupts'])}U,
-    .interrupt_vector_size = {4 if flash['size'] > 4096 else 2}U,
+    .interrupt_vector_size = {4 if (flash['size'] > 8192 or name.lower() in ('at90usb82', 'atmega8u2')) else 2}U,
     .flash_page_size = {flash['pagesize']}U,
     .io_range = {{ {hx(io_start)}, {hx(io_end)} }},
     .extended_io_range = {{ {hx(ext_io_start)}, {hx(ext_io_end)} }},
