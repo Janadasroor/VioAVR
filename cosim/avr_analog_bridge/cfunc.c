@@ -5,6 +5,7 @@ extern void cm_avr_adc_bridge(Mif_Private_t *);
 extern void cm_avr_dac_bridge(Mif_Private_t *);
 extern void cm_avr_vcc_bridge(Mif_Private_t *);
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -159,7 +160,7 @@ void cm_avr_adc_bridge(Mif_Private_t *mif_private)
     if (channel < 0)   channel = 0;
     if (channel > 127) channel = 127;
 
-    if (g_set_voltage) {
+    if (g_set_voltage && isfinite(voltage)) {
         void* avr = lookup_chip_handle(chip);
         if (avr) {
             g_set_voltage(avr, channel, voltage);
@@ -208,9 +209,9 @@ void cm_avr_dac_bridge(Mif_Private_t *mif_private)
     /* Input: dummy read (grounded) */
     (void)mif_private->conn[0]->port[0]->input.rvalue;
 
-    /* Output: DAC voltage */
+    /* Output: DAC voltage (independent of dummy input, so Jacobian partial is 0.0) */
     mif_private->conn[1]->port[0]->output.rvalue = vout;
-    mif_private->conn[1]->port[0]->partial[0].port[0] = 1.0;
+    mif_private->conn[1]->port[0]->partial[0].port[0] = 0.0;
 }
 
 /*
@@ -233,7 +234,7 @@ void cm_avr_vcc_bridge(Mif_Private_t *mif_private)
     double vcc = mif_private->conn[0]->port[0]->input.rvalue;
     int chip   = read_int_param(mif_private, 1, 0);
 
-    if (g_set_operating_voltage) {
+    if (g_set_operating_voltage && isfinite(vcc) && vcc >= 0.0) {
         void* avr = lookup_chip_handle(chip);
         if (avr) {
             g_set_operating_voltage(avr, vcc);

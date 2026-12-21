@@ -1045,7 +1045,16 @@ std::vector<double> VioSpice::get_analog_outputs() {
 }
 
 void VioSpice::step_duration(double seconds) {
-    cpu_.run_duration(seconds);
+    if (has_frequency_override_ && frequency_ > 0.0) {
+        const double cycles_to_run = (seconds * frequency_) + cycle_accumulator_;
+        const u64 budget = static_cast<u64>(cycles_to_run);
+        cycle_accumulator_ = cycles_to_run - static_cast<double>(budget);
+        if (budget > 0U) {
+            cpu_.run(budget);
+        }
+    } else {
+        cpu_.run_duration(seconds);
+    }
     bridge_hc05();
 }
 
@@ -1086,6 +1095,7 @@ void VioSpice::tick_timer2_async(u64 ticks) {
 }
 
 void VioSpice::reset() {
+    cycle_accumulator_ = 0.0;
     cpu_.reset();
     pin_mux_.reset();
     for (auto& p : owned_peripherals_) {
@@ -1094,7 +1104,12 @@ void VioSpice::reset() {
 }
 
 void VioSpice::set_frequency(double hz) {
-    frequency_ = hz;
+    if (hz > 0.0) {
+        frequency_ = hz;
+        has_frequency_override_ = true;
+    } else {
+        has_frequency_override_ = false;
+    }
 }
 
 void VioSpice::set_quantum(u64 cycles) {

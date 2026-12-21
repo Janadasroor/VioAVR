@@ -126,6 +126,8 @@ private:
     TraceMultiplexer trace_mux_;
     u64 quantum_ {1000};
     double frequency_ {16000000.0};
+    bool has_frequency_override_ {false};
+    double cycle_accumulator_ {0.0};
     std::vector<std::unique_ptr<IoPeripheral>> owned_peripherals_;
     Uart* uart0_ {nullptr};
     Uart8x* uart8x0_ {nullptr};

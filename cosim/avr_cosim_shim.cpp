@@ -93,6 +93,7 @@ struct MultiCosimInst {
     int      pty_fd;
     char     pty_link_path[256]; /* symlink path to unlink on cleanup */
     int      pins_initialized;   /* flag: override XSPICE's default {ZERO,STRONG} once */
+    double   min_step;           /* minimum simulation quantum in seconds */
 };
 
 /* Process-global registry of active AVR chip handles (indexed by global chip ID).
@@ -179,35 +180,38 @@ static void shim_step(struct co_info* info)
         if (delta > 0) {
             chip->last_vtime = info->vtime;
             chip->accumulated_time += delta;
-            const double min_step = 1.0e-6;
+            const double min_step = (multi->min_step > 0.0) ? multi->min_step : 1.0e-6;
             if (chip->accumulated_time >= min_step) {
                 vioavr_step_duration(chip->avr, chip->accumulated_time);
                 chip->accumulated_time = 0.0;
 
-                /* Read from live PTY (interactive Bluetooth injection) */
+                /* HC-05 (PTY and timed injections) is only enabled on chip 0. */
+                if (c == 0) {
+                    /* Read from live PTY (interactive Bluetooth injection) */
 #ifndef _WIN32
-                if (multi->pty_fd >= 0) {
-                    uint8_t ptybuf[64];
-                    int r = (int)read(multi->pty_fd, ptybuf, sizeof(ptybuf));
-                    if (r > 0) {
-                        vioavr_hc05_inject_data(chip->avr, ptybuf, (uint16_t)r);
-                    } else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
-                        fprintf(stderr, "[COSIM] PTY read error: %s\n", strerror(errno));
+                    if (multi->pty_fd >= 0) {
+                        uint8_t ptybuf[64];
+                        int r = (int)read(multi->pty_fd, ptybuf, sizeof(ptybuf));
+                        if (r > 0) {
+                            vioavr_hc05_inject_data(chip->avr, ptybuf, (uint16_t)r);
+                        } else if (r < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+                            fprintf(stderr, "[COSIM] PTY read error: %s\n", strerror(errno));
+                        }
                     }
-                }
 #endif
 
-                /* Fire any timed HC-05 injections whose vtime has been reached */
-                if (multi->inject_count > 0) {
-                    for (int i = 0; i < multi->inject_count; i++) {
-                        double vt = multi->inject_vtime[i];
-                        if (vt >= 0.0 && vt <= info->vtime) {
-                            vioavr_hc05_inject_data(chip->avr,
-                                multi->inject_data[i],
-                                (uint16_t)multi->inject_len[i]);
-                            fprintf(stderr, "[COSIM] HC-05 timed inject %d at %.6f s (%d bytes)\n",
-                                    i, info->vtime, multi->inject_len[i]);
-                            multi->inject_vtime[i] = -1.0;
+                    /* Fire any timed HC-05 injections whose vtime has been reached */
+                    if (multi->inject_count > 0) {
+                        for (int i = 0; i < multi->inject_count; i++) {
+                            double vt = multi->inject_vtime[i];
+                            if (vt >= 0.0 && vt <= info->vtime) {
+                                vioavr_hc05_inject_data(chip->avr,
+                                    multi->inject_data[i],
+                                    (uint16_t)multi->inject_len[i]);
+                                fprintf(stderr, "[COSIM] HC-05 timed inject %d at %.6f s (%d bytes)\n",
+                                        i, info->vtime, multi->inject_len[i]);
+                                multi->inject_vtime[i] = -1.0;
+                            }
                         }
                     }
                 }
@@ -317,11 +321,13 @@ struct SimConfig {
     bool        hc05_enabled;
     double      adc_voltage;
     double      frequency;
+    double      min_step;
     int         num_chips;
     const char* data_hex;  /* hex-encoded Bluetooth data to inject, or NULL */
     const char* pty_path;  /* PTY device path for live injection, or NULL */
     int         inject_count;
     const char* inject_args[MAX_TIMED_INJECTS]; /* "vtime:hex" strings */
+    char        fallback_parts[MAX_CHIPS * 2][256]; /* storage for comma-string fallback */
 };
 
 static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
@@ -332,26 +338,13 @@ static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
         cfg->mcu[i] = NULL;
         cfg->hex[i] = NULL;
     }
-    /* JIT must stay disabled for co-simulation.
-     *
-     * The shim steps the AVR in min_step (1µs) quanta — at 16MHz that is only
-     * ~16 cycles per step. VioAVR's JIT compiles firmware loops (e.g. the
-     * `sbiw/brne` delay loop) into a single native block and executes the WHOLE
-     * loop to completion, ignoring the cycle budget passed to AvrCpu::run().
-     * A 1604-cycle delay loop therefore runs in a single 1-2µs shim step, making
-     * the AVR execute ~100x faster than wall-clock SPICE time. That floods the
-     * cosim with spurious digital events every ~2µs (instead of the firmware's
-     * real ~100µs toggle), and each event forces ~28 sub-ns analog steps
-     * (116k rows / 47s for an 8ms run).
-     *
-     * With JIT off, run() honors the cycle budget, the AVR stays time-locked to
-     * SPICE, and the same circuit produces ~3.9k rows. (An explicit "1"/"0"
-     * sim_arg flag still overrides this default.)
-     */
+    /* Keep JIT off by default for co-simulation determinism; an explicit "1"
+     * sim_arg still enables it. */
     cfg->jit_enabled = false;
     cfg->hc05_enabled = false;
     cfg->adc_voltage = -1.0;
     cfg->frequency = 16000000.0;
+    cfg->min_step = 1.0e-6;
     cfg->num_chips = 0;
     cfg->data_hex = NULL;
     cfg->pty_path = NULL;
@@ -384,6 +377,7 @@ static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
             if (strncmp(a, "inject_at=", 10) == 0) { flags++; continue; }
             if (strncmp(a, "pty_", 4) == 0) { flags++; continue; }
             if (strncmp(a, "freq=", 5) == 0) { flags++; continue; }
+            if (strncmp(a, "step=", 5) == 0) { flags++; continue; }
             break;
         }
         int possible = (argc - flags) / 2;
@@ -417,6 +411,9 @@ static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
                     } else if (strncmp(a, "freq=", 5) == 0) {
                         double f = atof(a + 5);
                         if (f > 0.0) cfg->frequency = f;
+                    } else if (strncmp(a, "step=", 5) == 0) {
+                        double st = atof(a + 5);
+                        if (st >= 1.0e-9 && st <= 1.0e-2) cfg->min_step = st;
                     } else {
                         double v = atof(a);
                         if (v >= 0.0 && v <= 5.0) cfg->adc_voltage = v;
@@ -432,17 +429,16 @@ static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
     /* Fallback: comma-separated single string */
     if (info->sim_argv[0]) {
         const char* s = info->sim_argv[0];
-        char parts[MAX_CHIPS * 2][256];
         int nparts = 0;
         int pos = 0;
         for (const char* p = s; nparts < MAX_CHIPS * 2; p++) {
             if (*p == ',' || *p == '\0') {
-                parts[nparts][pos] = '\0';
+                cfg->fallback_parts[nparts][pos] = '\0';
                 nparts++;
                 pos = 0;
                 if (*p == '\0') break;
             } else {
-                if (pos < 255) parts[nparts][pos++] = *p;
+                if (pos < 255) cfg->fallback_parts[nparts][pos++] = *p;
             }
         }
         int pairs = nparts / 2;
@@ -450,20 +446,15 @@ static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
         if (pairs >= 1) {
             int ci = 0;
             for (int i = 0; i < pairs && ci < MAX_CHIPS; i++) {
-                if (parts[i * 2][0] == '\0' || parts[i * 2 + 1][0] == '\0')
+                if (cfg->fallback_parts[i * 2][0] == '\0' || cfg->fallback_parts[i * 2 + 1][0] == '\0')
                     break;
-                char* m = (char*)malloc(strlen(parts[i * 2]) + 1);
-                char* h = (char*)malloc(strlen(parts[i * 2 + 1]) + 1);
-                if (!m || !h) { free(m); free(h); break; }
-                strcpy(m, parts[i * 2]);
-                strcpy(h, parts[i * 2 + 1]);
-                cfg->mcu[ci] = m;
-                cfg->hex[ci] = h;
+                cfg->mcu[ci] = cfg->fallback_parts[i * 2];
+                cfg->hex[ci] = cfg->fallback_parts[i * 2 + 1];
                 ci++;
             }
             if (ci > 0) {
-                if (nparts >= ci * 2 + 1 && parts[ci * 2][0])
-                    cfg->jit_enabled = (parts[ci * 2][0] == '1');
+                if (nparts >= ci * 2 + 1 && cfg->fallback_parts[ci * 2][0])
+                    cfg->jit_enabled = (cfg->fallback_parts[ci * 2][0] == '1');
                 cfg->num_chips = ci;
                 return ci;
             }
@@ -528,6 +519,7 @@ VIOAVR_COSIM_EXPORT void Cosim_setup(struct co_info* info)
     if (!multi) return;
 
     multi->num_chips = 0;
+    multi->min_step = cfg.min_step;
     for (int c = 0; c < MAX_CHIPS; c++) multi->registry_slots[c] = -1;
 
     for (int c = 0; c < n; c++) {
