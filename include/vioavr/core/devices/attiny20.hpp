@@ -18,6 +18,8 @@ inline constexpr DeviceDescriptor attiny20 {
 
     .spl_address = 0x3DU,
     .sph_address = 0x3EU,
+    .ccp_address = 0x3CU,
+    .is_avr8l = true,
     .sreg_address = 0x3FU,
     .sigrd_mask = 0x20U,
     .spmen_mask = 0x01U,

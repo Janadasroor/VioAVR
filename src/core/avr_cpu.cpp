@@ -180,6 +180,7 @@ void AvrCpu::run(const u64 cycle_budget)
     u8* __restrict__ regs = gpr_.data();
     u8* __restrict__ bus_data = bus_->data_space().data();
     const u16 sram_begin = bus_->device().sram_range().begin;
+    const bool is_avr8l = bus_->device().is_avr8l;
     const u16 sram_end = bus_->device().sram_range().end;
 
     u32 pending_cycles = 0;
@@ -588,7 +589,39 @@ void AvrCpu::run(const u64 cycle_budget)
         case 36: case 37: case 38: case 39:
         case 40: case 41: case 42: case 43:
         case 44: case 45: case 46: case 47: // 0x8000-0xBFFF: LDD, STD, IN, OUT
-            if ((opcode & 0xD208) == 0x8008) { // LDD Y+q
+            if (is_avr8l && (opcode & 0xF000U) == 0xA000U) { // AVR8L 1-word LDS/STS
+                if (pending_cycles > 0) {
+                    advance_cycles(pending_cycles);
+                    pending_cycles = 0;
+                }
+                const u8 reg = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
+                const u8 k6  = static_cast<u8>((opcode >> 8U) & 0x01U);
+                const u16 addr = static_cast<u16>((opcode & 0x0FU) |
+                                                  ((opcode >> 5U) & 0x30U) |
+                                                  (k6 ? 0x40U : 0x80U));
+                if ((opcode & 0x0800U) == 0U) { // LDS Rd, k (0xA000..0xA7FF)
+                    regs[reg] = read_data_bus(addr);
+                } else { // STS k, Rr (0xA800..0xAFFF)
+                    write_data_bus(addr, regs[reg]);
+                }
+                pc += 1U;
+                pending_cycles += 2;
+                break;
+            }
+            if (is_avr8l && (opcode & 0xF000U) == 0xA000U) { // AVR8L 1-word LDS/STS
+            const u8 reg = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
+            const u8 k6  = static_cast<u8>((opcode >> 8U) & 0x01U);
+            const u16 addr = static_cast<u16>((opcode & 0x0FU) |
+                                              ((opcode >> 5U) & 0x30U) |
+                                              (k6 ? 0x40U : 0x80U));
+            if ((opcode & 0x0800U) == 0U) { // LDS Rd, k (0xA000..0xA7FF)
+                regs[reg] = read_data_bus(addr);
+            } else { // STS k, Rr (0xA800..0xAFFF)
+                write_data_bus(addr, regs[reg]);
+            }
+            program_counter_ += 1U; advance_cycles(2U); return;
+        }
+        if ((opcode & 0xD208) == 0x8008) { // LDD Y+q
                 const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                 const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
@@ -1347,6 +1380,7 @@ void AvrCpu::step()
     u8* regs = gpr_.data();
     const auto sram = bus_->device().sram_range();
     const u16 sram_begin = sram.begin;
+    const bool is_avr8l = bus_->device().is_avr8l;
     const u16 sram_end = sram.end;
     u8* bus_data = bus_->data_space().data();
     const u16* flash = bus_->flash_ptr();

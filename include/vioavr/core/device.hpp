@@ -1457,6 +1457,7 @@ struct DeviceDescriptor {
     u16 clkpr_address {};
     u16 osccal_address {};
     u16 ccp_address {0U};
+    bool is_avr8l {false};  // True for ATtiny4/5/9/10/20/40/102/104 (1-word LDS/STS at 0xA000..0xAFFF)
     u16 pllcsr_address {};
     u16 xmcra_address {};
     u16 xmcrb_address {};
