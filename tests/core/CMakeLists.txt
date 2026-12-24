@@ -93,6 +93,8 @@ set(CPU_GROUP_4_SRCS
     cpu/cpu_voltage_interrupt_test.cpp
     cpu/cpu_watchdog_test.cpp
     cpu/cpu_word_ops_test.cpp
+    cpu_small_ops_test.cpp
+    cpu_voltage_isolation_test.cpp
     cpu/device_catalog_test.cpp
     cpu/hex_loader_test.cpp
     cpu/instruction_timing_fidelity_test.cpp

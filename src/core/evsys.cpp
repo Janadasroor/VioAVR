@@ -191,6 +191,16 @@ void EventSystem::rebuild_cache() noexcept {
             }
         }
     }
+
+    for (size_t c = 0; c < sync_channels_.size(); ++c) {
+        u8 generator_id = sync_channels_[c];
+        if (generator_id == 0) continue;
+        for (size_t u = 0; u < sync_users_.size(); ++u) {
+            if (sync_users_[u] == static_cast<u8>(c + 1)) {
+                routing_cache_[generator_id].push_back(static_cast<u8>(u));
+            }
+        }
+    }
 }
 
 void EventSystem::register_user_callback(u8 user_index, EventCallback callback) {

@@ -160,6 +160,11 @@ void WatchdogTimer::complete_timeout() noexcept
 {
     if (wdtcsr_ & desc_.wdie_mask) {
         interrupt_pending_ = true;
+        // ATmega datasheet: in Interrupt and System Reset mode (WDIE=1, WDE=1),
+        // WDIE is automatically cleared on the first timeout so the next timeout resets.
+        if (wdtcsr_ & desc_.wde_mask) {
+            wdtcsr_ &= static_cast<u8>(~desc_.wdie_mask);
+        }
         update_interrupt_pending();
     } else if (wdtcsr_ & desc_.wde_mask) {
         cpu_.reset(ResetCause::watchdog);
@@ -179,7 +184,9 @@ u32 WatchdogTimer::get_timeout_cycles() const noexcept
 {
     u8 p = static_cast<u8>(((wdtcsr_ & kWdp3) >> 2U) | (wdtcsr_ & kWdpMask));
     if (p > 9U) p = 9U;
-    return kWdtTicks[p] * kCpuCyclesPerWdtCycle;
+    const u32 cpu_hz = cpu_.bus().device().cpu_frequency_hz;
+    const u32 cycles_per_wdt = (cpu_hz >= 128000U) ? (cpu_hz / 128000U) : 1U;
+    return kWdtTicks[p] * cycles_per_wdt;
 }
 
 }  // namespace vioavr::core

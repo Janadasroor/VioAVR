@@ -194,18 +194,16 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         owned_peripherals_.push_back(std::move(e));
     }
 
-    Dma* dma = nullptr;
     if (device.dma_count > 0) {
         for (u8 i = 0; i < device.dma_count; ++i) {
             auto d = std::make_unique<Dma>(device.dmas[i]);
-            dma = d.get();
             d->set_memory_bus(&bus_);
+            if (evsys) {
+                d->set_event_system(evsys);
+            }
             bus_.attach_peripheral(*d);
             owned_peripherals_.push_back(std::move(d));
         }
-    }
-    if (dma && evsys) {
-        dma->set_event_system(evsys);
     }
 
     // Wire EVOUT routing: EVSYS user callbacks drive PortMux pins
@@ -297,6 +295,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     }
 
     // 2.5 AVR8X Timers (TCA, TCB, RTC)
+    std::vector<Tca*> tca_instances;
     for (u8 i = 0; i < device.tca_count; ++i) {
         auto timer = std::make_unique<Tca>("TCA" + std::to_string(i), device.timers_tca[i]);
         timer->set_memory_bus(&bus_);
@@ -305,6 +304,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
             timer->set_port_mux(port_mux_);
             port_mux_->add_observer(timer.get());
         }
+        tca_instances.push_back(timer.get());
         bus_.attach_peripheral(*timer);
         owned_peripherals_.push_back(std::move(timer));
     }
@@ -316,6 +316,9 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         if (port_mux_) {
             timer->set_port_mux(port_mux_);
             port_mux_->add_observer(timer.get());
+        }
+        for (auto* tca : tca_instances) {
+            tca->add_event_clock_consumer([t = timer.get()] { t->on_cascade_clock(); });
         }
         bus_.attach_peripheral(*timer);
         owned_peripherals_.push_back(std::move(timer));
@@ -488,6 +491,9 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
 
     for (u8 i = 0; i < device.eusart_count; ++i) {
         auto eusart = std::make_unique<Eusart>("EUSART", device.eusarts[i]);
+        if (uart0_) {
+            eusart->set_shared_usart(uart0_);
+        }
         bus_.attach_peripheral(*eusart);
         owned_peripherals_.push_back(std::move(eusart));
     }
@@ -655,6 +661,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     // 14. TCD
     for (u8 i = 0; i < device.tcd_count; ++i) {
         auto tcd = std::make_unique<Tcd>(device.timers_tcd[i]);
+        tcd->set_pin_mux(&pin_mux_);
         bus_.attach_peripheral(*tcd);
         owned_peripherals_.push_back(std::move(tcd));
     }

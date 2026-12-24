@@ -105,8 +105,8 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
         u8 samples_per_bit = 16;
         u8 rxmode = (ctrlb_ & CTRLB_RXMODE_MASK) >> 1;
         if (rxmode == 0x01) samples_per_bit = 8;
-        if (baud_ > 64) {
-            bit_duration = (static_cast<double>(baud_) * samples_per_bit) / 64.0;
+        if (baud_ > 0U) {
+            bit_duration = std::max(1.0, (static_cast<double>(baud_) * samples_per_bit) / 64.0);
         }
     }
 
@@ -213,7 +213,7 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
                 bit_duration = 16.0 * (static_cast<double>(bsel) + 1.0) * scale;
             } else {
                 u8 samples_per_bit = (ctrlb_ & CTRLB_RXMODE_MASK) == 0x02 ? 8 : 16;
-                bit_duration = (baud_ > 64) ? (static_cast<double>(baud_) * samples_per_bit) / 64.0 : 16.0;
+                bit_duration = (baud_ > 0U) ? std::max(1.0, (static_cast<double>(baud_) * samples_per_bit) / 64.0) : 16.0;
             }
 
             PinLevel rx_level = PinLevel::high;
@@ -386,7 +386,7 @@ void Uart8x::inject_received_byte(u8 data, bool bit9, bool frame_error,
         rx_bit_duration_ = 16.0 * (static_cast<double>(bsel) + 1.0) * scale;
     } else {
         u8 samples_per_bit = (ctrlb_ & CTRLB_RXMODE_MASK) == 0x02 ? 8 : 16;
-        rx_bit_duration_ = (baud_ > 64) ? (static_cast<double>(baud_) * samples_per_bit) / 64.0 : 16.0;
+        rx_bit_duration_ = (baud_ > 0U) ? std::max(1.0, (static_cast<double>(baud_) * samples_per_bit) / 64.0) : 16.0;
     }
     
     rx_char_size_ = 5 + (ctrlc_ & 0x03U);

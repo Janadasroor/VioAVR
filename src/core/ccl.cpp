@@ -256,14 +256,21 @@ void Ccl::update_logic() noexcept {
     // Sequential Units
     raw_outputs_ = outputs_;
     for (u8 s = 0; s < 2; ++s) {
+        if (s >= seqctrl_.size() || s >= seq_state_.size() || s >= prev_luts_in2_.size()) break;
+        if (static_cast<size_t>(s * 2 + 1) >= desc_.lut_count || static_cast<size_t>(s * 2 + 1) >= luts_.size()) break;
         u8 mode = seqctrl_[s] & 0x07;
-        if (mode == 0) continue;
 
         // The sequential units use the RAW outputs of the LUTs as inputs.
         // We use compute_lut to get the raw state without the SEQ override.
         bool in0 = compute_lut(s * 2 + 1); // Input 0 = LUT(2n+1)
         bool in1 = compute_lut(s * 2);     // Input 1 = LUT(2n)
         bool in2 = luts_[s * 2].inputs[2]; // Input 2 = IN2 of LUT(2n)
+        if (mode == 0) {
+            prev_raw_outputs_[s * 2] = in1;
+            prev_raw_outputs_[s * 2 + 1] = in0;
+            prev_luts_in2_[s] = in2;
+            continue;
+        }
 
         bool prev_in1 = prev_raw_outputs_[s * 2];
         bool rising_edge_in1 = in1 && !prev_in1;
