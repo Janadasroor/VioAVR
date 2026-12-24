@@ -5,13 +5,13 @@ namespace vioavr::core::devices {
 
 inline constexpr DeviceDescriptor atxmega16e5 {
     .name = "ATxmega16E5",
-    .flash_words = 12288U,
+    .flash_words = 10240U,
     .sram_bytes = 2048U,
     .sram_start = 0x2000U,
     .eeprom_bytes = 512U,
-    .interrupt_vector_count = 41U,
+    .interrupt_vector_count = 43U,
     .interrupt_vector_size = 4U,
-    .flash_page_size = 0x128U,
+    .flash_page_size = 128U,
     .register_file_range = { 0x0000, 0x001F },
     .io_range = { 0x0000, 0x003F },
     .extended_io_range = { 0x0040, 0x0FFF },
@@ -40,8 +40,8 @@ inline constexpr DeviceDescriptor atxmega16e5 {
             .cal_address = 524U,
             .ch0res_address = 528U,
             .cmp_address = 536U,
-            .muxctrl_address = 513U,
-            .ch_intctrl_address = 514U,
+            .muxctrl_address = 545U,
+            .ch_intctrl_address = 546U,
             .vector_index = 34U,
         }}},
 
@@ -163,7 +163,7 @@ inline constexpr DeviceDescriptor atxmega16e5 {
     .evsys = {
         .strobe_address = 400U,
         .channels_address = 384U,
-        .users_address = 392U,
+        .users_address = 0U,
         .channel_count = 8U,
     },
 
@@ -235,12 +235,12 @@ inline constexpr DeviceDescriptor atxmega16e5 {
     .twi8x_count = 1U,
     .twis8x = {{
         {
-            .mctrla_address = 1152U,
-            .mctrlb_address = 1153U,
-            .mstatus_address = 1155U,
-            .mbaud_address = 1156U,
-            .maddr_address = 1157U,
-            .mdata_address = 1158U,
+            .mctrla_address = 1153U,
+            .mctrlb_address = 1154U,
+            .mstatus_address = 1156U,
+            .mbaud_address = 1157U,
+            .maddr_address = 1158U,
+            .mdata_address = 1159U,
             .sctrla_address = 1160U,
             .sctrlb_address = 1161U,
             .sstatus_address = 1162U,

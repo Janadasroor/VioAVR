@@ -9,9 +9,9 @@ inline constexpr DeviceDescriptor atxmega64b3 {
     .sram_bytes = 4096U,
     .sram_start = 0x2000U,
     .eeprom_bytes = 2048U,
-    .interrupt_vector_count = 53U,
+    .interrupt_vector_count = 54U,
     .interrupt_vector_size = 4U,
-    .flash_page_size = 0x256U,
+    .flash_page_size = 256U,
     .register_file_range = { 0x0000, 0x001F },
     .io_range = { 0x0000, 0x003F },
     .extended_io_range = { 0x0040, 0x0FFF },
@@ -40,8 +40,8 @@ inline constexpr DeviceDescriptor atxmega64b3 {
             .cal_address = 588U,
             .ch0res_address = 592U,
             .cmp_address = 600U,
-            .muxctrl_address = 577U,
-            .ch_intctrl_address = 578U,
+            .muxctrl_address = 609U,
+            .ch_intctrl_address = 610U,
             .vector_index = 44U,
         }}},
 
@@ -158,8 +158,8 @@ inline constexpr DeviceDescriptor atxmega64b3 {
     .evsys = {
         .strobe_address = 400U,
         .channels_address = 384U,
-        .users_address = 392U,
-        .channel_count = 8U,
+        .users_address = 0U,
+        .channel_count = 4U,
     },
 
     .clkctrl = {
@@ -167,7 +167,7 @@ inline constexpr DeviceDescriptor atxmega64b3 {
     },
     .slpctrl = { .ctrla_address = 72U },
     .rstctrl = { .rstfr_address = 120U },
-    .syscfg = { .reves_address = 144U },
+    .syscfg = { .reves_address = 147U },
 
     .uart8x_count = 1U,
     .uarts8x = {{
@@ -215,12 +215,12 @@ inline constexpr DeviceDescriptor atxmega64b3 {
     .twi8x_count = 1U,
     .twis8x = {{
         {
-            .mctrla_address = 1152U,
-            .mctrlb_address = 1153U,
-            .mstatus_address = 1155U,
-            .mbaud_address = 1156U,
-            .maddr_address = 1157U,
-            .mdata_address = 1158U,
+            .mctrla_address = 1153U,
+            .mctrlb_address = 1154U,
+            .mstatus_address = 1156U,
+            .mbaud_address = 1157U,
+            .maddr_address = 1158U,
+            .mdata_address = 1159U,
             .sctrla_address = 1160U,
             .sctrlb_address = 1161U,
             .sstatus_address = 1162U,
