@@ -18,7 +18,7 @@ TEST_CASE("XMEGA ADC — Conversion timing") {
     // Enable, prescaler=0 (DIV4, divider=16)
     adc.write(d.ctrla_address, 0x01U);
     adc.write(d.prescaler_address, 0x00U);
-    adc.write(d.ctrla_address, 0x41U); // STCONV
+    adc.write(d.ctrla_address, 0x05U); // ENABLE | CH0START (0x04)
 
     // 12-bit * DIV4 = 21 * 4 = 84 cycles. Check before completion.
     adc.tick(50);
@@ -59,7 +59,7 @@ TEST_CASE("XMEGA ADC — Free-running") {
 
     adc.write(d.ctrla_address, 0x03U); // enable + free-run
     adc.write(d.prescaler_address, 0x00U);
-    adc.write(d.ctrla_address, 0x43U); // also start
+    adc.write(d.ctrla_address, 0x07U); // ENABLE | FREERUN | CH0START
     adc.tick(200);
     CHECK((adc.read(d.intflags_address) & 0x01U) != 0);
 
@@ -78,7 +78,7 @@ TEST_CASE("XMEGA ADC — Compare") {
     adc.write(d.prescaler_address, 0x00U);
     adc.write(d.cmp_address, 0x00U);
     adc.write(d.cmp_address + 1, 0x00U);
-    adc.write(d.ctrla_address, 0x41U);
+    adc.write(d.ctrla_address, 0x05U);
     adc.tick(500);
 
     // CMP = 0, result >= 0 always → CMPIF should fire
@@ -93,7 +93,8 @@ TEST_CASE("XMEGA ADC — Interrupt request") {
 
     adc.write(d.ctrla_address, 0x01U);
     adc.write(d.prescaler_address, 0x00U);
-    adc.write(d.ctrla_address, 0x41U);
+    adc.write(d.ch_intctrl_address, 0x01U); // CH0 INTLVL = LO
+    adc.write(d.ctrla_address, 0x05U);
     adc.tick(500);
 
     InterruptRequest req;
@@ -115,7 +116,7 @@ TEST_CASE("XMEGA ADC — CMP and CH0 interrupt independently") {
     adc.write(d.prescaler_address, 0x00U);
     adc.write(d.cmp_address, 0x00U);
     adc.write(d.cmp_address + 1, 0x00U); // CMP=0, result always >= 0
-    adc.write(d.ctrla_address, 0x41U); // STCONV
+    adc.write(d.ctrla_address, 0x05U); // ENABLE | CH0START (0x04)
     adc.tick(500);
 
     // Both CH0IF and CMPIF should be set
@@ -222,4 +223,87 @@ TEST_CASE("XMEGA Runtime — Tc CLKSEL DIV1 and XmegaAdc non-aliasing registers"
     CHECK(adc.read(d.ch_intctrl_address) == 0x78U);
     CHECK(adc.read(d.evctrl_address) == 0x9AU);
     CHECK(adc.read(d.intflags_address) == 0x00U);
+}
+
+TEST_CASE("XMEGA Regression — ADC CH0START (0x04), CH0.CTRL.START (0x80), and CH0.INTCTRL gating") {
+    auto device = DeviceCatalog::find("ATxmega128A1U");
+    REQUIRE(device != nullptr);
+    XmegaAdc adc(device->adcs_xmega[0]);
+    const auto& d = device->adcs_xmega[0];
+    adc.reset();
+
+    // Writing legacy bogus bit 6 (0x40) must NOT start a conversion
+    adc.write(d.ctrla_address, 0x01U);
+    adc.write(d.prescaler_address, 0x00U);
+    adc.write(d.ctrla_address, 0x41U);
+    adc.tick(500);
+    CHECK((adc.read(d.intflags_address) & 0x01U) == 0U);
+
+    // Writing CH0START (bit 2, 0x04) starts conversion; CH0.INTCTRL == 0 gates interrupt
+    adc.write(d.ctrla_address, 0x05U);
+    adc.tick(500);
+    CHECK((adc.read(d.intflags_address) & 0x01U) != 0U);
+
+    InterruptRequest req{};
+    CHECK_FALSE(adc.pending_interrupt_request(req));
+
+    // Enabling CH0.INTCTRL.INTLVL immediately asserts the pending interrupt
+    adc.write(d.ch_intctrl_address, 0x01U);
+    CHECK(adc.pending_interrupt_request(req));
+    CHECK(req.vector_index == d.vector_index);
+
+    // Clear flag and trigger via CH0.CTRL.START (bit 7, 0x80)
+    adc.write(d.intflags_address, 0x11U);
+    CHECK_FALSE(adc.pending_interrupt_request(req));
+    adc.write(static_cast<u16>(d.muxctrl_address - 1U), 0x80U);
+    adc.tick(500);
+    CHECK((adc.read(d.intflags_address) & 0x01U) != 0U);
+    CHECK(adc.pending_interrupt_request(req));
+}
+
+TEST_CASE("XMEGA Regression — TC_WGMODE_SS_gc (3) Single-Slope Polarity") {
+    auto device = DeviceCatalog::find("ATxmega128A1U");
+    REQUIRE(device != nullptr);
+    REQUIRE(device->tc_count >= 1);
+    const auto& d = device->timers_tc[0];
+    Tc tc("TCC0", d);
+    tc.reset();
+
+    // Standard ATxmega TC: WGMODE in CTRLB, TC_WGMODE_SS_gc = 3, CCAEN = 0x10
+    tc.write(d.period_address, 10U);
+    tc.write(d.period_address + 1U, 0U);
+    tc.write(d.cca_address, 4U);
+    tc.write(d.cca_address + 1U, 0U);
+    tc.write(d.ctrlb_address, 0x13U); // CCAEN | TC_WGMODE_SS_gc (3)
+    tc.write(d.ctrla_address, 0x01U); // CLKSEL = DIV1
+
+    // Active high while CNT < CCA (0..3), low while CNT >= CCA (4..9)
+    CHECK(tc.get_wo_level(0) == true);   // CNT = 0 < 4
+    tc.tick(3);
+    CHECK(tc.get_wo_level(0) == true);   // CNT = 3 < 4
+    tc.tick(1);
+    CHECK(tc.get_wo_level(0) == false);  // CNT = 4 >= 4
+    tc.tick(5);
+    CHECK(tc.get_wo_level(0) == false);  // CNT = 9 >= 4
+    tc.tick(1);
+    CHECK(tc.get_wo_level(0) == true);   // Wrapped to CNT = 0 < 4
+}
+
+TEST_CASE("XMEGA Regression — OSC.STATUS Ready Flags") {
+    XmegaClkCtrl clk(0x40U, 0x41U, 0x42U, 0x43U, 0U, 0U, 0x50U, 0x51U);
+    clk.reset();
+
+    // Reset default: RC2M enabled and ready (bit 0)
+    CHECK(clk.read(0x50U) == 0x01U);
+    CHECK(clk.read(0x51U) == 0x01U);
+
+    // Enable RC32M (bit 1) + PLL (bit 4) -> corresponding ready bits asserted
+    clk.write(0x50U, 0x13U);
+    CHECK((clk.read(0x51U) & 0x02U) != 0U); // RC32MRDY
+    CHECK((clk.read(0x51U) & 0x10U) != 0U); // PLLRDY
+    CHECK((clk.read(0x51U) & 0x08U) == 0U); // XOSCRDY still clear
+
+    // OSC.STATUS is read-only
+    clk.write(0x51U, 0x00U);
+    CHECK(clk.read(0x51U) == 0x13U);
 }
