@@ -66,6 +66,7 @@ inline constexpr DeviceDescriptor attiny43u {
             .timsk_address = 0x2CU,
             .tccra_address = 0x4FU,
             .tccrb_address = 0x4EU,
+            .is_8bit_timer1 = true,
         }
     }},
 

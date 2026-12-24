@@ -4,6 +4,9 @@
 #include "vioavr/core/pin_mux.hpp"
 #include "vioavr/core/device.hpp"
 #include "vioavr/core/devices/attiny412.hpp"
+#include "vioavr/core/devices/attiny3217.hpp"
+#include "vioavr/core/devices/attiny11.hpp"
+#include "vioavr/core/devices/attiny441.hpp"
 #include "vioavr/core/devices/attiny1626.hpp"
 #include "vioavr/core/devices/attiny424.hpp"
 #include "vioavr/core/devices/attiny1627.hpp"
@@ -432,4 +435,60 @@ TEST_CASE("classic ATtiny header fixes: vectors, AVR8L ports, ACSRA, UART1, and 
     CHECK(attiny13a.timers8[0].overflow_enable_mask == 0x02U);
     CHECK(attiny13a.timers8[0].compare_a_enable_mask == 0x04U);
     CHECK(attiny13a.timers8[0].compare_b_enable_mask == 0x08U);
+}
+
+TEST_CASE("tinyAVR 0/1-series EVSYS split ASYNC/SYNC, DAC0/1/2, SYSCFG.REVID, and classic ATtiny closures") {
+    using namespace vioavr::core::devices;
+
+    // 1. tinyAVR 0/1-series split ASYNC/SYNC EVSYS + ADC0/ADC1 user events
+    {
+        auto m = Machine::create_for_device("ATtiny412");
+        REQUIRE(m != nullptr);
+        auto& bus = m->bus();
+        bus.write_data(0x181U, 0x03U); // SYNCSTROBE
+        bus.write_data(0x18AU, 0x05U); // SYNCCH0
+        bus.write_data(0x1A2U, 0x01U); // SYNCUSER0
+        CHECK(bus.read_data(0x181U) == 0x03U);
+        CHECK(bus.read_data(0x18AU) == 0x05U);
+        CHECK(bus.read_data(0x1A2U) == 0x01U);
+        CHECK(attiny412.adcs8x[0].user_event_address == 0x193U);
+        CHECK(attiny412.syscfg.reves_address == 0xF01U);
+    }
+
+    // 2. tinyAVR 1-series DAC0 (ATtiny412) and DAC0/1/2 (ATtiny3217)
+    CHECK(attiny412.dac8x_count == 1U);
+    CHECK(attiny412.dacs8x[0].ctrla_address == 0x680U);
+    CHECK(attiny412.dacs8x[0].data_address == 0x681U);
+    {
+        auto m = Machine::create_for_device("ATtiny412");
+        REQUIRE(m != nullptr);
+        auto& bus = m->bus();
+        bus.write_data(0x680U, 0x41U); // DAC0 CTRLA: OUTEN | ENABLE
+        bus.write_data(0x681U, 0x80U); // mid-scale
+        bus.tick_peripherals(4);
+        CHECK(bus.read_data(0x680U) == 0x41U);
+        CHECK(bus.read_data(0x681U) == 0x80U);
+        const double vout = m->analog_signal_bank().voltage(64);
+        CHECK(vout > 0.0);
+    }
+    CHECK(attiny3217.dac8x_count == 3U);
+    CHECK(attiny3217.dacs8x[0].ctrla_address == 0x6A0U);
+    CHECK(attiny3217.dacs8x[1].ctrla_address == 0x6A8U);
+    CHECK(attiny3217.dacs8x[2].ctrla_address == 0x6B0U);
+
+    // 3. Classic ATtiny SPL/SPH, 8-bit HS Timer1 guard, and ADMUXB
+    CHECK(attiny13a.sph_address == 0x00U);
+    CHECK(attiny11.spl_address == 0x00U);
+    CHECK(attiny11.sph_address == 0x00U);
+    CHECK(attiny85.timers16[0].is_8bit_timer1 == true);
+    CHECK(attiny441.adcs[0].admuxb_address == 0x28U);
+    CHECK(attiny841.adcs[0].admuxb_address == 0x28U);
+    CHECK(attiny828.adcs[0].admuxb_address == 0x7DU);
+    {
+        auto m = Machine::create_for_device("ATtiny841");
+        REQUIRE(m != nullptr);
+        auto& bus = m->bus();
+        bus.write_data(0x28U, 0xA5U); // ADMUXB
+        CHECK(bus.read_data(0x28U) == 0xA5U);
+    }
 }

@@ -15,8 +15,8 @@ inline constexpr DeviceDescriptor attiny15 {
     .io_range = { 0x0020, 0x005F },
     .extended_io_range = { 0x0060, 0x005F },
 
-    .spl_address = 0x5DU,
-    .sph_address = 0x5EU,
+    .spl_address = 0x00U,
+    .sph_address = 0x00U,
     .sreg_address = 0x5FU,
     .sigrd_mask = 0x20U,
     .spmen_mask = 0x01U,
@@ -59,6 +59,7 @@ inline constexpr DeviceDescriptor attiny15 {
             .overflow_vector_index = 4U,
             .compare_a_enable_mask = 0x40U,
             .overflow_enable_mask = 0x04U,
+            .is_8bit_timer1 = true,
         }
     }},
 

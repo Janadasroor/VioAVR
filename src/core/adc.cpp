@@ -30,7 +30,7 @@ Adc::Adc(std::string_view name,
     std::vector<u16> addrs = { 
         desc_.adcl_address, desc_.adch_address, desc_.adcsra_address, 
         desc_.adcsrb_address, desc_.admux_address, desc_.didr0_address,
-        desc_.didr2_address
+        desc_.didr2_address, desc_.admuxb_address
     };
     std::sort(addrs.begin(), addrs.end());
     
@@ -64,6 +64,7 @@ void Adc::reset() noexcept {
     adcsra_ = desc_.adcsra_reset;
     adcsrb_ = desc_.adcsrb_reset;
     admux_ = desc_.admux_reset;
+    admuxb_ = 0x00U;
     didr0_ = 0x00U;
     didr2_ = 0x00U;
     result_ = 0x00U;
@@ -116,6 +117,7 @@ u8 Adc::read(u16 address) noexcept {
     }
     if (address == desc_.adcsrb_address) return adcsrb_;
     if (address == desc_.admux_address) return admux_;
+    if (desc_.admuxb_address != 0U && address == desc_.admuxb_address) return admuxb_;
     if (address == desc_.didr0_address) return didr0_;
     if (address == desc_.didr2_address) return didr2_;
     return 0x00U;
@@ -148,6 +150,8 @@ void Adc::write(u16 address, u8 value) noexcept {
         update_interrupt_pending();
     } else if (address == desc_.admux_address) {
         admux_ = value;
+    } else if (desc_.admuxb_address != 0U && address == desc_.admuxb_address) {
+        admuxb_ = value;
     } else if (address == desc_.adcsrb_address) {
         adcsrb_ = value;
         update_auto_trigger_source_from_register();

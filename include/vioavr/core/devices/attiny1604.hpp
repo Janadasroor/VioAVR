@@ -47,9 +47,9 @@ inline constexpr DeviceDescriptor attiny1604 {
             .res_address = 0x610U,
             .winlt_address = 0x612U,
             .winht_address = 0x614U,
-            .res_ready_vector_index = 20U,
+            .res_ready_vector_index = 20U,            .wcomp_vector_index = 21U,
+
             .user_event_address = 0x193U,
-            .wcomp_vector_index = 21U,
         }
     }},
 
