@@ -85,8 +85,9 @@ void Wdt8x::reset_timer() noexcept {
     if (enabled_ && window != 0) {
         if (elapsed_cycles_ < window_cycles_) {
             // "WDR executed before the open window period" -> Immediate Reset
+            // Don't call reset() directly; cpu_.reset() triggers system reset if connected.
             cpu_.reset(ResetCause::watchdog);
-            reset();
+            elapsed_cycles_ = 0;
             return;
         }
         // In window mode, a valid WDR within the open window is expected
@@ -96,13 +97,13 @@ void Wdt8x::reset_timer() noexcept {
 
     if (!enabled_) {
         u8 period = ctrla_ & 0x0FU;
-        if (period == 0U) {
-            // Period 0 means WDT is off; WDR is a no-op.
+        if (period == 0U || period > 11U) {
+            // Period 0 means WDT is off; >11 is reserved in AVR8X.
             return;
         }
         enabled_ = true;
         u32 freq = cpu_.cpu_control().cpu_frequency_hz();
-        timeout_cycles_ = static_cast<u64>(freq) * (1ULL << (period - 1)) / 125ULL;
+        timeout_cycles_ = static_cast<u64>(freq) * (1ULL << (period - 1U)) / 125ULL;
     }
     elapsed_cycles_ = 0;
 }
@@ -134,7 +135,7 @@ void Wdt8x::update_timeout() noexcept {
         window = (ctrla_ >> 4U) & 0x0FU;
     }
 
-    if (period == 0) {
+    if (period == 0U || period > 11U) {
         enabled_ = false;
         return;
     }
@@ -144,12 +145,11 @@ void Wdt8x::update_timeout() noexcept {
     // period bits: 0=OFF, 1=8ms, 2=16ms, 3=32ms, 4=64ms, ... 11=8s
     // Scale CPU cycles with actual frequency: 8ms = cpu_freq_hz / 125 cycles.
     u32 freq = cpu_.cpu_control().cpu_frequency_hz();
-    timeout_cycles_ = static_cast<u64>(freq) * (1ULL << (period - 1)) / 125ULL;
+    timeout_cycles_ = static_cast<u64>(freq) * (1ULL << (period - 1U)) / 125ULL;
     
-    if (window != 0) {
+    if (window != 0U && window <= 11U) {
         // Window cycles are same mapping but for the CLOSED period.
-        u32 freq = cpu_.cpu_control().cpu_frequency_hz();
-        window_cycles_ = static_cast<u64>(freq) * (1ULL << (window - 1)) / 125ULL;
+        window_cycles_ = static_cast<u64>(freq) * (1ULL << (window - 1U)) / 125ULL;
     } else {
         window_cycles_ = 0;
     }

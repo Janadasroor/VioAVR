@@ -844,7 +844,6 @@ std::vector<std::string_view> DeviceCatalog::list_devices() noexcept {
         devices::atmega8u2.name,
         devices::atmegas128.name,
         devices::atmegas64m1.name,
-        devices::at90pwm316.name,
         devices::attiny10.name,
         devices::attiny102.name,
         devices::attiny104.name,

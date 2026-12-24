@@ -59,6 +59,7 @@ void Spi8x::tick(u64 elapsed_cycles) noexcept {
             
             if (port_mux_ && (ctrla_ & CTRLA_MASTER)) {
                 u64 bit_duration = transfer_duration_ / 8;
+                if (bit_duration == 0U) bit_duration = 1U;
                 u8 bit_idx = static_cast<u8>(transfer_cycles_elapsed_ / bit_duration);
                 if (bit_idx > 7) bit_idx = 7;
 
