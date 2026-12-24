@@ -22,7 +22,7 @@ inline constexpr DeviceDescriptor avr16du20 {
     .mapped_user_signatures = { 0x1200U, 0x0200U },
 
     .spl_address = 0x3DU,
-    .sph_address = 0x3DU,
+    .sph_address = 0x3EU,
     .sreg_address = 0x3FU,
     .ccp_address = 0x34U,
     .cpu_frequency_hz = 16'000'000U,
@@ -56,6 +56,8 @@ inline constexpr DeviceDescriptor avr16du20 {
     .acs8x = {{
         {
             .ctrla_address = 0x680U,
+            .muxctrla_address = 0x682U,
+            .dacctrla_address = 0x685U,
             .intctrl_address = 0x686U,
             .status_address = 0x687U,
             .vector_index = 30U,
@@ -152,7 +154,7 @@ inline constexpr DeviceDescriptor avr16du20 {
 
     .ccl = {
         .ctrla_address = 0x1C0U,
-        .seqctrl_addresses = { 0x1C1U, 0x0U, 0x0U, 0x0U },
+        .seqctrl_addresses = { 0x1C1U, 0x1C2U, 0x0U, 0x0U },
         .lut_count = 4U,
         .luts = {
         {
@@ -160,7 +162,8 @@ inline constexpr DeviceDescriptor avr16du20 {
             .ctrlb_address = 0x1C9U,
             .ctrlc_address = 0x1CAU,
             .truth_address = 0x1CBU,
-            .generator_id = 0U,
+            .user_event_a_address = 0x220U, .user_event_b_address = 0x221U,
+            .generator_id = 16U,
             .output_pin_address = 0x404U,
             .output_bit_index = 3U,
         },
@@ -169,7 +172,8 @@ inline constexpr DeviceDescriptor avr16du20 {
             .ctrlb_address = 0x1CDU,
             .ctrlc_address = 0x1CEU,
             .truth_address = 0x1CFU,
-            .generator_id = 0U,
+            .user_event_a_address = 0x222U, .user_event_b_address = 0x223U,
+            .generator_id = 17U,
             .output_pin_address = 0x444U,
             .output_bit_index = 3U,
         },
@@ -178,7 +182,8 @@ inline constexpr DeviceDescriptor avr16du20 {
             .ctrlb_address = 0x1D1U,
             .ctrlc_address = 0x1D2U,
             .truth_address = 0x1D3U,
-            .generator_id = 0U,
+            .user_event_a_address = 0x224U, .user_event_b_address = 0x225U,
+            .generator_id = 18U,
             .output_pin_address = 0x464U,
             .output_bit_index = 6U,
         },
@@ -187,7 +192,8 @@ inline constexpr DeviceDescriptor avr16du20 {
             .ctrlb_address = 0x1D5U,
             .ctrlc_address = 0x1D6U,
             .truth_address = 0x1D7U,
-            .generator_id = 0U,
+            .user_event_a_address = 0x226U, .user_event_b_address = 0x227U,
+            .generator_id = 19U,
         },
         },
     },
@@ -296,6 +302,7 @@ inline constexpr DeviceDescriptor avr16du20 {
             .intflags_address = 0x1005U,
             .addr_address = 0x100CU,
             .data_address = 0x1008U,
+            .vector_index = 25U,
             .family = NvmFamily::Dx,
         }
     }},
@@ -367,6 +374,8 @@ inline constexpr DeviceDescriptor avr16du20 {
             .intctrlb_address = 0xC09U,
             .intflagsa_address = 0xC0AU,
             .intflagsb_address = 0xC0BU,
+            .gen_vector_index = 7U,
+            .bus_vector_index = 8U,
         }
     }},
 
@@ -380,19 +389,19 @@ inline constexpr DeviceDescriptor avr16du20 {
     .ports = {{
         { "PORTA", 0x408U, 0x400U, 0x404U,
           0x401U, 0x402U, 0x403U, 0x405U, 0x406U, 0x407U,
-          0x00U, 0x409U, 0x0000U, 255U }
+          0x410U, 0x409U, 0x0000U, 9U }
 ,
         { "PORTC", 0x448U, 0x440U, 0x444U,
           0x441U, 0x442U, 0x443U, 0x445U, 0x446U, 0x447U,
-          0x00U, 0x449U, 0x0008U, 255U }
+          0x450U, 0x449U, 0x0008U, 23U }
 ,
         { "PORTD", 0x468U, 0x460U, 0x464U,
           0x461U, 0x462U, 0x463U, 0x465U, 0x466U, 0x467U,
-          0x00U, 0x469U, 0x000CU, 255U }
+          0x470U, 0x469U, 0x000CU, 22U }
 ,
         { "PORTF", 0x4A8U, 0x4A0U, 0x4A4U,
           0x4A1U, 0x4A2U, 0x4A3U, 0x4A5U, 0x4A6U, 0x4A7U,
-          0x00U, 0x4A9U, 0x0014U, 255U }
+          0x4B0U, 0x4A9U, 0x0014U, 24U }
     }}
 };
 
