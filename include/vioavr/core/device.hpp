@@ -1301,6 +1301,9 @@ struct Timer16Descriptor {
     u16 icr_address {};
     u16 tifr_address {};
     u16 timsk_address {};
+    u16 etifr_address {};
+    u16 etimsk_address {};
+    u8 etifr_ocfc_mask {};
     u16 tccra_address {};
     u16 tccrb_address {};
     u16 tccrc_address {};

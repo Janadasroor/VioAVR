@@ -173,15 +173,21 @@ void Timer10::write(u16 address, u8 value) noexcept {
         pllfrq_ = value;
         const u8 plltm = (value >> 4U) & 0x03U;
         // ATmega32U4 PLLFRQ.PLLTM: 00=off, 01=96MHz(6x), 10=64MHz(4x), 11=48MHz(3x) @ 16MHz
+        // Gated by PLLCSR.PLLE (bit 1).
         static constexpr u8 kRatio[4] = {1U, 6U, 4U, 3U};
-        pll_enabled_ = (plltm != 0U);
-        clock_ratio_ = kRatio[plltm];
+        pll_enabled_ = (plltm != 0U) && ((pllcsr_ & 0x02U) != 0U);
+        clock_ratio_ = pll_enabled_ ? kRatio[plltm] : 1U;
     } else if (address == desc_.pllcsr_address) {
         pllcsr_ = value;
         if (desc_.pllfrq_address == 0U) {
-            // ATtiny85/classic Timer10 uses PLLCSR.PCKE (bit 2)
-            pll_enabled_ = (value & 0x04U) != 0;
-            clock_ratio_ = pll_enabled_ ? 8 : 1;
+            // ATtiny85/classic Timer10 uses PLLCSR.PCKE (bit 2) gated by PLLE (bit 1)
+            pll_enabled_ = ((value & 0x06U) == 0x06U);
+            clock_ratio_ = pll_enabled_ ? 8U : 1U;
+        } else {
+            const u8 plltm = (pllfrq_ >> 4U) & 0x03U;
+            static constexpr u8 kRatio[4] = {1U, 6U, 4U, 3U};
+            pll_enabled_ = (plltm != 0U) && ((value & 0x02U) != 0U);
+            clock_ratio_ = pll_enabled_ ? kRatio[plltm] : 1U;
         }
         if (value & 0x02U) { // PLLE set
             if (!pll_locked_) {
@@ -300,24 +306,24 @@ void Timer10::handle_compare_match_a() noexcept {
     if (com == 2) { // Non-inverting
         if (up_direction_) {
             apply_pin_level(pin_a_, false);
-            u8 delay = (dt4_ >> 4) & 0x0F;
+            u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_a_neg_, true);
             else dt_a_neg_ = delay;
         } else {
             apply_pin_level(pin_a_neg_, false);
-            u8 delay = dt4_ & 0x0F;
+            u8 delay = static_cast<u8>(((dt4_ >> 4U) & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_a_, true);
             else dt_a_ = delay;
         }
     } else if (com == 3) { // Inverting
         if (up_direction_) {
             apply_pin_level(pin_a_neg_, false);
-            u8 delay = dt4_ & 0x0F;
+            u8 delay = static_cast<u8>(((dt4_ >> 4U) & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_a_, true);
             else dt_a_ = delay;
         } else {
             apply_pin_level(pin_a_, false);
-            u8 delay = (dt4_ >> 4) & 0x0F;
+            u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_a_neg_, true);
             else dt_a_neg_ = delay;
         }
@@ -332,24 +338,24 @@ void Timer10::handle_compare_match_b() noexcept {
     if (com == 2) {
         if (up_direction_) {
             apply_pin_level(pin_b_, false);
-            u8 delay = (dt4_ >> 4) & 0x0F;
+            u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_b_neg_, true);
             else dt_b_neg_ = delay;
         } else {
             apply_pin_level(pin_b_neg_, false);
-            u8 delay = dt4_ & 0x0F;
+            u8 delay = static_cast<u8>(((dt4_ >> 4U) & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_b_, true);
             else dt_b_ = delay;
         }
     } else if (com == 3) {
         if (up_direction_) {
             apply_pin_level(pin_b_neg_, false);
-            u8 delay = dt4_ & 0x0F;
+            u8 delay = static_cast<u8>(((dt4_ >> 4U) & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_b_, true);
             else dt_b_ = delay;
         } else {
             apply_pin_level(pin_b_, false);
-            u8 delay = (dt4_ >> 4) & 0x0F;
+            u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_b_neg_, true);
             else dt_b_neg_ = delay;
         }
@@ -364,24 +370,24 @@ void Timer10::handle_compare_match_d() noexcept {
     if (com == 2) {
         if (up_direction_) {
             apply_pin_level(pin_d_, false);
-            u8 delay = (dt4_ >> 4) & 0x0F;
+            u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_d_neg_, true);
             else dt_d_neg_ = delay;
         } else {
             apply_pin_level(pin_d_neg_, false);
-            u8 delay = dt4_ & 0x0F;
+            u8 delay = static_cast<u8>(((dt4_ >> 4U) & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_d_, true);
             else dt_d_ = delay;
         }
     } else if (com == 3) {
         if (up_direction_) {
             apply_pin_level(pin_d_neg_, false);
-            u8 delay = dt4_ & 0x0F;
+            u8 delay = static_cast<u8>(((dt4_ >> 4U) & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_d_, true);
             else dt_d_ = delay;
         } else {
             apply_pin_level(pin_d_, false);
-            u8 delay = (dt4_ >> 4) & 0x0F;
+            u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_d_neg_, true);
             else dt_d_neg_ = delay;
         }
@@ -399,12 +405,12 @@ void Timer10::handle_overflow() noexcept {
         u8 com_a = (tccra_ >> 6) & 0x03;
         if (com_a == 2) { // Non-inverting
             apply_pin_level(pin_a_neg_, false);
-            u8 delay = dt4_ & 0x0F;
+            u8 delay = static_cast<u8>(((dt4_ >> 4U) & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_a_, true);
             else dt_a_ = delay;
         } else if (com_a == 3) { // Inverting
             apply_pin_level(pin_a_, false);
-            u8 delay = (dt4_ >> 4) & 0x0F;
+            u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_a_neg_, true);
             else dt_a_neg_ = delay;
         }
@@ -413,12 +419,12 @@ void Timer10::handle_overflow() noexcept {
         u8 com_b = (tccra_ >> 4) & 0x03;
         if (com_b == 2) {
             apply_pin_level(pin_b_neg_, false);
-            u8 delay = dt4_ & 0x0F;
+            u8 delay = static_cast<u8>(((dt4_ >> 4U) & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_b_, true);
             else dt_b_ = delay;
         } else if (com_b == 3) {
             apply_pin_level(pin_b_, false);
-            u8 delay = (dt4_ >> 4) & 0x0F;
+            u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_b_neg_, true);
             else dt_b_neg_ = delay;
         }
@@ -427,12 +433,12 @@ void Timer10::handle_overflow() noexcept {
         u8 com_d = (tccrc_ >> 2) & 0x03U;
         if (com_d == 2) {
             apply_pin_level(pin_d_neg_, false);
-            u8 delay = dt4_ & 0x0F;
+            u8 delay = static_cast<u8>(((dt4_ >> 4U) & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_d_, true);
             else dt_d_ = delay;
         } else if (com_d == 3) {
             apply_pin_level(pin_d_, false);
-            u8 delay = (dt4_ >> 4) & 0x0F;
+            u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
             if (delay == 0) apply_pin_level(pin_d_neg_, true);
             else dt_d_neg_ = delay;
         }

@@ -94,6 +94,8 @@ private:
     u8 tc1h_ {};
     u8 timsk_ {};
     u8 tifr_ {};
+    u8 etimsk_ {};
+    u8 etifr_ {};
     u8 temp_ {};
 
     Mode mode_ {Mode::normal};

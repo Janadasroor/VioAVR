@@ -332,7 +332,7 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
                 else if (ramp_number_ == 2) top = ocrsb_;
             }
             
-            if (counter_ >= top && top > 0) {
+            if (counter_ >= top) {
                 if (is_four_ramp) {
                     ramp_number_ = (ramp_number_ + 1) % 4;
                     // Update PRN bits in PIFR (bits 1-2)
