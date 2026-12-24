@@ -517,6 +517,7 @@ struct PinChangeInterruptDescriptor {
     u8 pcicr_enable_mask {};
     u8 pcifr_flag_mask {};
     u8 vector_index {};
+    u16 port_pin_address {};
 };
 
 struct Spi8xDescriptor {

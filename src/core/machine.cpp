@@ -426,6 +426,7 @@ void Machine::initialize_peripherals()
         adc->set_event_system(evsys);
         adc->set_analog_signal_bank(&analog_signal_bank_);
         adc->set_vdd(5.0);
+        adc->set_vref_peripheral(vref_ptr);
         bus_->attach_peripheral(*adc);
         owned_peripherals_.push_back(std::move(adc));
     }
@@ -576,8 +577,9 @@ void Machine::initialize_peripherals()
     }
 
     // 10. External Interrupts
-    if (device_.ext_interrupt_count > 0) {
-        auto ext_int = std::make_unique<ExtInterrupt>("EXINT", device_.ext_interrupts[0], *pin_mux_, 0);
+    for (u8 i = 0; i < device_.ext_interrupt_count; ++i) {
+        const std::string exint_name = (i == 0U) ? "EXINT" : ("EXINT" + std::to_string(i));
+        auto ext_int = std::make_unique<ExtInterrupt>(exint_name, device_.ext_interrupts[i], *pin_mux_, i);
         bus_->attach_peripheral(*ext_int);
         owned_peripherals_.push_back(std::move(ext_int));
     }
@@ -587,7 +589,15 @@ void Machine::initialize_peripherals()
         // Need to find which port this PCINT belongs to. 
         // For now, we assume standard ATmega328P mapping if ports match count.
         GpioPort* target_port = nullptr;
-        if (i < ports_.size()) target_port = ports_[i];
+        if (device_.pcints[i].port_pin_address != 0U) {
+            for (auto* port : ports_) {
+                if (port && port->pin_address() == device_.pcints[i].port_pin_address) {
+                    target_port = port;
+                    break;
+                }
+            }
+        }
+        if (!target_port && i < ports_.size()) target_port = ports_[i];
         
         if (target_port) {
             auto pcint = std::make_unique<PinChangeInterrupt>("PCINT" + std::to_string(i), 

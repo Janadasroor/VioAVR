@@ -9,9 +9,15 @@ namespace vioavr::core {
 
 class GpioPort;
 
+class PinChangeInterrupt;
 struct PinChangeInterruptSharedState {
     u8 pcicr {};
     u8 pcifr {};
+    std::array<PinChangeInterrupt*, 8> members {};
+    size_t member_count {0};
+    void register_member(PinChangeInterrupt* m) noexcept {
+        if (member_count < members.size()) members[member_count++] = m;
+    }
 };
 
 class PinChangeInterrupt final : public IoPeripheral {
