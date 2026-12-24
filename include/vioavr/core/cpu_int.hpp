@@ -50,7 +50,7 @@ public:
     }
 
     [[nodiscard]] u8 lvl0_priority_vector() const noexcept { return lvl0pri_; }
-    [[nodiscard]] bool round_robin_enabled() const noexcept { return (ctrla_ & 0x01U) != 0; }
+    [[nodiscard]] bool round_robin_enabled() const noexcept { return (ctrla_ & (is_pmic() ? 0x80U : 0x01U)) != 0; }
     [[nodiscard]] bool compact_vector_table() const noexcept { return (ctrla_ & 0x20U) != 0; }
     [[nodiscard]] bool ivsel() const noexcept { return (ctrla_ & 0x40U) != 0; }
 

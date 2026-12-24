@@ -92,7 +92,7 @@ TEST_CASE("AVR8L Regression — 1-word LDS/STS, CCP addresses, and ATtiny26 SPH"
     CHECK(bus.read_data(0x5FU) == 0x5AU);
     CHECK(cpu.registers()[19] == 0x5AU);
     CHECK(cpu.program_counter() == prog.size());
-    CHECK(cpu.cycles() == prog.size() * 2U);
+    CHECK(cpu.cycles() == prog.size() * 1U); // 1 cycle per Atmel-0856L / DS40002198A
 
     // ATtiny1634 CCP address = 0x4F (I/O 0x2F + 0x20)
     auto m1634 = Machine::create_for_device("ATtiny1634");

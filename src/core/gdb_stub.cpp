@@ -55,7 +55,7 @@ void GdbStub::listen_loop() {
 
     sockaddr_in addr {};
     addr.sin_family = AF_INET;
-    addr.sin_addr.s_addr = INADDR_ANY;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons(port_);
 
     if (bind(server_fd_, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0) {
@@ -157,15 +157,26 @@ std::string GdbStub::receive_packet() {
     if (read(client_fd_, sum, 2) != 2) return "";
 #endif
 
-    // Send ACK
-    const char ack = '+';
+    auto hex_val = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    const int hi = hex_val(sum[0]);
+    const int lo = hex_val(sum[1]);
+    const bool valid = (hi >= 0 && lo >= 0 &&
+                        static_cast<uint8_t>((hi << 4) | lo) == checksum(packet));
+
+    // Send ACK ('+') on valid checksum or NACK ('-') on mismatch
+    const char ack = valid ? '+' : '-';
 #ifdef _WIN32
     if (send(client_fd_, &ack, 1, 0) < 0) return "";
 #else
     if (write(client_fd_, &ack, 1) < 0) return "";
 #endif
 
-    return packet;
+    return valid ? packet : "";
 }
 
 void GdbStub::send_packet(const std::string& data) {

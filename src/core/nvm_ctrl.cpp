@@ -112,6 +112,18 @@ void NvmCtrl::write(u16 address, u8 value) noexcept {
                 } else {
                     flash_busy = true;
                 }
+            } else if (desc_.family == NvmFamily::Xmega) {
+                if (cmd == 0x00U || cmd == 0x26U || cmd == 0x36U) { // NOOP / erase page buffer
+                    busy_cycles_ = 1U;
+                } else if (cmd == 0x40U) { // CHIPERASE
+                    flash_busy = true;
+                    ee_busy = true;
+                    busy_cycles_ = 1600000U;
+                } else if (cmd >= 0x30U && cmd <= 0x35U) { // EEPROM commands
+                    ee_busy = true;
+                } else {
+                    flash_busy = true;
+                }
             } else {
                 // Legacy megaAVR-0/tiny mapping (unchanged behavior).
                 switch (cmd) {
@@ -140,8 +152,10 @@ void NvmCtrl::write(u16 address, u8 value) noexcept {
         // Status bits are usually read-only or cleared by HW
     } else if (address == desc_.intctrl_address) {
         intctrl_ = value;
+        update_interrupt_state();
     } else if (address == desc_.intflags_address) {
         intflags_ &= ~value; // Clear on write 1
+        update_interrupt_state();
     } else if (desc_.data_address != 0U && address == desc_.data_address) {
         data_ = (data_ & 0xFF00U) | value;
     } else if (desc_.data_address != 0U && address == static_cast<u16>(desc_.data_address + 1U)) {

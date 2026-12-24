@@ -467,7 +467,7 @@ void* AvrJit::allocate_executable(size_t size) {
 #else
     long page_size = sysconf(_SC_PAGESIZE);
     size_t alloc_size = ((size + page_size - 1) / page_size) * page_size;
-    void* ptr = mmap(nullptr, alloc_size, PROT_READ | PROT_WRITE | PROT_EXEC,
+    void* ptr = mmap(nullptr, alloc_size, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     return (ptr == MAP_FAILED) ? nullptr : ptr;
 #endif
@@ -1526,6 +1526,16 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
     void* exec_mem = allocate_executable(code_size);
     if (!exec_mem) return false;
     memcpy(exec_mem, buf.data(), code_size);
+#ifndef _WIN32
+    {
+        long page_size = sysconf(_SC_PAGESIZE);
+        size_t alloc_size = ((code_size + page_size - 1) / page_size) * page_size;
+        if (mprotect(exec_mem, alloc_size, PROT_READ | PROT_EXEC) != 0) {
+            free_executable(exec_mem, code_size);
+            return false;
+        }
+    }
+#endif
 
     JitBlock block;
     block.start_pc = start_pc;
