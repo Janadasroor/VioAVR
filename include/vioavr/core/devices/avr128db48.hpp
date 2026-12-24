@@ -50,6 +50,7 @@ inline constexpr DeviceDescriptor avr128db48 {
             .res_ready_vector_index = 26U,
             .wcomp_vector_index = 27U,
             .user_event_address = 0x22CU,
+            .is_12bit_default = true,
         }
     }},
 
@@ -349,6 +350,10 @@ inline constexpr DeviceDescriptor avr128db48 {
     },
 
     .vref = {
+        .ctrla_address = 0xB0U,
+        .ctrlb_address = 0xB4U,
+        .dac0ref_address = 0xB2U,
+        .is_dx_ex = true,
     },
 
     .clkctrl = {
@@ -596,6 +601,7 @@ inline constexpr DeviceDescriptor avr128db48 {
         {
             .ctrla_address = 0x6A0U,
             .data_address = 0x6A2U,
+            .is_10bit = true,
         }
     }},
 

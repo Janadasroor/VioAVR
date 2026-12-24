@@ -287,6 +287,10 @@ inline constexpr DeviceDescriptor avr64ea48 {
     },
 
     .vref = {
+        .ctrla_address = 0xB0U,
+        .ctrlb_address = 0xB4U,
+        .dac0ref_address = 0xB2U,
+        .is_dx_ex = true,
     },
 
     .clkctrl = {
@@ -460,6 +464,7 @@ inline constexpr DeviceDescriptor avr64ea48 {
         {
             .ctrla_address = 0x6A0U,
             .data_address = 0x6A2U,
+            .is_10bit = true,
         }
     }},
 

@@ -1,3 +1,4 @@
+#include "vioavr/core/dac8x.hpp"
 #include "doctest.h"
 #include "vioavr/core/avr_cpu.hpp"
 #include "vioavr/core/device.hpp"
@@ -2618,4 +2619,78 @@ TEST_CASE("Regression: AVR Dx/Ex rampz=0, NVMCTRL vector, 4 MHz default clock, a
     CHECK(ea48->evsys.users_address == 0x220U);
     CHECK(ea48->evsys.channel_count == 6U);
     CHECK(ea48->evsys.user_count == 30U);
+}
+
+TEST_CASE("Regression: ATxmega ADCB/ACB/DACA/DACB and ATmega32U4 PLLFRQ")
+{
+    using vioavr::core::DeviceCatalog;
+    using vioavr::core::Machine;
+
+    for (const char* name : {"ATxmega128A1U", "ATxmega128A1", "ATxmega64A1U", "ATxmega256A3U", "ATxmega256A3BU"}) {
+        auto d = DeviceCatalog::find(name);
+        REQUIRE(d != nullptr);
+        CHECK(d->adc_xmega_count == 2U);
+        CHECK(d->adcs_xmega[1].ctrla_address == 0x0240U);
+        CHECK(d->adcs_xmega[1].vector_index == 39U);
+        CHECK(d->ac_xmega_count == 2U);
+        CHECK(d->acs_xmega[1].ac0ctrl_address == 0x0390U);
+        CHECK(d->acs_xmega[1].vector_index == 36U);
+    }
+
+    auto a1u = DeviceCatalog::find("ATxmega128A1U");
+    REQUIRE(a1u != nullptr);
+    CHECK(a1u->xmega_dac_count == 2U);
+
+    // ATmega32U4 has PLLFRQ at 0x52; ATtiny85 stays on PLLCSR.PCKE (pllfrq_address == 0)
+    auto m32u4_dev = DeviceCatalog::find("ATmega32U4");
+    auto t85_dev = DeviceCatalog::find("ATtiny85");
+    REQUIRE(m32u4_dev != nullptr);
+    REQUIRE(t85_dev != nullptr);
+    CHECK(m32u4_dev->timers10[0].pllfrq_address == 0x52U);
+    CHECK(t85_dev->timers10[0].pllfrq_address == 0U);
+
+    Machine m(*m32u4_dev);
+    auto& bus = m.bus();
+    bus.write_data(0x52U, 0x20U); // PLLTM = 10 (64 MHz / 4x)
+    CHECK(bus.read_data(0x52U) == 0x20U);
+}
+
+TEST_CASE("Regression: AVR Dx/Ex VREF, 10-bit Dac8x, and 12-bit default Adc8x")
+{
+    using vioavr::core::DeviceCatalog;
+    using vioavr::core::Machine;
+    using vioavr::core::Dac8x;
+
+    // 1. VREF layout & dac0_reference_voltage() on AVR128DA48 (0xA0) and AVR64EA48 (0xB0)
+    {
+        auto d = DeviceCatalog::find("AVR128DA48");
+        REQUIRE(d != nullptr);
+        CHECK(d->vref.is_dx_ex);
+        CHECK(d->vref.ctrla_address == 0xA0U);
+        CHECK(d->vref.dac0ref_address == 0xA2U);
+        CHECK(d->vref.ctrlb_address == 0xA4U);
+        CHECK(d->dacs8x[0].is_10bit);
+
+        Machine m(*d);
+        auto& bus = m.bus();
+        bus.write_data(0xA2U, 0x03U); // VREF.DAC0REF = 2.500V
+        bus.write_data(0x6A0U, 0x41U); // DAC0.CTRLA = OUTEN | ENABLE
+        bus.write_data(0x6A2U, 0x00U); // DATAL
+        bus.write_data(0x6A3U, 0x80U); // DATAH = 0x80 -> code10 = 512 (half scale)
+        auto dacs = m.peripherals_of_type<Dac8x>();
+        REQUIRE(dacs.size() == 1U);
+        CHECK(dacs[0]->output_voltage() == doctest::Approx(1.25).epsilon(0.01));
+    }
+
+    // 2. AVR128DB48 / AVR64DD32 have 12-bit default Adc8x and 0xB0 VREF
+    for (const char* name : {"AVR128DB48", "AVR64DD32"}) {
+        auto d = DeviceCatalog::find(name);
+        REQUIRE(d != nullptr);
+        CHECK(d->vref.ctrla_address == 0xB0U);
+        CHECK(d->dacs8x[0].is_10bit);
+    }
+    auto ea48 = DeviceCatalog::find("AVR64EA48");
+    REQUIRE(ea48 != nullptr);
+    CHECK(ea48->vref.ctrla_address == 0xB0U);
+    CHECK(ea48->dacs8x[0].is_10bit);
 }

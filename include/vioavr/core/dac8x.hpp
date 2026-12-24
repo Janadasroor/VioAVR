@@ -49,6 +49,7 @@ private:
 
     u8 ctrla_{0};
     u8 data_{0};
+    u8 data_h_{0};
     u16 cycles_remaining_{0};
     bool converting_{false};
 };
