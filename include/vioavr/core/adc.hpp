@@ -95,6 +95,7 @@ private:
     double vref_ {5.0};
     const AnalogSignalBank* signal_bank_ {};
     std::array<double, 16> local_channel_voltage_ {};
+    u16 local_channel_mask_ {};
     u8 adcsra_ {};
     u8 admux_ {};
     u8 adcsrb_ {};

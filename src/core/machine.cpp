@@ -411,6 +411,7 @@ void Machine::initialize_peripherals()
     for (u8 i = 0; i < device_.adc_count; ++i) {
         auto adc = std::make_unique<Adc>("ADC", device_.adcs[i], *pin_mux_, i);
         adc->set_bus(*bus_);
+        adc->bind_signal_bank(analog_signal_bank_);
         bus_->attach_peripheral(*adc);
         owned_peripherals_.push_back(std::move(adc));
     }
