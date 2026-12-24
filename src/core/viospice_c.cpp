@@ -74,7 +74,7 @@ VioAvrBoardPin vioavr_board_pin(int board_index, int pin_index) {
     VioAvrBoardPin result = {};
     if (board_index < 0 || board_index >= static_cast<int>(sizeof(kArduinoBoards)/sizeof(kArduinoBoards[0]))) return result;
     const auto& board = kArduinoBoards[board_index];
-    if (pin_index < 0 || pin_index >= static_cast<int>(sizeof(board.important_pins)/sizeof(board.important_pins[0]))) return result;
+    if (pin_index < 0 || pin_index >= static_cast<int>(board.important_pins.size())) return result;
     const auto& pin = board.important_pins[pin_index];
     result.arduino_pin = pin.arduino_pin;
     result.port = pin.port;
@@ -527,18 +527,28 @@ VioAvrError vioavr_save_state(VioSpiceHandle handle, VioAvrSnapshot* snapshot) {
 VioAvrError vioavr_restore_state(VioSpiceHandle handle, const VioAvrSnapshot* snapshot) {
     auto* spice = to_spice(handle);
     if (!spice) return VIOAVR_ERR_NULL_HANDLE;
-    if (!snapshot || snapshot->size == 0) return VIOAVR_ERR_INVALID_PARAM;
+    if (!snapshot || snapshot->size == 0 || snapshot->size > VIOAVR_MAX_SNAPSHOT_SIZE) {
+        return VIOAVR_ERR_INVALID_PARAM;
+    }
 
     VioSpice::Snapshot snap;
     constexpr size_t cpu_snap_size = sizeof(CpuSnapshot);
-    const uint8_t* ptr = snapshot->data;
+    constexpr size_t header_size = cpu_snap_size + sizeof(size_t);
+    if (snapshot->size < header_size) {
+        return VIOAVR_ERR_INVALID_PARAM;
+    }
 
+    const uint8_t* ptr = snapshot->data;
     std::memcpy(&snap.cpu, ptr, cpu_snap_size);
     ptr += cpu_snap_size;
 
     size_t ds_size = 0;
     std::memcpy(&ds_size, ptr, sizeof(size_t));
     ptr += sizeof(size_t);
+
+    if (ds_size > static_cast<size_t>(snapshot->size) - header_size) {
+        return VIOAVR_ERR_INVALID_PARAM;
+    }
 
     snap.data_space_copy.assign(ptr, ptr + ds_size);
     // pending_pin_changes left empty — they are stale after restore

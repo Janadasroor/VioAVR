@@ -123,16 +123,16 @@ HexImage HexImageLoader::load_text(const std::string_view text, const DeviceDesc
 
         switch (record_type) {
         case 0x00: {
-            const u32 absolute_address = upper_linear_base + address;
-            const u32 record_end = absolute_address + byte_count;
-            if (record_end > flash_bytes.size()) {
+            const uint64_t absolute_address = static_cast<uint64_t>(upper_linear_base) + static_cast<uint64_t>(address);
+            const uint64_t record_end = absolute_address + static_cast<uint64_t>(byte_count);
+            if (absolute_address > flash_bytes.size() || record_end > flash_bytes.size()) {
                 throw std::out_of_range("HEX image exceeds configured flash capacity");
             }
             std::ranges::copy(record_bytes, flash_bytes.begin() + static_cast<std::ptrdiff_t>(absolute_address));
             if (byte_count > 0U) {
-                min_address = std::min(min_address, absolute_address);
+                min_address = std::min(min_address, static_cast<u32>(absolute_address));
             }
-            image_end = std::max(image_end, record_end);
+            image_end = std::max(image_end, static_cast<u32>(record_end));
             break;
         }
         case 0x01:
@@ -146,8 +146,8 @@ HexImage HexImageLoader::load_text(const std::string_view text, const DeviceDesc
                 throw std::runtime_error("invalid extended linear address record");
             }
             upper_linear_base = static_cast<u32>(
-                ((static_cast<u16>(record_bytes[0]) << 8U) | record_bytes[1]) << 16U
-            );
+                (static_cast<u32>(record_bytes[0]) << 8U) | static_cast<u32>(record_bytes[1])
+            ) << 16U;
             break;
         case 0x02: // Extended Segment Address
             if (byte_count != 2U || address != 0U) {

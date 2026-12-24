@@ -261,7 +261,21 @@ void GdbStub::handle_register_read_all() {
 
 void GdbStub::handle_register_read_single(const std::string& cmd) {
     // p<hex_index>
-    int reg_idx = std::stoi(cmd.substr(1), nullptr, 16);
+    if (cmd.size() < 2) {
+        send_packet("E01");
+        return;
+    }
+    int reg_idx = -1;
+    try {
+        reg_idx = std::stoi(cmd.substr(1), nullptr, 16);
+    } catch (...) {
+        send_packet("E01");
+        return;
+    }
+    if (reg_idx < 0) {
+        send_packet("E01");
+        return;
+    }
     auto snap = cpu_.snapshot();
 
     if (reg_idx < 32) {
@@ -282,25 +296,38 @@ void GdbStub::handle_register_read_single(const std::string& cmd) {
 void GdbStub::handle_memory_read(const std::string& cmd) {
     // m<addr>,<len>
     size_t comma = cmd.find(',');
-    if (comma == std::string::npos) {
+    if (comma == std::string::npos || comma <= 1 || comma + 1 >= cmd.size()) {
         send_packet("E01");
         return;
     }
-    uint32_t addr = std::stoul(cmd.substr(1, comma - 1), nullptr, 16);
-    uint32_t len = std::stoul(cmd.substr(comma + 1), nullptr, 16);
+    uint64_t addr = 0;
+    uint64_t len = 0;
+    try {
+        addr = std::stoull(cmd.substr(1, comma - 1), nullptr, 16);
+        len = std::stoull(cmd.substr(comma + 1), nullptr, 16);
+    } catch (...) {
+        send_packet("E01");
+        return;
+    }
 
-    std::vector<uint8_t> data(len);
-    for (uint32_t i = 0; i < len; ++i) {
-        uint32_t curr_addr = addr + i;
+    constexpr uint64_t kMaxGdbMemoryRead = 4096;
+    if (len > kMaxGdbMemoryRead) {
+        send_packet("E01");
+        return;
+    }
+
+    std::vector<uint8_t> data(static_cast<size_t>(len));
+    for (uint64_t i = 0; i < len; ++i) {
+        uint64_t curr_addr = addr + i;
         if (curr_addr < 0x800000) {
             // Flash Space (0x0..0x7FFFFF)
-            data[i] = bus_.read_program_byte(curr_addr);
+            data[static_cast<size_t>(i)] = bus_.read_program_byte(static_cast<uint32_t>(curr_addr));
         } else if (curr_addr >= 0x800000 && curr_addr < 0x810000) {
             // Data Space (0x800000..0x80FFFF)
-            data[i] = bus_.read_data(static_cast<uint16_t>(curr_addr - 0x800000));
+            data[static_cast<size_t>(i)] = bus_.read_data(static_cast<uint16_t>(curr_addr - 0x800000));
         } else {
             // Unsupported or Reserved
-            data[i] = 0;
+            data[static_cast<size_t>(i)] = 0;
         }
     }
 
@@ -387,17 +414,37 @@ void GdbStub::handle_query(const std::string& cmd) {
 void GdbStub::handle_register_write_single(const std::string& cmd) {
     // P<reg>=<val_hex>
     size_t eq = cmd.find('=');
-    if (eq == std::string::npos) {
+    if (eq == std::string::npos || eq <= 1 || eq + 1 >= cmd.size()) {
         send_packet("E01");
         return;
     }
-    uint32_t reg_idx = std::stoul(cmd.substr(1, eq - 1), nullptr, 16);
+    long long reg_idx = -1;
+    try {
+        reg_idx = std::stoll(cmd.substr(1, eq - 1), nullptr, 16);
+    } catch (...) {
+        send_packet("E01");
+        return;
+    }
+    if (reg_idx < 0) {
+        send_packet("E01");
+        return;
+    }
     std::string hex_val = cmd.substr(eq + 1);
-    
+    if ((hex_val.length() % 2) != 0) {
+        send_packet("E01");
+        return;
+    }
+
     // Convert hex to bytes (little endian)
     std::vector<uint8_t> bytes;
-    for (size_t i = 0; i < hex_val.length(); i += 2) {
-        bytes.push_back(static_cast<uint8_t>(std::stoul(hex_val.substr(i, 2), nullptr, 16)));
+    bytes.reserve(hex_val.length() / 2);
+    try {
+        for (size_t i = 0; i < hex_val.length(); i += 2) {
+            bytes.push_back(static_cast<uint8_t>(std::stoul(hex_val.substr(i, 2), nullptr, 16)));
+        }
+    } catch (...) {
+        send_packet("E01");
+        return;
     }
 
     if (bytes.empty()) {
@@ -406,20 +453,34 @@ void GdbStub::handle_register_write_single(const std::string& cmd) {
     }
 
     if (reg_idx < 32) {
-        cpu_.registers()[reg_idx] = bytes[0];
-    } else if (reg_idx == 32) { // PC (4 bytes)
+        cpu_.registers()[static_cast<size_t>(reg_idx)] = bytes[0];
+    } else if (reg_idx == 32) { // SREG (1 byte)
+        cpu_.set_sreg(bytes[0]);
+    } else if (reg_idx == 33) { // SP (2 bytes)
+        if (bytes.size() < 2) {
+            send_packet("E01");
+            return;
+        }
+        uint16_t sp = static_cast<uint16_t>(bytes[0] | (bytes[1] << 8));
+        cpu_.set_stack_pointer(sp);
+    } else if (reg_idx == 34) { // PC (4 bytes, byte address)
         uint32_t pc = 0;
         if (bytes.size() >= 4) {
-            pc = bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24);
+            pc = static_cast<uint32_t>(bytes[0]) |
+                 (static_cast<uint32_t>(bytes[1]) << 8) |
+                 (static_cast<uint32_t>(bytes[2]) << 16) |
+                 (static_cast<uint32_t>(bytes[3]) << 24);
         } else if (bytes.size() >= 2) {
-             pc = bytes[0] | (bytes[1] << 8);
+            pc = static_cast<uint32_t>(bytes[0]) |
+                 (static_cast<uint32_t>(bytes[1]) << 8);
+        } else {
+            send_packet("E01");
+            return;
         }
         cpu_.set_program_counter(pc / 2);
-    } else if (reg_idx == 33) { // SP (2 bytes)
-        uint16_t sp = bytes[0] | (bytes[1] << 8);
-        cpu_.set_stack_pointer(sp);
-    } else if (reg_idx == 34) { // SREG (1 byte)
-        cpu_.set_sreg(bytes[0]);
+    } else {
+        send_packet("E01");
+        return;
     }
 
     send_packet("OK");
