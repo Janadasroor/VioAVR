@@ -175,7 +175,6 @@ u8 Usb::read(u16 address) noexcept {
 
 void Usb::write(u16 address, u8 value) noexcept {
     if (bus_) {
-        std::fprintf(stderr, "[USB-WRITE] cyc=%lu addr=0x%02x val=0x%02x\n", (unsigned long)bus_->cpu_cycles(), address, value);
     }
     if (address == desc_.uhwcon_address) {
         uhwcon_ = value;
@@ -270,7 +269,6 @@ void Usb::write(u16 address, u8 value) noexcept {
     else if (address == desc_.ueintx_address) {
         u8 old_flags = ep.interrupt_flags;
         if (ep_idx == 0 && bus_) {
-            std::fprintf(stderr, "[USB-WR-UEINTX0] cyc=%lu val=0x%02x old=0x%02x\n", (unsigned long)bus_->cpu_cycles(), value, old_flags);
         }
         // ATmega32U4 UEINTX is W0C: writing 0 clears a bit, writing 1 leaves it unchanged.
         // RWAL (bit 5) is read-only. FIFOCON (bit 7) has special bank-commit semantics.
@@ -297,8 +295,6 @@ void Usb::write(u16 address, u8 value) noexcept {
                 // IN direction: firmware committed data (including ZLP) for host to read
                 current_bank.busy = true;
                 if (ep_idx == 0 && bus_) {
-                    std::fprintf(stderr, "[USB-IN-COMMIT] cyc=%lu busy=%d cpu_bank=%d\n",
-                        (unsigned long)bus_->cpu_cycles(), current_bank.busy, ep.cpu_bank);
                 }
                 // Switch CPU to next bank if available
                 if (ep.bank_count > 1) {
@@ -343,7 +339,6 @@ void Usb::write(u16 address, u8 value) noexcept {
 
         update_ueint();
         if (ep_idx == 0 && bus_) {
-            std::fprintf(stderr, "[USB-WR-UEINTX0-AFTER] cyc=%lu flags=0x%02x\n", (unsigned long)bus_->cpu_cycles(), ep.interrupt_flags);
         }
         if (bus_) bus_->set_interrupts_dirty();
     }

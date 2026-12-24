@@ -2362,3 +2362,107 @@ TEST_CASE("Regression: AVR8L I/O base, AVR8X eeprom_bytes, and RFR2 vector count
     CHECK(rfr2->interrupt_vector_count == 77U);
 }
 
+
+TEST_CASE("ATmega2560 / ATmega32U4 / ASSR / megaAVR-0 regression checks") {
+    using vioavr::core::DeviceCatalog;
+    using vioavr::core::Machine;
+
+    // ATmega2560 USART1..3 vectors, ADC MUX5 table [32..39], PCINT port bindings
+    const auto* m2560 = DeviceCatalog::find("ATmega2560");
+    REQUIRE(m2560 != nullptr);
+    CHECK(m2560->uarts[1].rx_vector_index == 36U);
+    CHECK(m2560->uarts[1].udre_vector_index == 37U);
+    CHECK(m2560->uarts[1].tx_vector_index == 38U);
+    CHECK(m2560->uarts[2].rx_vector_index == 51U);
+    CHECK(m2560->uarts[2].udre_vector_index == 52U);
+    CHECK(m2560->uarts[2].tx_vector_index == 53U);
+    CHECK(m2560->uarts[3].rx_vector_index == 54U);
+    CHECK(m2560->uarts[3].udre_vector_index == 55U);
+    CHECK(m2560->uarts[3].tx_vector_index == 56U);
+    for (int i = 0; i < 8; ++i) {
+        CHECK(m2560->adcs[0].mux_table[32 + i].positive_channel == static_cast<u8>(8 + i));
+    }
+    CHECK(m2560->pcints[0].port_pin_address == 0x23U);
+    CHECK(m2560->pcints[1].port_pin_address == 0x103U);
+    CHECK(m2560->pcints[2].port_pin_address == 0x106U);
+
+    // ATmega32U4 MUX5 lives at ADCSRB bit 5 (0x20)
+    const auto* m32u4 = DeviceCatalog::find("ATmega32U4");
+    REQUIRE(m32u4 != nullptr);
+    CHECK(m32u4->adcs[0].mux5_mask == 0x20U);
+
+    // Timer2 ASSR.AS2 and ASSR.EXCLK must be writable both 1 and 0 (not sticky)
+    Machine m328(*DeviceCatalog::find("ATmega328P"));
+    auto& bus328 = m328.bus();
+    bus328.write_data(0xB6U, 0x60U); // set EXCLK | AS2
+    CHECK((bus328.read_data(0xB6U) & 0x60U) == 0x60U);
+    bus328.write_data(0xB6U, 0x00U); // clear EXCLK | AS2
+    CHECK((bus328.read_data(0xB6U) & 0x60U) == 0x00U);
+
+    // megaAVR-0 parts default to 20 MHz base clock
+    for (const char* name : {"ATmega808", "ATmega809", "ATmega1608", "ATmega1609",
+                             "ATmega3208", "ATmega3209", "ATmega4808", "ATmega4809"}) {
+        const auto* dev = DeviceCatalog::find(name);
+        REQUIRE(dev != nullptr);
+        CHECK(dev->cpu_frequency_hz == 20'000'000U);
+    }
+
+    // ATmega4809 ADC0 respects VREF.CTRLA (e.g. 2.5 V internal ref = 0x20)
+    Machine m4809(*DeviceCatalog::find("ATmega4809"));
+    auto& b = m4809.bus();
+    m4809.analog_signal_bank().set_voltage(0, 1.25);
+    b.write_data(0x00A0U, 0x20U); // VREF.CTRLA: ADC0REFSEL = 2.5 V
+    b.write_data(0x0602U, 0x00U); // ADC0.CTRLC: REFSEL = INTERNAL
+    b.write_data(0x0600U, 0x01U); // ADC0.CTRLA: ENABLE
+    b.write_data(0x0608U, 0x01U); // ADC0.COMMAND: STCONV
+    b.tick_peripherals(200);
+    const u16 res = static_cast<u16>(b.read_data(0x0610U)) |
+                    (static_cast<u16>(b.read_data(0x0611U)) << 8U);
+    CHECK(res >= 500U);
+    CHECK(res <= 525U);
+}
+
+TEST_CASE("Legacy ATmega / AT90 descriptors & Timer10 PLL lock regression checks") {
+    using vioavr::core::DeviceCatalog;
+    using vioavr::core::Machine;
+
+    // 32C1/32M1/64C1/64M1/S64M1 AC0..3 vectors must be 1..4 (not 0 reset trap)
+    for (const char* name : {"ATmega32C1", "ATmega32M1", "ATmega64C1", "ATmega64M1", "ATmegaS64M1"}) {
+        const auto* dev = DeviceCatalog::find(name);
+        REQUIRE(dev != nullptr);
+        for (u8 i = 0; i < 4; ++i) {
+            CHECK(dev->acs[i].vector_index == static_cast<u8>(i + 1U));
+        }
+    }
+
+    // ATmega64/64A/S128 Timer3 ETIFR=0x7C, ETIMSK=0x7D and masks
+    for (const char* name : {"ATmega64", "ATmega64A", "ATmegaS128"}) {
+        const auto* dev = DeviceCatalog::find(name);
+        REQUIRE(dev != nullptr);
+        CHECK(dev->timers16[1].tifr_address == 0x7CU);
+        CHECK(dev->timers16[1].timsk_address == 0x7DU);
+        CHECK(dev->timers16[1].overflow_enable_mask == 0x04U);
+        CHECK(dev->timers16[1].compare_a_enable_mask == 0x10U);
+    }
+
+    // ATmega128 OC0=PB4 (0x38, 4), OC2=PB7 (0x38, 7)
+    const auto* m128 = DeviceCatalog::find("ATmega128");
+    REQUIRE(m128 != nullptr);
+    CHECK(m128->timers8[0].ocra_pin_address == 0x38U);
+    CHECK(m128->timers8[0].ocra_pin_bit == 4U);
+    CHECK(m128->timers8[1].ocra_pin_address == 0x38U);
+    CHECK(m128->timers8[1].ocra_pin_bit == 7U);
+
+    // AT90CAN128 Timer0/Timer2 CS masks
+    const auto* can128 = DeviceCatalog::find("AT90CAN128");
+    REQUIRE(can128 != nullptr);
+    CHECK(can128->timers8[0].cs_mask == 0x07U);
+    CHECK(can128->timers8[1].cs_mask == 0x07U);
+
+    // ATmega32U4 Timer10 PLLCSR polling must lock cleanly without u64 underflow
+    Machine m32u4(*DeviceCatalog::find("ATmega32U4"));
+    auto& bus = m32u4.bus();
+    bus.write_data(0x49U, 0x02U); // PLLCSR.PLLE = 1 (starts lock counter = 100)
+    bus.tick_peripherals(97);     // remaining = 3 (< 5, previously underflowed on read!)
+    CHECK((bus.read_data(0x49U) & 0x01U) == 0x01U); // PLOCK set cleanly
+}
