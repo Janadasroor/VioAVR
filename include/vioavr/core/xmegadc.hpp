@@ -56,6 +56,8 @@ private:
     u8 prescaler_ {};
     u8 temp_ {};
     u8 sampctrl_ {};
+    u8 muxctrl_ {};
+    u8 ch_intctrl_ {};
     u16 ch0res_ {};
     u16 cmp_ {};
     u16 ch0res_latch_ {};

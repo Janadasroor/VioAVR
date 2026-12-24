@@ -125,7 +125,7 @@ bool Tc::is_enabled() const noexcept {
 }
 
 u8 Tc::get_clk_sel() const noexcept {
-    return (ctrla_ >> 1) & 0x07;
+    return ctrla_ & 0x0F;
 }
 
 u8 Tc::get_wg_mode() const noexcept {
@@ -430,11 +430,19 @@ void Tc::on_event(bool level) noexcept {
 
 void Tc::update_interrupt_state() noexcept {
     u8 ovf_en = intctrla_ & 0x03;
+    u8 err_en = (intctrla_ >> 2) & 0x03;
     u8 cca_en = intctrlb_ & 0x03;
+    u8 ccb_en = (intctrlb_ >> 2) & 0x03;
+    u8 ccc_en = (intctrlb_ >> 4) & 0x03;
+    u8 ccd_en = (intctrlb_ >> 6) & 0x03;
     bool pending = false;
     if ((intflags_ & 0x01) && ovf_en) pending = true;
+    if ((intflags_ & 0x02) && err_en) pending = true;
     if ((intflags_ & 0x10) && cca_en) pending = true;
-    if (pending) bus_->set_interrupts_dirty();
+    if ((intflags_ & 0x20) && ccb_en) pending = true;
+    if ((intflags_ & 0x40) && ccc_en) pending = true;
+    if ((intflags_ & 0x80) && ccd_en) pending = true;
+    if (pending && bus_) bus_->set_interrupts_dirty();
 }
 
 void Tc::update_active_state() noexcept {

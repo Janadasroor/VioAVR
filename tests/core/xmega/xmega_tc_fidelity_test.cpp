@@ -56,7 +56,7 @@ TEST_CASE("XMEGA TC Fidelity: Normal Mode Counting") {
     Tc tc("TCC0", d);
     tc.reset();
 
-    tc.write(d.ctrla_address, 0x03);
+    tc.write(d.ctrla_address, 0x01);
     tc.tick(1);
     CHECK(tc.read(d.cnt_address) == 1);
 
@@ -69,7 +69,7 @@ TEST_CASE("XMEGA TC Fidelity: Period Match and Wrap") {
     Tc tc("TCC0", d);
     tc.reset();
 
-    tc.write(d.ctrla_address, 0x03);
+    tc.write(d.ctrla_address, 0x01);
     tc.write(d.period_address, 10);
     tc.write(d.period_address + 1, 0);
 
@@ -91,7 +91,7 @@ TEST_CASE("XMEGA TC Fidelity: Compare Match") {
     tc.set_memory_bus(&bus);
     tc.reset();
 
-    tc.write(d.ctrla_address, 0x03);
+    tc.write(d.ctrla_address, 0x01);
     tc.write(d.period_address, 20);
     tc.write(d.period_address + 1, 0);
     tc.write(d.cca_address, 7);
@@ -117,7 +117,7 @@ TEST_CASE("XMEGA TC Fidelity: Double Buffering") {
     Tc tc("TCC0", d);
     tc.reset();
 
-    tc.write(d.ctrla_address, 0x03);
+    tc.write(d.ctrla_address, 0x01);
     tc.write(d.period_address, 10);
     tc.write(d.period_address + 1, 0);
 
@@ -144,7 +144,7 @@ TEST_CASE("XMEGA TC Fidelity: Single-Slope PWM WO Output") {
     tc.reset();
 
     // Enable, single-slope PWM (wg_mode=3 in CTRLD on XMEGA), non-inverting
-    tc.write(d.ctrla_address, 0x03);
+    tc.write(d.ctrla_address, 0x01);
     tc.write(d.ctrld_address, 0x03); // wg_mode=3 (XMEGA single-slope)
     tc.write(d.period_address, 10);
     tc.write(d.period_address + 1, 0);
@@ -174,7 +174,7 @@ TEST_CASE("XMEGA TC Fidelity: Single-Slope PWM WO Output") {
     // Inverting mode: set CMPPOL bit
     tc.write(d.ctrlc_address, 0x10);
     tc.reset();
-    tc.write(d.ctrla_address, 0x03);
+    tc.write(d.ctrla_address, 0x01);
     tc.write(d.ctrld_address, 0x03); // wg_mode=3 (XMEGA single-slope)
     tc.write(d.ctrlb_address, 0x10); // CCAEN (WO0 enable)
     tc.write(d.period_address, 10);
@@ -203,7 +203,7 @@ TEST_CASE("XMEGA TC Fidelity: CMP==PER Boundary Match") {
     tc.set_memory_bus(&bus);
     tc.reset();
 
-    tc.write(d.ctrla_address, 0x03);
+    tc.write(d.ctrla_address, 0x01);
     tc.write(d.period_address, 5);
     tc.write(d.period_address + 1, 0);
     tc.write(d.cca_address, 5);
@@ -231,7 +231,7 @@ TEST_CASE("XMEGA TC Fidelity: Dual Slope Mode") {
     tc.set_wg_mode_in_ctrld(true);
     tc.reset();
 
-    tc.write(d.ctrla_address, 0x03);
+    tc.write(d.ctrla_address, 0x01);
     tc.write(d.ctrld_address, 0x04); // wg_mode=4 (XMEGA dual-slope in CTRLD)
 
     tc.tick(1);

@@ -173,7 +173,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     }
     // XMEGA ClkCtrl (CLK.CTRL/PSCTRL/LOCK/RTCCTRL style at base 0x60)
     if (device.tc_count > 0U) {
-        auto p = std::make_unique<XmegaClkCtrl>(0x60U, 0x61U, 0x63U, 0x64U);
+        auto p = std::make_unique<XmegaClkCtrl>(0x40U, 0x41U, 0x42U, 0x43U);
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
