@@ -27,6 +27,18 @@ MemoryBus::MemoryBus(const DeviceDescriptor& device) : device_(device)
     if (device_.mapped_user_signatures.size > 0) {
         user_row_.resize(device_.mapped_user_signatures.size, 0xFFU);
     }
+    // BOOTROW exists at 0x1100 only on AVR-DU/SD (256B) and AVR-EB/LA (64B),
+    // where SIGROW is relocated to 0x1080 (verified against avr-pack ATDFs).
+    if (device_.mapped_signatures.data_start == 0x1080U) {
+        const std::string_view dev_name = device_.name;
+        if (dev_name.find("DU") != std::string_view::npos ||
+            dev_name.find("SD") != std::string_view::npos) {
+            boot_row_.assign(0x100U, 0xFFU);
+        } else if (dev_name.find("EB") != std::string_view::npos ||
+                   dev_name.find("LA") != std::string_view::npos) {
+            boot_row_.assign(0x40U, 0xFFU);
+        }
+    }
     if (device_.nvm_ctrl_count > 0) {
         const u32 ee_size = std::max(device_.eeprom_bytes, device_.mapped_eeprom.size);
         eeprom_page_buffer_.resize(ee_size > 0U ? ee_size : 32U, 0xFFU);
@@ -724,6 +736,29 @@ IoPeripheral* MemoryBus::get_peripheral_by_name(std::string_view name) noexcept 
     return nullptr;
 }
 
+bool MemoryBus::is_flash_byte_write_protected(u32 byte_addr) const noexcept {
+    if (nvm_ctrl_ == nullptr || device_.mapped_fuses.size == 0U) return false;
+    const u8 ctrlb = nvm_ctrl_->ctrlb();
+    const u32 flash_bytes = static_cast<u32>(flash_.size()) * 2U;
+    if (nvm_family() == NvmFamily::MegaTiny) {
+        // ATmega4809/tinyAVR: BOOTEND (offset 8) and APPEND (offset 7) in 256B blocks.
+        const u32 boot_end = fuses_[8] == 0U ? flash_bytes : static_cast<u32>(fuses_[8]) * 256U;
+        const u32 app_end = (fuses_[7] == 0U || fuses_[7] <= fuses_[8])
+            ? flash_bytes : static_cast<u32>(fuses_[7]) * 256U;
+        if (byte_addr < boot_end) return (ctrlb & 0x02U) != 0U; // BOOTLOCK
+        if (byte_addr < app_end) return (ctrlb & 0x01U) != 0U;  // APCWP
+        return false;
+    }
+    // AVR-Dx/Ex: BOOTSIZE (offset 8) and CODESIZE (offset 7) in 512B blocks.
+    const u32 boot_end = fuses_[8] == 0U ? flash_bytes : static_cast<u32>(fuses_[8]) * 512U;
+    const u32 code_end = fuses_[7] == 0U
+        ? flash_bytes
+        : std::min(flash_bytes, boot_end + static_cast<u32>(fuses_[7]) * 512U);
+    if (byte_addr < boot_end) return (ctrlb & 0x02U) != 0U; // BOOTRP
+    if (byte_addr < code_end) return (ctrlb & 0x01U) != 0U; // APPCODEWP
+    return (ctrlb & 0x04U) != 0U;                           // APPDATAWP
+}
+
 void MemoryBus::perform_deferred_nvm_dx_ex(u8 command) noexcept {
     // AVR-Dx / AVR-Ex NVM commands. EEPROM erase granularity follows the
     // datasheets: Dx EEBER/EEMBERn erase 1/2/4/8/16/32 addressed bytes;
@@ -733,16 +768,17 @@ void MemoryBus::perform_deferred_nvm_dx_ex(u8 command) noexcept {
     const u32 word_addr = spm_address_ >> 1;
     const u32 page_mask = ~(static_cast<u32>(device_.flash_page_size) - 1U);
     const u32 page_start = word_addr & page_mask;
-    auto erase_flash_pages = [&](u32 first_page, u32 count) {
+    auto erase_flash_pages = [&](u32 first_page, u32 count, bool check_wp = true) {
         for (u32 p = 0; p < count; ++p) {
             const u32 start = first_page + p * device_.flash_page_size;
+            if (check_wp && is_flash_byte_write_protected(start * 2U)) continue;
             for (u32 i = 0; i < device_.flash_page_size && (start + i) < flash_.size(); ++i) {
                 flash_[start + i] = 0xFFFFU;
             }
         }
     };
     auto write_flash_page = [&] {
-        if (page_start < flash_.size()) {
+        if (page_start < flash_.size() && !is_flash_byte_write_protected(page_start * 2U)) {
             for (u32 i = 0; i < device_.flash_page_size && (page_start + i) < flash_.size(); ++i) {
                 flash_[page_start + i] = flash_page_buffer_[i];
             }
@@ -871,7 +907,7 @@ void MemoryBus::perform_deferred_nvm_dx_ex(u8 command) noexcept {
             std::ranges::fill(eeprom_page_buffer_, 0xFFU);
             break;
         case 0x20: // CHER: erase flash + EEPROM (unless EESAVE preserves EEPROM)
-            erase_flash_pages(0U, static_cast<u32>(flash_.size()) / device_.flash_page_size + 1U);
+            erase_flash_pages(0U, static_cast<u32>(flash_.size()) / device_.flash_page_size + 1U, false);
             if (!eesave_enabled()) erase_eeprom_all();
             break;
         case 0x01: // NOOP
@@ -896,14 +932,14 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
         switch (spm_command_) {
             case 0x01: // PAGEWRITE
             case 0x03: // PAGEERASEWRITE
-                if (page_start < flash_.size()) {
+                if (page_start < flash_.size() && !is_flash_byte_write_protected(page_start * 2U)) {
                     for (u32 i = 0; i < device_.flash_page_size && (page_start + i) < flash_.size(); ++i) {
                         flash_[page_start + i] = flash_page_buffer_[i];
                     }
                 }
                 break;
             case 0x02: // PAGEERASE
-                if (page_start < flash_.size()) {
+                if (page_start < flash_.size() && !is_flash_byte_write_protected(page_start * 2U)) {
                     for (u32 i = 0; i < device_.flash_page_size && (page_start + i) < flash_.size(); ++i) {
                         flash_[page_start + i] = 0xFFFFU;
                     }

@@ -234,6 +234,13 @@ public:
             ? (fuses_[5] & 0x01U) != 0U
             : (fuses_[1] & 0x08U) == 0U;
     }
+    /// Returns true if AVR8X NVMCTRL.CTRLB write-protection blocks writes
+    /// to the given Flash byte address based on FUSE.BOOTEND/APPEND (256B)
+    /// on megaAVR-0/tinyAVR or FUSE.BOOTSIZE/CODESIZE (512B) on AVR-Dx/Ex.
+    [[nodiscard]] bool is_flash_byte_write_protected(u32 byte_addr) const noexcept;
+    /// Returns the size in bytes of the ATDF-verified BOOTROW at 0x1100
+    /// (AVR-DU/SD: 256B, AVR-EB/LA: 64B, all others including DA/DB/DD/EA: 0).
+    [[nodiscard]] u16 boot_row_size() const noexcept { return static_cast<u16>(boot_row_.size()); }
     
     void execute_nvm_command(u8 command, u32 address, u16 data) noexcept;
     // NVM family: from the attached NVMCTRL descriptor (generated from the
@@ -291,6 +298,7 @@ private:
     std::vector<u8> eeprom_buffer_dirty_; // bytes written since last EEPROM op (0/1)
     std::vector<u8> eeprom_storage_;
     std::vector<u8> user_row_;
+    std::vector<u8> boot_row_;
     std::vector<std::unique_ptr<IoPeripheral>> managed_muxes_;
     std::array<u8, 16> fuses_ {};
     void perform_deferred_nvm_operation() noexcept;
@@ -356,6 +364,8 @@ inline u8 MemoryBus::read_data(const u16 address) noexcept
         address < device_.mapped_signatures.data_start + device_.mapped_signatures.size) {
         const u32 offset = address - device_.mapped_signatures.data_start;
         return (offset < device_.signature.size()) ? device_.signature[offset] : 0xFFU;
+    } else if (!boot_row_.empty() && address >= 0x1100U && address < 0x1100U + boot_row_.size()) {
+        return boot_row_[address - 0x1100U];
     } else if (device_.mapped_user_signatures.size > 0 &&
         address >= device_.mapped_user_signatures.data_start &&
         address < device_.mapped_user_signatures.data_start + device_.mapped_user_signatures.size) {
@@ -441,6 +451,12 @@ inline void MemoryBus::write_data(const u16 address, const u8 value) noexcept
             if (offset < eeprom_buffer_dirty_.size()) eeprom_buffer_dirty_[offset] = 1U;
             if (nvm_ctrl_) nvm_ctrl_->set_address(address);
         }
+        return;
+    }
+
+    if (!boot_row_.empty() && address >= 0x1100U && address < 0x1100U + boot_row_.size()) {
+        boot_row_[address - 0x1100U] = value;
+        if (nvm_ctrl_) nvm_ctrl_->set_address(address);
         return;
     }
 

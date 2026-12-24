@@ -166,3 +166,85 @@ TEST_CASE("AVR8X NVMCTRL - EESAVE Fuse Preserves EEPROM on Chip Erase") {
     bus.tick_peripherals(1700000);
     CHECK(bus.read_data(EEPROM_MAP) == 0xFFU);
 }
+
+TEST_CASE("AVR8X NVMCTRL - ATmega4809 BOOTEND/APPEND Write Protection") {
+    auto device = DeviceCatalog::find("ATmega4809");
+    REQUIRE(device != nullptr);
+    Machine machine(*device);
+    machine.reset();
+    auto& bus = machine.bus();
+
+    // BOOTEND = 2 (0x0000..0x01FF = BOOT, 512B), APPEND = 4 (0x0200..0x03FF = APPCODE, 512B)
+    bus.set_fuse(8U, 2U); // BOOTEND
+    bus.set_fuse(7U, 4U); // APPEND
+
+    // Unlocked: can inspect boundaries
+    CHECK_FALSE(bus.is_flash_byte_write_protected(0x0000U));
+    CHECK_FALSE(bus.is_flash_byte_write_protected(0x0200U));
+    CHECK_FALSE(bus.is_flash_byte_write_protected(0x0400U));
+
+    // BOOTLOCK (CTRLB bit 1) blocks writes to BOOT section only
+    bus.write_data(CTRLB, 0x02U);
+    CHECK(bus.is_flash_byte_write_protected(0x0000U));
+    CHECK(bus.is_flash_byte_write_protected(0x01FEU));
+    CHECK_FALSE(bus.is_flash_byte_write_protected(0x0200U));
+
+    // Attempted PAGEWRITE to BOOT section (0x0000) must be blocked
+    bus.write_data(FLASH_MAP, 0x34U);
+    bus.write_data(FLASH_MAP + 1, 0x12U);
+    bus.write_data(ADDR, 0x00U);
+    bus.write_data(ADDR + 1, 0x00U);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(CTRLA, 0x01U);
+    bus.tick_peripherals(70000);
+    CHECK(bus.flash_words()[0] == 0xFFFFU);
+
+    // APCWP (CTRLB bit 0) blocks APPCODE, leaves APPDATA writable
+    bus.write_data(CTRLB, 0x01U);
+    CHECK_FALSE(bus.is_flash_byte_write_protected(0x0000U));
+    CHECK(bus.is_flash_byte_write_protected(0x0200U));
+    CHECK(bus.is_flash_byte_write_protected(0x03FEU));
+    CHECK_FALSE(bus.is_flash_byte_write_protected(0x0400U));
+}
+
+TEST_CASE("AVR8X NVMCTRL - AVR128DA48 BOOTSIZE/CODESIZE Write Protection & No BOOTROW") {
+    auto device = DeviceCatalog::find("AVR128DA48");
+    REQUIRE(device != nullptr);
+    Machine machine(*device);
+    machine.reset();
+    auto& bus = machine.bus();
+
+    // ATDF verified: AVR128DA48 has no BOOTROW
+    CHECK(bus.boot_row_size() == 0U);
+
+    // BOOTSIZE = 1 (0x0000..0x01FF = BOOT, 512B), CODESIZE = 2 (0x0200..0x05FF = APPCODE, 1024B)
+    bus.set_fuse(8U, 1U); // BOOTSIZE
+    bus.set_fuse(7U, 2U); // CODESIZE
+
+    bus.write_data(0x1001U, 0x02U); // BOOTRP
+    CHECK(bus.is_flash_byte_write_protected(0x0000U));
+    CHECK_FALSE(bus.is_flash_byte_write_protected(0x0200U));
+
+    bus.write_data(0x1001U, 0x01U); // APPCODEWP
+    CHECK_FALSE(bus.is_flash_byte_write_protected(0x0000U));
+    CHECK(bus.is_flash_byte_write_protected(0x0200U));
+    CHECK_FALSE(bus.is_flash_byte_write_protected(0x0600U));
+
+    bus.write_data(0x1001U, 0x04U); // APPDATAWP
+    CHECK_FALSE(bus.is_flash_byte_write_protected(0x0200U));
+    CHECK(bus.is_flash_byte_write_protected(0x0600U));
+}
+
+TEST_CASE("AVR8X NVMCTRL - AVR64DU32 BOOTROW at 0x1100 (256B)") {
+    auto device = DeviceCatalog::find("AVR64DU32");
+    REQUIRE(device != nullptr);
+    Machine machine(*device);
+    machine.reset();
+    auto& bus = machine.bus();
+
+    CHECK(bus.boot_row_size() == 0x100U);
+    CHECK(bus.read_data(0x1100U) == 0xFFU);
+    bus.write_data(0x1100U, 0xA5U);
+    bus.write_data(0x11FFU, 0x5AU);
+    CHECK(bus.read_data(0x1100U) == 0xA5U);
+    CHECK(bus.read_data(0x11FFU) == 0x5AU);
+}
