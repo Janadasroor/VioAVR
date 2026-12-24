@@ -60,14 +60,26 @@ int main() {
     std::vector<u16> program = {0xEA0A, 0xE515, 0x0F01, 0x0000, 0xCFFB};
     machine->bus().load_flash(program);
 
-    uint16_t test_port = 12345;
-    machine->enable_gdb(test_port);
+    machine->enable_gdb(0);
     machine->reset();
     machine->cpu().halt();
-    usleep(100000); // 100ms
+    uint16_t test_port = 0;
+    for (int i = 0; i < 200; ++i) {
+        test_port = machine->gdb_port();
+        if (test_port != 0) break;
+        usleep(10000); // 10ms
+    }
+    if (test_port == 0) {
+        std::cerr << "GDB stub failed to bind an ephemeral port" << std::endl;
+        return 1;
+    }
 
     // Connect as GDB client BEFORE starting MCU
     int sock = socket(AF_INET, SOCK_STREAM, 0);
+    struct timeval tv {};
+    tv.tv_sec = 5;
+    tv.tv_usec = 0;
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
     sockaddr_in addr {};
     addr.sin_family = AF_INET;
     addr.sin_port = htons(test_port);

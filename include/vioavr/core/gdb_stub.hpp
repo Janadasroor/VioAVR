@@ -86,7 +86,7 @@ public:
     void stop();
 
     [[nodiscard]] bool is_connected() const { return client_fd_ != kInvalidSocket; }
-    [[nodiscard]] uint16_t port() const { return port_; }
+    [[nodiscard]] uint16_t port() const { return port_.load(); }
 
     // ITraceHook implementation
     void on_instruction(u32 address, u16 opcode, std::string_view mnemonic) override;
@@ -127,7 +127,7 @@ private:
     SockWrapper sock_wrapper_;
     AvrCpu& cpu_;
     MemoryBus& bus_;
-    uint16_t port_ {0};
+    std::atomic<uint16_t> port_ {0};
     socket_t server_fd_ {kInvalidSocket};
     socket_t client_fd_ {kInvalidSocket};
     
