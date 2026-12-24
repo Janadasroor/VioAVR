@@ -364,6 +364,22 @@ inline constexpr DeviceDescriptor attiny1617 {
         }
     }},
 
+    .dac8x_count = 3U,
+    .dacs8x = {{
+        {
+            .ctrla_address = 0x6A0U,
+            .data_address = 0x6A1U,
+        },
+        {
+            .ctrla_address = 0x6A8U,
+            .data_address = 0x6A9U,
+        },
+        {
+            .ctrla_address = 0x6B0U,
+            .data_address = 0x6B1U,
+        }
+    }},
+
     .signature = { 0x1E, 0x94, 0x20 },
 
     .operating_voltage_v = 5.0,
