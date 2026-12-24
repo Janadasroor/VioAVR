@@ -28,8 +28,9 @@ async function main() {
   fs.writeFileSync(PORT_FILE, JSON.stringify({ port }));
   console.log(`VioSpice Gateway starting on ws://127.0.0.1:${port}`);
 
+  const shmName = process.env.VIOAVR_SHM_NAME || '/vioavr_shm_atmega328p';
   let bridgeAlive = true;
-  const bridge = spawn(BRIDGE_PATH);
+  const bridge = spawn(BRIDGE_PATH, [shmName]);
 
   bridge.stderr.on('data', (data) => {
     const errorMsg = data.toString().trim();
@@ -85,6 +86,7 @@ async function main() {
       } else if (data.type === 'list_hex') {
         const searchDirs = [
           process.cwd(),
+          path.resolve(__dirname, '..', '..', 'build', 'tests'),
           path.resolve(__dirname, '..', '..', 'build_release', 'tests'),
           path.resolve(__dirname, '..', '..', 'tests'),
           path.resolve(__dirname, '..', '..', 'external_projects'),
