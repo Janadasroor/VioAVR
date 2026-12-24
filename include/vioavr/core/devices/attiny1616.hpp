@@ -264,6 +264,10 @@ inline constexpr DeviceDescriptor attiny1616 {
         .swrr_address = 0x41U,
     },
 
+    .syscfg = {
+        .reves_address = 0xF01U,
+    },
+
     .bod = {
         .ctrla_address = 0x80U,
         .ctrlb_address = 0x81U,
