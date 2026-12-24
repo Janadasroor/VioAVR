@@ -48,6 +48,7 @@ inline constexpr DeviceDescriptor attiny1606 {
             .winlt_address = 0x612U,
             .winht_address = 0x614U,
             .res_ready_vector_index = 20U,
+            .user_event_address = 0x193U,
             .wcomp_vector_index = 21U,
         }
     }},
@@ -139,8 +140,13 @@ inline constexpr DeviceDescriptor attiny1606 {
         .strobe_address = 0x180U,
         .channels_address = 0x182U,
         .users_address = 0x192U,
-        .channel_count = 3U,
-        .user_count = 15U,
+        .channel_count = 2U,
+        .user_count = 13U,
+        .sync_strobe_address = 0x181U,
+        .sync_channels_address = 0x18AU,
+        .sync_users_address = 0x1A2U,
+        .sync_channel_count = 1U,
+        .sync_user_count = 2U,
     },
 
     .ccl = {

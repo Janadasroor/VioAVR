@@ -925,6 +925,11 @@ struct EvsysDescriptor {
     u8 user_count {};
     u8 evout_user_start {};  // First EVOUT user index (typically 2 on AVR8X)
     u8 evout_user_count {};  // Number of EVOUT users
+    u16 sync_strobe_address {};
+    u16 sync_channels_address {};
+    u16 sync_users_address {};
+    u8 sync_channel_count {};
+    u8 sync_user_count {};
 };
 
 struct LutDescriptor {
