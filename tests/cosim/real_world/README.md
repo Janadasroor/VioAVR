@@ -14,3 +14,12 @@ Requires `avr-gcc`, `avr-objcopy`, `gcc`, a built `libavr_cosim.so`, and an extr
 ```bash
 VMX_DIR=/path/to/viomatrixc-linux-x86_64 bash tests/cosim/real_world/run.sh
 ```
+
+## Two-Stage SPWM Inverter Test (`run_spwm.sh`)
+
+- **Stage 1 (`spwm_stage1_spice.cir`)** — Pure-SPICE 24 V bipolar SPWM H-bridge (20 kHz carrier, 500 Hz fundamental, `m_a=0.8`, dead-time hysteresis, freewheeling diodes, 440 µH / 4.7 µF LC filter, 10 Ω load, symmetric 100 kΩ common-mode bleed resistors).
+- **Stage 2 (`spwm_mcu.c`)** — Replaces ideal gate sources with real ATmega328P Timer1 Mode 8 Phase-Correct PWM firmware (`PB1`/`OC1A` & `PB2`/`OC1B`, 1.25 µs hardware dead-time) driving the exact same power stage via `d_cosim`.
+
+```bash
+VMX_DIR=/path/to/viomatrixc-linux-x86_64 bash tests/cosim/real_world/run_spwm.sh
+```

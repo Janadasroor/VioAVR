@@ -1,0 +1,62 @@
+* Stage 1 (SPICE-only): 24V Bipolar SPWM H-Bridge Inverter Topology Check
+* Verifies switches, dead-time (no shoot-through), freewheeling diodes,
+* differential LC filter (fc ~ 3.5 kHz), and 10 Ohm load BEFORE adding the MCU.
+*
+* Fundamental: 500 Hz (2 ms period)
+* Carrier:     20 kHz triangle (50 us period)
+* Mod index:   0.8 -> ideal differential Vpk ~ 19.2 V, Vrms ~ 13.6 V
+
+.param VBUS=24
+.param F0=500
+.param FC=20000
+.param MA=0.8
+.param PI=3.14159265358979
+.param DT=0.08
+
+* DC Bus
+Vbus bus 0 DC {VBUS}
+
+* Reference sine & 20 kHz triangle carrier (normalized to [-1, +1])
+Bref  ref  0 V = {MA} * sin(2 * {PI} * {F0} * time)
+Btri  tri  0 V = (2 / {PI}) * asin(sin(2 * {PI} * {FC} * time))
+
+* Complementary leg A/B gate drives with dead-time hysteresis band (DT):
+*   Leg A HIGH  when ref > tri + DT;   Leg A LOW  when ref < tri - DT
+*   Leg B HIGH  when ref < tri - DT;   Leg B LOW  when ref > tri + DT
+* During |ref - tri| <= DT, all switches stay OFF (hardware dead-time).
+Bg_ah g_ah 0 V = (v(ref) - v(tri) >  {DT}) ? 5 : 0
+Bg_al g_al 0 V = (v(ref) - v(tri) < -{DT}) ? 5 : 0
+Bg_bh g_bh 0 V = (v(ref) - v(tri) < -{DT}) ? 5 : 0
+Bg_bl g_bl 0 V = (v(ref) - v(tri) >  {DT}) ? 5 : 0
+
+* Voltage-controlled H-bridge switches + freewheeling diodes
+.model SW_MOS SW(Ron=0.1 Roff=1e6 Vt=2.5 Vh=0.2)
+.model D_FW   D(Is=1e-9 Rs=0.05 N=1.5)
+
+S_ah bus    node_a g_ah 0 SW_MOS
+D_ah node_a bus    D_FW
+
+S_al node_a 0      g_al 0 SW_MOS
+D_al 0      node_a D_FW
+
+S_bh bus    node_b g_bh 0 SW_MOS
+D_bh node_b bus    D_FW
+
+S_bl node_b 0      g_bl 0 SW_MOS
+D_bl 0      node_b D_FW
+
+* Differential LC output filter (L_total = 440 uH, C = 4.7 uF, fc ~ 3.5 kHz)
+L1   node_a lf_a  220u
+Rl1  lf_a   out_a 0.2
+L2   node_b lf_b  220u
+Rl2  lf_b   out_b 0.2
+Cf   out_a  out_b 4.7u
+
+* Resistive load & symmetric common-mode bleed (prevents floating LC node at t=0 dead-time)
+Rload out_a out_b 10
+Rcm_a out_a 0 100k
+Rcm_b out_b 0 100k
+
+.options method=gear reltol=1e-3 vntol=1e-3 abstol=1e-6
+.tran 1u 6m 0 2u
+.end
