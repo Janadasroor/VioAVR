@@ -27,11 +27,11 @@ inline constexpr DeviceDescriptor attiny84a {
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x24U,
+            .adch_address = 0x25U,
             .adcsra_address = 0x26U,
             .adcsrb_address = 0x23U,
             .admux_address = 0x27U,
-            .adcl_address = 0x24U,
-            .adch_address = 0x25U,
             .vector_index = 13U,
             .didr0_address = 0x21U,
         }
@@ -77,10 +77,10 @@ inline constexpr DeviceDescriptor attiny84a {
             .tccra_address = 0x4FU,
             .tccrb_address = 0x4EU,
             .tccrc_address = 0x42U,
+            .capture_vector_index = 5U,
             .compare_a_vector_index = 6U,
             .compare_b_vector_index = 7U,
             .overflow_vector_index = 8U,
-            .input_capture_vector_index = 5U,
         }
     }},
 

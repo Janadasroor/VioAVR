@@ -29,7 +29,7 @@ public:
     [[nodiscard]] ClockDomain clock_domain() const noexcept override { return ClockDomain::io; }
 
     [[nodiscard]] double output_voltage() const noexcept {
-        return static_cast<double>(data_) * vref_ / 255.0;
+        return static_cast<double>(data_) * vref_ / 256.0;
     }
 
 private:

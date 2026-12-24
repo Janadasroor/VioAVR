@@ -229,6 +229,7 @@ inline constexpr DeviceDescriptor attiny3226 {
     .vref = {
         .ctrla_address = 0xA0U,
         .ctrlb_address = 0xA1U,
+        .is_tiny2 = true,
     },
 
     .clkctrl = {
@@ -249,6 +250,10 @@ inline constexpr DeviceDescriptor attiny3226 {
     .rstctrl = {
         .rstfr_address = 0x40U,
         .swrr_address = 0x41U,
+    },
+
+    .syscfg = {
+        .reves_address = 0x0F01U,
     },
 
     .bod = {

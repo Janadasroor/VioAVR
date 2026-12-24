@@ -1,3 +1,5 @@
+#include "vioavr/core/dac8x.hpp"
+#include "vioavr/core/vref.hpp"
 #include "doctest.h"
 #include "vioavr/core/machine.hpp"
 #include "vioavr/core/devices/attiny13.hpp"
@@ -72,12 +74,12 @@ TEST_CASE("AVR8L Regression — 1-word LDS/STS, CCP addresses, and ATtiny26 SPH"
         0xA110U, // LDS r17, 0x40
         0xA91FU, // STS 0x4F, r17
         0xA12FU, // LDS r18, 0x4F
-        0xAF0FU, // STS 0x7F, r16
-        0xA73FU, // LDS r19, 0x7F
+        0xAB0FU, // STS 0x5F, r16 (top of ATtiny10 32-byte SRAM)
+        0xA33FU, // LDS r19, 0x5F
     };
     bus.load_flash(prog);
     machine->reset();
-    cpu.set_register(16U, 0x5AU);
+    cpu.write_register(16U, 0x5AU);
 
     for (size_t i = 0; i < prog.size(); ++i) {
         cpu.step();
@@ -86,7 +88,7 @@ TEST_CASE("AVR8L Regression — 1-word LDS/STS, CCP addresses, and ATtiny26 SPH"
     CHECK(cpu.registers()[17] == 0x5AU);
     CHECK(bus.read_data(0x4FU) == 0x5AU);
     CHECK(cpu.registers()[18] == 0x5AU);
-    CHECK(bus.read_data(0x7FU) == 0x5AU);
+    CHECK(bus.read_data(0x5FU) == 0x5AU);
     CHECK(cpu.registers()[19] == 0x5AU);
     CHECK(cpu.program_counter() == prog.size());
     CHECK(cpu.cycles() == prog.size() * 2U);
@@ -130,7 +132,7 @@ TEST_CASE("Classic ATtiny Regression — vectors, TIFR/TIMSK, ADCL/ADCH, and ATt
     CHECK(d84.timers8[0].compare_a_vector_index == 9U);
     CHECK(d84.timers8[0].compare_b_vector_index == 10U);
     CHECK(d84.timers8[0].overflow_vector_index == 11U);
-    CHECK(d84.timers16[0].input_capture_vector_index == 5U);
+    CHECK(d84.timers16[0].capture_vector_index == 5U);
     CHECK(d84.timers16[0].compare_a_vector_index == 6U);
     CHECK(d84.timers16[0].compare_b_vector_index == 7U);
     CHECK(d84.timers16[0].overflow_vector_index == 8U);
@@ -146,6 +148,49 @@ TEST_CASE("Classic ATtiny Regression — vectors, TIFR/TIMSK, ADCL/ADCH, and ATt
     // Enable PLLE (bit 1) on ATtiny85 PLLCSR -> PLOCK (bit 0) asserts
     auto& bus85 = m85->bus();
     bus85.write_data(0x47U, 0x02U);
-    bus85.tick_peripherals(100);
+    bus85.tick_peripherals(16000);
     CHECK((bus85.read_data(0x47U) & 0x01U) != 0U);
+}
+
+TEST_CASE("tinyAVR 0/1/2 Regression — RESRDY latch, VRef AC0, TCAROUTEA, REVID, DAC /256") {
+    // 1. All 12 tinyAVR 2-series have SYSCFG.REVID = 0x0F01 and VRef is_tiny2
+    for (const char* name : {"ATtiny424", "ATtiny426", "ATtiny427",
+                             "ATtiny824", "ATtiny826", "ATtiny827",
+                             "ATtiny1624", "ATtiny1626", "ATtiny1627",
+                             "ATtiny3224", "ATtiny3226", "ATtiny3227"}) {
+        auto m = Machine::create_for_device(name);
+        REQUIRE(m != nullptr);
+        CHECK(m->bus().device().syscfg.reves_address == 0x0F01U);
+        CHECK(m->bus().device().vref.is_tiny2 == true);
+    }
+
+    // 2. ATtiny1626 PORTMUX.TCAROUTEA = 0x5E4 and default WO0..WO5 = {0,1,2,3,4,5}
+    auto m1626 = Machine::create_for_device("ATtiny1626");
+    REQUIRE(m1626 != nullptr);
+    const auto& pm = m1626->bus().device().portmux;
+    CHECK(pm.tcaroutea_address == 0x5E4U);
+    for (int i = 0; i < 6; ++i) {
+        CHECK(pm.tca_wo_pin_bit[i] == i);
+    }
+
+    // 3. VRef tinyAVR 2-series AC0REFSEL: {0,1,2,3,7} -> {1.024, 2.048, 2.5, 4.096, AVDD}
+    VrefDescriptor vd{};
+    vd.ctrla_address = 0xA0U;
+    vd.ctrlb_address = 0xA1U;
+    vd.is_tiny2 = true;
+    VRef vref(vd);
+    vref.write(0xA0U, 0x00U); CHECK(vref.ac0_reference_voltage(3.3) == doctest::Approx(1.024));
+    vref.write(0xA0U, 0x01U); CHECK(vref.ac0_reference_voltage(3.3) == doctest::Approx(2.048));
+    vref.write(0xA0U, 0x02U); CHECK(vref.ac0_reference_voltage(3.3) == doctest::Approx(2.500));
+    vref.write(0xA0U, 0x03U); CHECK(vref.ac0_reference_voltage(3.3) == doctest::Approx(4.096));
+    vref.write(0xA0U, 0x07U); CHECK(vref.ac0_reference_voltage(3.3) == doctest::Approx(3.300));
+
+    // 4. Dac8x uses /256.0 (full scale 255 -> 255/256 * Vref)
+    Dac8xDescriptor dd{};
+    dd.ctrla_address = 0x06A0U;
+    dd.data_address = 0x06A1U;
+    Dac8x dac(dd, 0U);
+    dac.set_vref(2.56);
+    dac.write(0x06A1U, 0xFFU);
+    CHECK(dac.output_voltage() == doctest::Approx(2.55));
 }

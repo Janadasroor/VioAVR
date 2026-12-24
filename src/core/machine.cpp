@@ -244,7 +244,7 @@ void Machine::initialize_peripherals()
     }
     // AVR8X ClkCtrl (MCLKCTRLA/MCLKCTRLB style)
     if (device_.clkctrl.ctrla_address != 0U && device_.tc_count == 0U) {
-        auto p = std::make_unique<ClkCtrl>(device_.clkctrl, 20'000'000U);
+        auto p = std::make_unique<ClkCtrl>(device_.clkctrl, device_.cpu_frequency_hz);
         p->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_unlocked(); });
         cpu_->set_clk_ctrl(p.get());
         bus_->attach_peripheral(*p);

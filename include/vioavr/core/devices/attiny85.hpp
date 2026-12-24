@@ -22,17 +22,17 @@ inline constexpr DeviceDescriptor attiny85 {
     .spmcsr_address = 0x57U,
     .sigrd_mask = 0x20U,
     .spmen_mask = 0x01U,
-    .cpu_frequency_hz = 16'000'000U,
     .pllcsr_address = 0x47U,
+    .cpu_frequency_hz = 16'000'000U,
 
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x24U,
+            .adch_address = 0x25U,
             .adcsra_address = 0x26U,
             .adcsrb_address = 0x23U,
             .admux_address = 0x27U,
-            .adcl_address = 0x24U,
-            .adch_address = 0x25U,
             .vector_index = 8U,
             .didr0_address = 0x34U,
         }
