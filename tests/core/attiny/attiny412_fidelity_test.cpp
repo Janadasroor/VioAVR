@@ -354,3 +354,28 @@ TEST_CASE("ATtiny1626 ADC0 tinyAVR 2-series bitfields match ATDF") {
     CHECK((bus.read_data(0x606U) & 0x01U) == 0U); // idle after completion
     CHECK((bus.read_data(0x605U) & 0x01U) != 0U); // RESRDY set
 }
+
+TEST_CASE("tinyAVR 0/1-series header fixes: CPU.SPH, PORTMUX CTRLB, and TCA0 WO pins") {
+    using namespace vioavr::core::devices;
+
+    // 8-pin tinyAVR 0/1-series: WO0=PA3, WO1..3=PA1..PA3
+    CHECK(attiny412.sph_address == 0x3EU);
+    CHECK(attiny412.portmux.twispiroutea_address == 0x201U);
+    CHECK(attiny412.portmux.tca_wo_pin_bit[0] == 3U);
+    CHECK(attiny412.portmux.tca_wo_pin_bit[1] == 1U);
+    CHECK(attiny412.portmux.tca_wo_pin_bit[2] == 2U);
+    CHECK(attiny412.portmux.tca_wo_pin_bit[3] == 3U);
+
+    // 20-pin tinyAVR 0/1-series: WO0..5=0..5
+    CHECK(attiny1616.sph_address == 0x3EU);
+    CHECK(attiny1616.portmux.twispiroutea_address == 0x201U);
+    CHECK(attiny1616.portmux.tca_wo_pin_bit[0] == 0U);
+    CHECK(attiny1616.portmux.tca_wo_pin_bit[1] == 1U);
+    CHECK(attiny1616.portmux.tca_wo_pin_bit[2] == 2U);
+    CHECK(attiny1616.portmux.tca_wo_pin_bit[3] == 3U);
+    CHECK(attiny1616.portmux.tca_wo_pin_bit[4] == 4U);
+    CHECK(attiny1616.portmux.tca_wo_pin_bit[5] == 5U);
+
+    // Confirm vector_index (0xFFU = unset) was preserved on PORTA/B
+    CHECK(attiny406.ports[1].vector_index == 255U);
+}

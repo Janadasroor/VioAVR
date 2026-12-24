@@ -22,7 +22,7 @@ inline constexpr DeviceDescriptor attiny807 {
     .mapped_user_signatures = { 0x1300U, 0x0020U },
 
     .spl_address = 0x3DU,
-    .sph_address = 0x00U,
+    .sph_address = 0x3EU,
     .sreg_address = 0x3FU,
     .ccp_address = 0x34U,
     .cpu_frequency_hz = 16'000'000U,
@@ -170,9 +170,9 @@ inline constexpr DeviceDescriptor attiny807 {
     },
 
     .portmux = {
-        .twispiroutea_address = 0x200U,
+        .twispiroutea_address = 0x201U,
         .usartroutea_address = 0x201U,
-        .tca_wo_pin_bit = {3, 2, 1, 0, 5, 4},
+        .tca_wo_pin_bit = {0, 1, 2, 3, 4, 5},
     },
 
     .vref = {
