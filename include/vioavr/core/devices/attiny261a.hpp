@@ -48,6 +48,8 @@ inline constexpr DeviceDescriptor attiny261a {
             .tcnt_address = 0x52U,
             .ocra_address = 0x33U,
             .ocrb_address = 0x32U,
+            .tifr_address = 0x58U,
+            .timsk_address = 0x59U,
             .tccra_address = 0x35U,
             .tccrb_address = 0x53U,
             .compare_a_vector_index = 14U,
