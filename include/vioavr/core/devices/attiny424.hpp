@@ -40,6 +40,7 @@ inline constexpr DeviceDescriptor attiny424 {
             .intctrl_address = 0x604U,
             .intflags_address = 0x605U,
             .dbgctrl_address = 0x607U,
+            .res_address = 0x610U,
             .winlt_address = 0x61CU,
             .winht_address = 0x61EU,
             .res_ready_vector_index = 22U,
@@ -51,6 +52,7 @@ inline constexpr DeviceDescriptor attiny424 {
         {
             .ctrla_address = 0x680U,
             .muxctrla_address = 0x682U,
+            .dacctrla_address = 0x684U,
             .intctrl_address = 0x686U,
             .status_address = 0x687U,
             .vector_index = 20U,
@@ -147,7 +149,7 @@ inline constexpr DeviceDescriptor attiny424 {
 
     .ccl = {
         .ctrla_address = 0x1C0U,
-        .seqctrl_addresses = { 0x1C1U, 0x0U, 0x0U, 0x0U },
+        .seqctrl_addresses = { 0x1C1U, 0x1C2U, 0x0U, 0x0U },
         .lut_count = 4U,
         .luts = {
         {
@@ -350,15 +352,15 @@ inline constexpr DeviceDescriptor attiny424 {
     .ports = {{
         { "PORTA", 0x408U, 0x400U, 0x404U,
           0x401U, 0x402U, 0x403U, 0x405U, 0x406U, 0x407U,
-          0x00U, 0x409U, 0xFFFFU, 255U }
+          0x00U, 0x409U, 0x0000U, 255U }
 ,
         { "PORTB", 0x428U, 0x420U, 0x424U,
           0x421U, 0x422U, 0x423U, 0x425U, 0x426U, 0x427U,
-          0x00U, 0x429U, 0xFFFFU, 255U }
+          0x00U, 0x429U, 0x0004U, 255U }
 ,
         { "PORTC", 0x448U, 0x440U, 0x444U,
           0x441U, 0x442U, 0x443U, 0x445U, 0x446U, 0x447U,
-          0x00U, 0x449U, 0xFFFFU, 255U }
+          0x00U, 0x449U, 0x0008U, 255U }
     }}
 };
 

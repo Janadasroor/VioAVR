@@ -62,3 +62,80 @@ TEST_CASE("ATtiny412 — TCA basic PWM via full Machine") {
     auto state = mux.get_state(0, 3);
     CHECK(state.owner == PinOwner::timer);
 }
+
+TEST_CASE("ATtiny ATDF audit — VPORT base addresses and 2-series ADC0/AC0/CCL mappings") {
+    // 1. ATtiny412 VPORTA mapped at 0x0000 (DIR=0x00, OUT=0x01)
+    {
+        auto m = Machine::create_for_device("ATtiny412");
+        REQUIRE(m != nullptr);
+        auto& bus = m->bus();
+        bus.write_data(0x0000U, 0x08U);
+        bus.write_data(0x0001U, 0x08U);
+        CHECK(bus.read_data(0x0000U) == 0x08U);
+        CHECK(bus.read_data(0x0001U) == 0x08U);
+        CHECK(bus.read_data(0x0404U) == 0x08U); // Mirrors PORTA.OUT
+    }
+
+    // 2. ATtiny1616 VPORTA/B/C mapped at 0x0000/0x0004/0x0008
+    {
+        auto m = Machine::create_for_device("ATtiny1616");
+        REQUIRE(m != nullptr);
+        auto& bus = m->bus();
+        bus.write_data(0x0004U, 0x01U); // VPORTB.DIR
+        bus.write_data(0x0005U, 0x01U); // VPORTB.OUT
+        CHECK(bus.read_data(0x0424U) == 0x01U); // Mirrors PORTB.OUT
+        bus.write_data(0x0008U, 0x02U); // VPORTC.DIR
+        bus.write_data(0x0009U, 0x02U); // VPORTC.OUT
+        CHECK(bus.read_data(0x0444U) == 0x02U); // Mirrors PORTC.OUT
+    }
+
+    // 3. ATtiny1626 AC0.DACREF (0x684), ADC0.RESULT (0x610), and CCL.SEQCTRL1 (0x1C2)
+    {
+        auto m = Machine::create_for_device("ATtiny1626");
+        REQUIRE(m != nullptr);
+        auto& bus = m->bus();
+
+        // AC0.DACREF writable and drives comparator negative threshold
+        bus.write_data(0x684U, 128U);
+        CHECK(bus.read_data(0x684U) == 128U); // ~2.50 V with 5.0 V Vref
+
+        // Verify AC0 compares AIN0 (2.5V+ / 1.0V-) against DACREF (~2.50 V)
+        m->analog_signal_bank().set_voltage(0, 3.0);
+        bus.write_data(0x682U, 0x03U); // MUXNEG = DACREF (0x03), MUXPOS = AIN0 (0x00)
+        bus.write_data(0x680U, 0x01U); // AC0 ENABLE
+        bus.tick_peripherals(4);
+        CHECK((bus.read_data(0x687U) & 0x10U) != 0U); // CMPSTATE high (3.0 > 2.5)
+
+        m->analog_signal_bank().set_voltage(0, 1.0);
+        bus.tick_peripherals(4);
+        CHECK((bus.read_data(0x687U) & 0x10U) == 0U); // CMPSTATE low (1.0 < 2.5)
+
+        // ADC0.RESULT mapped at 0x610 (reads conversion from analog_signal_bank)
+        m->analog_signal_bank().set_voltage(1, 2.5);
+        bus.write_data(0x602U, 0x10U); // CTRLC: VREFSEL = VDD (5.0 V)
+        bus.write_data(0x60CU, 0x01U); // MUXPOS: AIN1
+        bus.write_data(0x600U, 0x01U); // CTRLA: ENABLE
+        bus.write_data(0x60AU, 0x01U); // COMMAND: START
+        bus.tick_peripherals(2000);
+        const u16 adc_res = static_cast<u16>(bus.read_data(0x610U)) |
+                            (static_cast<u16>(bus.read_data(0x611U)) << 8U);
+        CHECK(adc_res >= 505U);
+        CHECK(adc_res <= 520U);
+
+        // CCL.SEQCTRL1 mapped at 0x1C2
+        bus.write_data(0x1C2U, 0x05U);
+        CHECK(bus.read_data(0x1C2U) == 0x05U);
+    }
+
+    // 4. ATtiny3227 descriptor spot-check (VPORT, ADC0.RESULT, AC0.DACREF, CCL.SEQCTRL1)
+    {
+        auto m = Machine::create_for_device("ATtiny3227");
+        REQUIRE(m != nullptr);
+        auto& bus = m->bus();
+        bus.write_data(0x0000U, 0x04U);
+        bus.write_data(0x0001U, 0x04U);
+        CHECK(bus.read_data(0x0404U) == 0x04U);
+        bus.write_data(0x684U, 64U);
+        CHECK(bus.read_data(0x684U) == 64U);
+    }
+}

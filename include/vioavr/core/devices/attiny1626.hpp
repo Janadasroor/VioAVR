@@ -40,6 +40,7 @@ inline constexpr DeviceDescriptor attiny1626 {
             .intctrl_address = 0x604U,
             .intflags_address = 0x605U,
             .dbgctrl_address = 0x607U,
+            .res_address = 0x610U,
             .winlt_address = 0x61CU,
             .winht_address = 0x61EU,
             .res_ready_vector_index = 22U,
@@ -51,6 +52,7 @@ inline constexpr DeviceDescriptor attiny1626 {
         {
             .ctrla_address = 0x680U,
             .muxctrla_address = 0x682U,
+            .dacctrla_address = 0x684U,
             .intctrl_address = 0x686U,
             .status_address = 0x687U,
             .vector_index = 20U,
@@ -147,7 +149,7 @@ inline constexpr DeviceDescriptor attiny1626 {
 
     .ccl = {
         .ctrla_address = 0x1C0U,
-        .seqctrl_addresses = { 0x1C1U, 0x0U, 0x0U, 0x0U },
+        .seqctrl_addresses = { 0x1C1U, 0x1C2U, 0x0U, 0x0U },
         .lut_count = 4U,
         .luts = {
         {
