@@ -226,9 +226,12 @@ double Adc::get_voltage(u8 channel) const noexcept {
         }
     }
 
+    if (channel < local_channel_voltage_.size() && (local_channel_mask_ & static_cast<u16>(1U << channel)) != 0U) {
+        return local_channel_voltage_[channel];
+    }
     if (signal_bank_) {
         return signal_bank_->voltage(lookup_id);
-    } 
+    }
     if (channel < local_channel_voltage_.size()) {
         return local_channel_voltage_[channel];
     }
@@ -331,6 +334,7 @@ void Adc::update_pin_ownership() noexcept {
 
 void Adc::bind_signal_bank(const AnalogSignalBank& signal_bank) noexcept {
     signal_bank_ = &signal_bank;
+    local_channel_mask_ = 0U;
 }
 
 void Adc::bind_pin_map(const PinMap& pin_map) noexcept {
@@ -366,6 +370,7 @@ void Adc::connect_timer_overflow_auto_trigger(Timer8& timer) noexcept {
 void Adc::set_channel_voltage(u8 channel, double voltage_volts) noexcept {
     if (channel < local_channel_voltage_.size()) {
         local_channel_voltage_[channel] = voltage_volts;
+        local_channel_mask_ |= static_cast<u16>(1U << channel);
     }
 }
 

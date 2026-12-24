@@ -12,6 +12,7 @@ set(CPU_GROUP_0_SRCS
     cpu/cpu_adc_firmware_test.cpp
     cpu/cpu_adc_free_running_firmware_test.cpp
     cpu/cpu_adc_free_running_test.cpp
+    cpu/cpu_adc_machine_signal_bank_test.cpp
     cpu/cpu_adc_test.cpp
     cpu/cpu_adc_timer_auto_trigger_firmware_test.cpp
     cpu/cpu_adc_timer_auto_trigger_test.cpp
