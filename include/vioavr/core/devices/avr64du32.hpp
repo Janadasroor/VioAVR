@@ -219,6 +219,10 @@ inline constexpr DeviceDescriptor avr64du32 {
     },
 
     .vref = {
+        .ctrla_address = 0xB0U,
+        .ctrlb_address = 0xB4U,
+        .dac0ref_address = 0xB2U,
+        .is_dx_ex = true,
     },
 
     .clkctrl = {

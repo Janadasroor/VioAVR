@@ -445,6 +445,10 @@ void Adc8x::complete_conversion() noexcept {
             sample_ = static_cast<u16>(raw_result);
         }
         intflags_ |= 0x02U; // SAMPRDY
+    } else if (desc_.is_12bit_default) {
+        raw_result = static_cast<u32>((input_voltage / vref) * 4096.0);
+        if (raw_result > 4095U) raw_result = 4095U;
+        if ((ctrla_ & 0x0CU) == 0x04U) raw_result >>= 2U; // RESSEL_10BIT_gc
     } else {
         raw_result = static_cast<u32>((input_voltage / vref) * 1024.0);
         if (raw_result > 1023U) raw_result = 1023U;

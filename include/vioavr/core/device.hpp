@@ -114,6 +114,7 @@ struct Adc8xDescriptor {
     u16 user_event_address {};
     u8 resrd_generator_id {};
     bool is_tiny2 {false};
+    bool is_12bit_default {false}; // True for AVR Dx 12-bit default RESSEL
     u16 ctrlf_address {};
     u16 pgactrl_address {};
     u16 sample_address {};
@@ -381,6 +382,7 @@ struct Dac8xDescriptor {
     u16 data_address {};
     u16 out_pin_address {};
     u8 out_pin_bit {0xFFU};
+    bool is_10bit {false}; // True for AVR Dx/Ex left-aligned 10-bit DATAL/DATAH
 };
 
 struct XmegaDacDescriptor {
@@ -1235,7 +1237,9 @@ struct LcdDescriptor {
 struct VrefDescriptor {
     u16 ctrla_address {0x0U};
     u16 ctrlb_address {0x0U};
+    u16 dac0ref_address {0x0U};
     bool is_tiny2 {false};  // True for tinyAVR 2-series AC0REFSEL table
+    bool is_dx_ex {false};  // True for AVR Dx/Ex ADC0REF/DAC0REF/ACREF layout
 };
 
 struct ClkctrlDescriptor {
