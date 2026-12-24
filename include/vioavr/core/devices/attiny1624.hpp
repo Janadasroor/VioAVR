@@ -44,6 +44,7 @@ inline constexpr DeviceDescriptor attiny1624 {
             .winlt_address = 0x61CU,
             .winht_address = 0x61EU,
             .res_ready_vector_index = 22U,
+            .user_event_address = 0x1A8U,
         }
     }},
 
@@ -56,6 +57,7 @@ inline constexpr DeviceDescriptor attiny1624 {
             .intctrl_address = 0x686U,
             .status_address = 0x687U,
             .vector_index = 20U,
+            .out_generator_id = 0x20U,
         }
     }},
 
@@ -89,6 +91,8 @@ inline constexpr DeviceDescriptor attiny1624 {
             .cmp1_vector_index = 11U,
             .cmp2_vector_index = 12U,
             .hunf_vector_index = 9U,
+            .user_event_address = 0x1AEU,
+            .user_event_b_address = 0x1AFU,
         }
     }},
 
@@ -106,6 +110,8 @@ inline constexpr DeviceDescriptor attiny1624 {
             .cnt_address = 0xA8AU,
             .ccmp_address = 0xA8CU,
             .vector_index = 13U,
+            .user_event_address = 0x1B0U,
+            .count_user_event_address = 0x1B1U,
         },
         {
             .ctrla_address = 0xA90U,
@@ -119,6 +125,8 @@ inline constexpr DeviceDescriptor attiny1624 {
             .cnt_address = 0xA9AU,
             .ccmp_address = 0xA9CU,
             .vector_index = 25U,
+            .user_event_address = 0x1B2U,
+            .count_user_event_address = 0x1B3U,
         }
     }},
 
@@ -145,6 +153,13 @@ inline constexpr DeviceDescriptor attiny1624 {
     }},
 
     .evsys = {
+        .strobe_address = 0x180U,
+        .channels_address = 0x190U,
+        .users_address = 0x1A0U,
+        .channel_count = 6U,
+        .user_count = 20U,
+        .evout_user_start = 9U,
+        .evout_user_count = 2U,
     },
 
     .ccl = {
@@ -157,7 +172,9 @@ inline constexpr DeviceDescriptor attiny1624 {
             .ctrlb_address = 0x1C9U,
             .ctrlc_address = 0x1CAU,
             .truth_address = 0x1CBU,
-            .generator_id = 0U,
+            .user_event_a_address = 0x1A0U,
+            .user_event_b_address = 0x1A1U,
+            .generator_id = 0x10U,
             .output_pin_address = 0x404U,
             .output_bit_index = 4U,
         },
@@ -166,7 +183,9 @@ inline constexpr DeviceDescriptor attiny1624 {
             .ctrlb_address = 0x1CDU,
             .ctrlc_address = 0x1CEU,
             .truth_address = 0x1CFU,
-            .generator_id = 0U,
+            .user_event_a_address = 0x1A2U,
+            .user_event_b_address = 0x1A3U,
+            .generator_id = 0x11U,
             .output_pin_address = 0x404U,
             .output_bit_index = 7U,
         },
@@ -175,7 +194,9 @@ inline constexpr DeviceDescriptor attiny1624 {
             .ctrlb_address = 0x1D1U,
             .ctrlc_address = 0x1D2U,
             .truth_address = 0x1D3U,
-            .generator_id = 0U,
+            .user_event_a_address = 0x1A4U,
+            .user_event_b_address = 0x1A5U,
+            .generator_id = 0x12U,
             .output_pin_address = 0x424U,
             .output_bit_index = 3U,
         },
@@ -184,7 +205,9 @@ inline constexpr DeviceDescriptor attiny1624 {
             .ctrlb_address = 0x1D5U,
             .ctrlc_address = 0x1D6U,
             .truth_address = 0x1D7U,
-            .generator_id = 0U,
+            .user_event_a_address = 0x1A6U,
+            .user_event_b_address = 0x1A7U,
+            .generator_id = 0x13U,
             .output_pin_address = 0x404U,
             .output_bit_index = 5U,
         },

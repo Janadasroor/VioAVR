@@ -139,3 +139,61 @@ TEST_CASE("ATtiny ATDF audit — VPORT base addresses and 2-series ADC0/AC0/CCL 
         CHECK(bus.read_data(0x684U) == 64U);
     }
 }
+
+TEST_CASE("tinyAVR 2-series EVSYS — CHANNEL, SWEVENTA, and AC0 -> EVSYS -> TCA0 routing") {
+    // 1. ATtiny1626 EVSYS: CHANNEL0..5, SWEVENTA, AC0 (0x20) -> CH0 -> USERTCA0CNTA (0x1AE)
+    {
+        auto m = Machine::create_for_device("ATtiny1626");
+        REQUIRE(m != nullptr);
+        auto& bus = m->bus();
+
+        // Write/read CHANNEL0..5 (0x190..0x195)
+        bus.write_data(0x190U, 0x20U); // CH0 = AC0_OUT
+        CHECK(bus.read_data(0x190U) == 0x20U);
+        bus.write_data(0x195U, 0x10U); // CH5 = CCL_LUT0
+        CHECK(bus.read_data(0x195U) == 0x10U);
+
+        // Route CH0 (value 1) to USERTCA0CNTA (0x1AE)
+        bus.write_data(0x1AEU, 0x01U);
+        CHECK(bus.read_data(0x1AEU) == 0x01U);
+
+        // Configure TCA0 to count on EVSYS input A (EVCTRL: CNTAEI=1, EVACTA=POSEDGE)
+        bus.write_data(0xA06U, 0x00U);
+        bus.write_data(0xA20U, 0x00U); // CNT = 0
+        bus.write_data(0xA21U, 0x00U);
+        bus.write_data(0xA26U, 0xFFU); // PER = 255
+        bus.write_data(0xA27U, 0x00U);
+        bus.write_data(0xA09U, 0x01U); // EVCTRL: CNTAEI = 1
+        bus.write_data(0xA00U, 0x01U); // CTRLA: ENABLE
+
+        // Drive AC0 above/below DACREF (~2.5 V) -> triggers CH0 -> increments TCA0.CNT!
+        bus.write_data(0x684U, 128U);  // DACREF ~2.5 V
+        bus.write_data(0x682U, 0x03U); // MUXNEG = DACREF, MUXPOS = AIN0
+        bus.write_data(0x680U, 0x01U); // AC0 ENABLE
+        m->analog_signal_bank().set_voltage(0, 1.0);
+        bus.tick_peripherals(4);
+        const u8 cnt_before = bus.read_data(0xA20U);
+
+        m->analog_signal_bank().set_voltage(0, 3.5);
+        bus.tick_peripherals(4);
+        CHECK(bus.read_data(0xA20U) > cnt_before);
+
+        // Return AC0 low so channel idles low, then SWEVENTA (0x180) pulses CH0
+        m->analog_signal_bank().set_voltage(0, 1.0);
+        bus.tick_peripherals(4);
+        const u8 cnt_pre_sw = bus.read_data(0xA20U);
+        bus.write_data(0x180U, 0x01U);
+        CHECK(bus.read_data(0xA20U) > cnt_pre_sw);
+    }
+
+    // 2. ATtiny3227 (24-pin) spot-check
+    {
+        auto m = Machine::create_for_device("ATtiny3227");
+        REQUIRE(m != nullptr);
+        auto& bus = m->bus();
+        bus.write_data(0x190U, 0x20U);
+        CHECK(bus.read_data(0x190U) == 0x20U);
+        bus.write_data(0x1ABU, 0x01U); // USEREVSYSEVOUTC (present on 24-pin)
+        CHECK(bus.read_data(0x1ABU) == 0x01U);
+    }
+}
