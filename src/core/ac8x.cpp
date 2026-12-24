@@ -1,3 +1,4 @@
+#include "vioavr/core/vref.hpp"
 #include "vioavr/core/ac8x.hpp"
 #include "vioavr/core/memory_bus.hpp"
 #include "vioavr/core/evsys.hpp"
@@ -91,7 +92,8 @@ void Ac8x::evaluate() noexcept {
         u8 n_mux = muxctrla_ & 0x03U;
         p_volts = signal_bank_->voltage(desc_.muxpos_base + p_mux);
         if (n_mux == 0x03U) {
-            n_volts = static_cast<double>(dacctrla_) * vref_ / 256.0;
+            const double effective_vref = vref_periph_ ? vref_periph_->ac0_reference_voltage(vdd_) : vref_;
+            n_volts = static_cast<double>(dacctrla_) * effective_vref / 256.0;
         } else {
             n_volts = signal_bank_->voltage(desc_.muxneg_base + n_mux);
         }

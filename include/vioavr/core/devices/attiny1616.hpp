@@ -169,6 +169,10 @@ inline constexpr DeviceDescriptor attiny1616 {
             .base_address = 0x0A80U,
             .ovf_vector_index = 15U,
             .trig_vector_index = 16U,
+            .woa_pin_address = 0x0404U,
+            .woa_pin_bit = 4U,
+            .wob_pin_address = 0x0404U,
+            .wob_pin_bit = 5U,
         }
     }},
 
@@ -235,7 +239,9 @@ inline constexpr DeviceDescriptor attiny1616 {
 
     .portmux = {
         .twispiroutea_address = 0x201U,
-        .usartroutea_address = 0x201U,
+        .evoutroutea_address = 0x200U,
+        .tcaroutea_address = 0x202U,
+        .tcbroutea_address = 0x203U,
         .tca_wo_pin_bit = {0, 1, 2, 3, 4, 5},
     },
 
@@ -373,6 +379,8 @@ inline constexpr DeviceDescriptor attiny1616 {
         {
             .ctrla_address = 0x6A0U,
             .data_address = 0x6A1U,
+            .out_pin_address = 0x0404U,
+            .out_pin_bit = 6U,
         },
         {
             .ctrla_address = 0x6A8U,

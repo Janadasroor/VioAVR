@@ -1,3 +1,5 @@
+#include "vioavr/core/pin_mux.hpp"
+#include "vioavr/core/vref.hpp"
 #include "vioavr/core/dac8x.hpp"
 #include "vioavr/core/analog_signal_bank.hpp"
 
@@ -30,10 +32,19 @@ void Dac8x::start_conversion() {
     cycles_remaining_ = 1;
 }
 
+double Dac8x::output_voltage() const noexcept {
+    const double eff_vref = vref_periph_ ? vref_periph_->adc0_reference_voltage(vref_) : vref_;
+    return static_cast<double>(data_) * eff_vref / 256.0;
+}
+
 void Dac8x::complete_conversion() {
     double vout = output_voltage();
     if (signal_bank_) {
         signal_bank_->set_voltage(64 + instance_index_, vout);
+    }
+    // OUTEN (CTRLA bit 6 = 0x40) drives output pin voltage when configured
+    if ((ctrla_ & 0x40U) && pin_mux_ && desc_.out_pin_address != 0U && desc_.out_pin_bit < 8U) {
+        pin_mux_->update_analog_pin_by_address(desc_.out_pin_address, desc_.out_pin_bit, PinOwner::dac, vout);
     }
     converting_ = false;
 }

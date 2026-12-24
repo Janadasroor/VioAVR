@@ -225,6 +225,7 @@ TEST_CASE("Ac8x — DACREF as negative input MUXNEG=3") {
     auto acs = machine.peripherals_of_type<Ac8x>();
     auto* ac = acs.front();
 
+    bus.write_data(0x00A0U, 0x07U); // VREF.CTRLA: AC0REFSEL = AVDD (5.0 V)
     bank.set_voltage(0, 1.0);
     bus.write_data(AC_MUXCTRLA, 0x03U);
     bus.write_data(AC_DACCTRLA, 0x80U);

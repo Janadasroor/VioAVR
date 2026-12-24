@@ -7,6 +7,8 @@ namespace vioavr::core {
 
 class MemoryBus;
 class AnalogSignalBank;
+class PinMux;
+class VRef;
 
 class Dac8x final : public IoPeripheral {
 public:
@@ -15,6 +17,8 @@ public:
     void set_memory_bus(MemoryBus* bus) noexcept override { bus_ = bus; }
     void set_analog_signal_bank(AnalogSignalBank* bank) noexcept { signal_bank_ = bank; }
     void set_vref(double v) noexcept { vref_ = v; }
+    void set_vref_peripheral(const VRef* vref) noexcept { vref_periph_ = vref; }
+    void set_pin_mux(PinMux* pm) noexcept { pin_mux_ = pm; }
 
     [[nodiscard]] std::string_view name() const noexcept override { return "DAC8x"; }
     [[nodiscard]] std::span<const AddressRange> mapped_ranges() const noexcept override;
@@ -28,9 +32,7 @@ public:
 
     [[nodiscard]] ClockDomain clock_domain() const noexcept override { return ClockDomain::io; }
 
-    [[nodiscard]] double output_voltage() const noexcept {
-        return static_cast<double>(data_) * vref_ / 256.0;
-    }
+    [[nodiscard]] double output_voltage() const noexcept;
 
 private:
     void start_conversion();
@@ -40,6 +42,8 @@ private:
     std::array<AddressRange, 1> ranges_{};
     MemoryBus* bus_{};
     AnalogSignalBank* signal_bank_{};
+    const VRef* vref_periph_{nullptr};
+    PinMux* pin_mux_{nullptr};
     double vref_{5.0};
     u8 instance_index_{};
 

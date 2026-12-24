@@ -379,6 +379,8 @@ struct DacDescriptor {
 struct Dac8xDescriptor {
     u16 ctrla_address {};
     u16 data_address {};
+    u16 out_pin_address {};
+    u8 out_pin_bit {0xFFU};
 };
 
 struct XmegaDacDescriptor {
@@ -800,13 +802,13 @@ struct TcdDescriptor {
 
     u8 ovf_vector_index {0U};
     u8 trig_vector_index {0U};
-    u8 woa_pin_address {0U};
+    u16 woa_pin_address {0U};
     u8 woa_pin_bit {0xFFU};
-    u8 wob_pin_address {0U};
+    u16 wob_pin_address {0U};
     u8 wob_pin_bit {0xFFU};
-    u8 woc_pin_address {0U};
+    u16 woc_pin_address {0U};
     u8 woc_pin_bit {0xFFU};
-    u8 wod_pin_address {0U};
+    u16 wod_pin_address {0U};
     u8 wod_pin_bit {0xFFU};
 };
 

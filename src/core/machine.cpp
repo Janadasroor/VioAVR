@@ -231,8 +231,10 @@ void Machine::initialize_peripherals()
         bus_->attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
+    VRef* vref_ptr = nullptr;
     if (device_.vref.ctrla_address != 0U) {
         auto p = std::make_unique<VRef>(device_.vref);
+        vref_ptr = p.get();
         bus_->attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
@@ -443,6 +445,7 @@ void Machine::initialize_peripherals()
         ac->set_event_system(evsys);
         ac->set_analog_signal_bank(&analog_signal_bank_);
         ac->set_vdd(device_.operating_voltage_v);
+        ac->set_vref_peripheral(vref_ptr);
         bus_->attach_peripheral(*ac);
         owned_peripherals_.push_back(std::move(ac));
     }
@@ -501,6 +504,8 @@ void Machine::initialize_peripherals()
         auto dac = std::make_unique<Dac8x>(device_.dacs8x[i], i);
         dac->set_analog_signal_bank(&analog_signal_bank_);
         dac->set_vref(device_.operating_voltage_v);
+        dac->set_vref_peripheral(vref_ptr);
+        dac->set_pin_mux(pin_mux_.get());
         bus_->attach_peripheral(*dac);
         owned_peripherals_.push_back(std::move(dac));
     }
