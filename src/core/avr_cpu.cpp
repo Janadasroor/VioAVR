@@ -612,7 +612,7 @@ void AvrCpu::run(const u64 cycle_budget)
                     write_data_bus(addr, regs[reg]);
                 }
                 pc += 1U;
-                pending_cycles += 2;
+                pending_cycles += 1;
                 break;
             }
             if ((opcode & 0xD208) == 0x8008) { // LDD Y+q
@@ -789,7 +789,6 @@ void AvrCpu::run(const u64 cycle_budget)
             slow_path_needed = true; break;
         case 56: case 57: case 58: case 59: // 0xE000-0xFFFF: LDI / SER
             if (__builtin_expect((opcode & 0xF000) == 0xE000, 1)) {
-                if ((opcode & 0xFF0F) == 0xEF0F) { slow_path_needed = true; break; } // SER, not inlined
                 const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
                 const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
                 regs[dest] = imm;
@@ -949,7 +948,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     write_data_bus(addr, regs[reg]);
                 }
                 program_counter_ += 1U;
-                pending_cycles += 2;
+                pending_cycles += 1;
                 return false;
             }
 
@@ -992,7 +991,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     pending_cycles += 1;
                 }
                 break;
-            case 27: case 38: // ANDI, ORI
+            case 27: case 37: // ANDI, ORI
                 {
                     const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
                     const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -1007,26 +1006,26 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     pending_cycles += 1;
                 }
                 break;
-             case 44: case 45: // IN, OUT
+             case 43: case 44: // IN, OUT
                 {
                     if (pending_cycles > 0) {
                         advance_cycles(pending_cycles);
                         pending_cycles = 0;
                     }
-                    const u8 reg = (descriptor_index == 44) ? 
+                    const u8 reg = (descriptor_index == 43) ? 
                         decode_destination_register(opcode) : 
                         static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
                     const u16 addr = bus_->io_address(io_offset);
-                    if (descriptor_index == 44) regs[reg] = read_data_bus(addr);
+                    if (descriptor_index == 43) regs[reg] = read_data_bus(addr);
                     else write_data_bus(addr, regs[reg]);
                     program_counter_ += 1U;
                     pending_cycles += 1;
                 }
                 break;
-             case 104: case 105: // BREQ, BRNE
+             case 99: case 100: // BREQ, BRNE
                 {
-                    bool cond = (descriptor_index == 104) ? flag_z_ : !flag_z_;
+                    bool cond = (descriptor_index == 99) ? flag_z_ : !flag_z_;
                     if (cond) {
                         i32 disp = static_cast<i32>((opcode >> 3U) & 0x7FU);
                         if (disp & 0x40) disp -= 0x80;
@@ -1097,7 +1096,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     pending_cycles += 1;
                 }
                 break;
-            case 39: // EOR
+            case 38: // EOR
                 {
                     const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 src = static_cast<u8>((opcode & 0x0FU) | ((opcode >> 5U) & 0x10U));
@@ -1111,7 +1110,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     pending_cycles += 1;
                 }
                 break;
-            case 54: // LDD Y+q
+            case 51: // LDD Y+q
                 {
                     const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
@@ -1124,7 +1123,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     pending_cycles += 2;
                 }
                 break;
-            case 58: // LDD Z+q
+            case 55: // LDD Z+q
                 {
                     const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
@@ -1137,7 +1136,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     pending_cycles += 2;
                 }
                 break;
-            case 75: // STD Y+q
+            case 70: // STD Y+q
                 {
                     const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
@@ -1150,7 +1149,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     pending_cycles += 2;
                 }
                 break;
-             case 79: // STD Z+q
+             case 74: // STD Z+q
                 {
                     const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
@@ -1163,7 +1162,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     pending_cycles += 2;
                 }
                 break;
-             case 100: // BRCS / BRLO
+             case 95: // BRCS / BRLO
                 {
                     if (flag_c_) {
                         i32 displacement = static_cast<i32>((opcode >> 3U) & 0x7FU);
@@ -1176,7 +1175,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     }
                 }
                 break;
-             case 101: // BRCC / BRSH
+             case 96: // BRCC / BRSH
                 {
                     if (!flag_c_) {
                         i32 disp = static_cast<i32>((opcode >> 3U) & 0x7FU);
@@ -1232,7 +1231,7 @@ void AvrCpu::dispatch_instruction(const DecodedInstruction& instruction)
     case 0: execute_nop(instruction); break;
     case 1: execute_ldi(instruction); break;
     case 8: execute_mov(instruction); break;
-    case 84: execute_rjmp(instruction); break;
+    case 79: execute_rjmp(instruction); break;
     default:
         (this->*descriptor.handler)(instruction);
         break;
@@ -1417,6 +1416,7 @@ void AvrCpu::step()
     const u16* flash = bus_->flash_ptr();
     const size_t flash_size = bus_->flash_size_words();
     
+    if (__builtin_expect(trace_hook_ == nullptr, 1))
     switch (opcode >> 10) {
     case 0: // NOP
         if (__builtin_expect(opcode == 0x0000, 1)) {
@@ -1654,7 +1654,7 @@ void AvrCpu::step()
             } else { // STS k, Rr (0xA800..0xAFFF)
                 write_data_bus(addr, regs[reg]);
             }
-            program_counter_ += 1U; advance_cycles(2U); return;
+            program_counter_ += 1U; advance_cycles(1U); return;
         }
         if ((opcode & 0xD208) == 0x8008) { // LDD Y+q
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
@@ -1733,7 +1733,6 @@ void AvrCpu::step()
         break;
     case 56: case 57: case 58: case 59: // LDI / SER
         if (__builtin_expect((opcode & 0xF000) == 0xE000, 1)) {
-            if ((opcode & 0xFF0F) == 0xEF0F) break; // SER, not inlined
             const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
             const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
             regs[dest] = imm;
@@ -1837,7 +1836,9 @@ void AvrCpu::step()
             
             if (trace_hook_ != nullptr) {
                 std::string_view mnemonic = descriptor.mnemonic;
-                if (mnemonic == "AND" && 
+                if (is_avr8l && (opcode & 0xF000U) == 0xA000U) {
+                    mnemonic = (opcode & 0x0800U) == 0U ? "LDS" : "STS";
+                } else if (mnemonic == "AND" && 
                     decode_destination_register(opcode) == decode_source_register(opcode)) {
                     mnemonic = "TST";
                 }
@@ -1847,6 +1848,22 @@ void AvrCpu::step()
                 }
             }
             
+            if (is_avr8l && (opcode & 0xF000U) == 0xA000U) {
+                const u8 reg = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
+                const u8 k6  = static_cast<u8>((opcode >> 8U) & 0x01U);
+                const u16 addr = static_cast<u16>((opcode & 0x0FU) |
+                                                  ((opcode >> 5U) & 0x30U) |
+                                                  (k6 ? 0x40U : 0x80U));
+                if ((opcode & 0x0800U) == 0U) {
+                    regs[reg] = read_data_bus(addr);
+                } else {
+                    write_data_bus(addr, regs[reg]);
+                }
+                program_counter_ += 1U;
+                advance_cycles(1U);
+                synchronize_if_needed();
+                return;
+            }
             (this->*descriptor.handler)(instruction);
             synchronize_if_needed();
             return;
@@ -1922,7 +1939,6 @@ std::span<const AvrCpu::InstructionDescriptor> AvrCpu::instruction_table() noexc
         {0xFE08U, 0xFE00U, "SBRS", &AvrCpu::execute_sbrs},
         {0xFE08U, 0xFA00U, "BST", &AvrCpu::execute_bst},
         {0xFE08U, 0xF800U, "BLD", &AvrCpu::execute_bld},
-        {0xFF0FU, 0xEF0FU, "SER", &AvrCpu::execute_ser},
         {0xFC00U, 0x2000U, "AND", &AvrCpu::execute_and},
         {0xFC00U, 0x2800U, "OR", &AvrCpu::execute_or},
         {0xF000U, 0x6000U, "ORI", &AvrCpu::execute_ori},
@@ -1937,8 +1953,6 @@ std::span<const AvrCpu::InstructionDescriptor> AvrCpu::instruction_table() noexc
         {0xFE0FU, 0x900DU, "LD X+", &AvrCpu::execute_ld_x_postinc},
         {0xFE0FU, 0x900EU, "LD -X", &AvrCpu::execute_ld_x_predec},
         {0xFE0FU, 0x8008U, "LD Y", &AvrCpu::execute_ld_y},
-        {0xFE0FU, 0x9008U, "LD Y", &AvrCpu::execute_ld_y},
-        {0xFE0FU, 0x9108U, "LD Y", &AvrCpu::execute_ld_y},
         {0xFE0FU, 0x9009U, "LD Y+", &AvrCpu::execute_ld_y_postinc},
         {0xFE0FU, 0x900AU, "LD -Y", &AvrCpu::execute_ld_y_predec},
         {0xD208U, 0x8008U, "LDD Y+q", &AvrCpu::execute_ldd_y},
@@ -1958,8 +1972,6 @@ std::span<const AvrCpu::InstructionDescriptor> AvrCpu::instruction_table() noexc
         {0xFE0FU, 0x920DU, "ST X+", &AvrCpu::execute_st_x_postinc},
         {0xFE0FU, 0x920EU, "ST -X", &AvrCpu::execute_st_x_predec},
         {0xFE0FU, 0x8208U, "ST Y", &AvrCpu::execute_st_y},
-        {0xFE0FU, 0x9208U, "ST Y", &AvrCpu::execute_st_y},
-        {0xFE0FU, 0x9308U, "ST Y", &AvrCpu::execute_st_y},
         {0xFE0FU, 0x9209U, "ST Y+", &AvrCpu::execute_st_y_postinc},
         {0xFE0FU, 0x920AU, "ST -Y", &AvrCpu::execute_st_y_predec},
         {0xD208U, 0x8208U, "STD Y+q", &AvrCpu::execute_std_y},
@@ -2031,7 +2043,7 @@ void AvrCpu::decode_and_execute(const DecodedInstruction& instruction)
             write_data_bus(addr, gpr_[reg]);
         }
         program_counter_ = instruction.word_address + 1U;
-        advance_cycles(2U);
+        advance_cycles(1U);
         return;
     }
 

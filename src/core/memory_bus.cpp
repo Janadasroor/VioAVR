@@ -381,8 +381,9 @@ bool MemoryBus::pending_interrupt_request(InterruptRequest& request, const u8 ac
                     u32 n = static_cast<u32>(device_.interrupt_vector_count);
                     
                     if (n > 0) {
-                        u32 p_candidate = (static_cast<u32>(candidate.vector_index) + n - base) % n;
-                        u32 p_best = (static_cast<u32>(best_request.vector_index) + n - base) % n;
+                        const u32 b = static_cast<u32>(base) % n;
+                        u32 p_candidate = (static_cast<u32>(candidate.vector_index) + n - b) % n;
+                        u32 p_best = (static_cast<u32>(best_request.vector_index) + n - b) % n;
 
                         if (p_candidate < p_best) {
                             replace = true;
@@ -469,8 +470,9 @@ bool MemoryBus::consume_interrupt_request(InterruptRequest& request, const u8 ac
                     u32 n = static_cast<u32>(device_.interrupt_vector_count);
 
                     if (n > 0) {
-                        u32 p_candidate = (static_cast<u32>(candidate.vector_index) + n - base) % n;
-                        u32 p_best = (static_cast<u32>(best_request.vector_index) + n - base) % n;
+                        const u32 b = static_cast<u32>(base) % n;
+                        u32 p_candidate = (static_cast<u32>(candidate.vector_index) + n - b) % n;
+                        u32 p_best = (static_cast<u32>(best_request.vector_index) + n - b) % n;
 
                         if (p_candidate < p_best) {
                             replace = true;

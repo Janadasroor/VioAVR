@@ -652,7 +652,8 @@ struct EepromDescriptor {
 enum class NvmFamily : u8 {
     MegaTiny = 0, // megaAVR-0 / tiny-0/1/2: 00 NONE, 01 PAGEWRITE, ..., 05 CHIPERASE
     Dx = 1,       // AVR-Dx: 01 NOOP, 02 FLWR, 08 FLPER, 09-0D FLMPERn, 12/13 EE, 20 CHER, 30 EECHER
-    Ex = 2        // AVR-EA/EB: 01 NOOP, 04 FLPW, 05 FLPERW, 08 FLPER, 0F/1F PBCLR, 14/15/17 EE, 20 CHER, 30 EECHER
+    Ex = 2,       // AVR-EA/EB: 01 NOOP, 04 FLPW, 05 FLPERW, 08 FLPER, 0F/1F PBCLR, 14/15/17 EE, 20 CHER, 30 EECHER
+    Xmega = 3     // ATxmega: 00 NOOP, 20/21/22/23/26/2C/2E/2F flash, 30/32/34/35/36 EE, 40 CHER
 };
 
 struct NvmCtrlDescriptor {
@@ -687,6 +688,9 @@ inline NvmFamily nvm_family_for_name(std::string_view name) noexcept {
         if (starts_with("EA") || starts_with("EB") || starts_with("LA")) {
             return NvmFamily::Ex;
         }
+    }
+    if (name.starts_with("ATXMEGA") || name.starts_with("atxmega")) {
+        return NvmFamily::Xmega;
     }
     return NvmFamily::MegaTiny;
 }
