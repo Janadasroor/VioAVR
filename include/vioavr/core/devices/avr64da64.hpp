@@ -24,7 +24,7 @@ inline constexpr DeviceDescriptor avr64da64 {
     .spl_address = 0x3DU,
     .sph_address = 0x3EU,
     .sreg_address = 0x3FU,
-    .rampz_address = 0x3BU,
+    .rampz_address = 0U,
     .ccp_address = 0x34U,
     .cpu_frequency_hz = 16'000'000U,
 

@@ -2514,3 +2514,108 @@ TEST_CASE("Timer10 interrupt pending, ATmega32U4 ADC_vect/MUX5, and EVSYS.STROBE
         CHECK((bus.read_data(0x0A86U) & 0x01U) != 0U);
     }
 }
+
+TEST_CASE("Regression: ATxmega TC CTRLB WGMODE, ACA.CTRLB SCALEFAC, and PMIC.STATUS")
+{
+    using vioavr::core::DeviceCatalog;
+    using vioavr::core::Machine;
+
+    auto device = DeviceCatalog::find("ATxmega128A1U");
+    REQUIRE(device != nullptr);
+    Machine m(*device);
+    auto& bus = m.bus();
+
+    // 1. ACA.CTRLB stores 6-bit SCALEFAC (0x3F mask)
+    const u16 kAcaCtrlB = 0x0385U; // ACA.CTRLB
+    REQUIRE(kAcaCtrlB != 0U);
+    bus.write_data(kAcaCtrlB, 0xFFU);
+    CHECK(bus.read_data(kAcaCtrlB) == 0x3FU);
+    bus.write_data(kAcaCtrlB, 0x2AU);
+    CHECK(bus.read_data(kAcaCtrlB) == 0x2AU);
+
+    // 2. TCC0 reads WGMODE from CTRLB (0x0801), not CTRLD (0x0803)
+    const auto& tcc0 = device->timers_tc[0];
+    bus.write_data(tcc0.ctrlb_address, 0x13U); // CCAEN | WGMODE=SS (3)
+    bus.write_data(tcc0.ctrld_address, 0x00U); // Must NOT override CTRLB WGMODE
+    bus.write_data(tcc0.period_address, 10U);
+    bus.write_data(tcc0.period_address + 1U, 0U);
+    bus.write_data(tcc0.cca_address, 5U);
+    bus.write_data(tcc0.cca_address + 1U, 0U);
+    bus.write_data(tcc0.ctrla_address, 0x01U); // CLKSEL = DIV1
+    bus.tick_peripherals(2U);
+    CHECK(bus.read_data(tcc0.ctrlb_address) == 0x13U);
+
+    // 3. PMIC.STATUS clears HILVLEX (0x04) -> MEDLVLEX (0x02) -> LOLVLEX (0x01) on RETI
+    auto* pmic = bus.cpu_int();
+    REQUIRE(pmic != nullptr);
+    CHECK(pmic->is_pmic());
+    pmic->set_executing_pmic_level(1U, true);
+    pmic->set_executing_pmic_level(2U, true);
+    pmic->set_executing_pmic_level(3U, true);
+    const u16 kPmicStatus = device->cpu_ints[0].status_address;
+    CHECK(bus.read_data(kPmicStatus) == 0x07U);
+    pmic->on_reti();
+    CHECK(bus.read_data(kPmicStatus) == 0x03U);
+    pmic->on_reti();
+    CHECK(bus.read_data(kPmicStatus) == 0x01U);
+    pmic->on_reti();
+    CHECK(bus.read_data(kPmicStatus) == 0x00U);
+}
+
+TEST_CASE("Regression: ATmega32U4 PRR0/R0 guard, Timer4 OCR4A=0, and COM4D in TCCR4C")
+{
+    using vioavr::core::DeviceCatalog;
+    using vioavr::core::Machine;
+
+    auto device = DeviceCatalog::find("ATmega32U4");
+    REQUIRE(device != nullptr);
+    CHECK(device->prr_address == 0x64U);
+
+    Machine m(*device);
+    auto& bus = m.bus();
+
+    // 1. Timer4 Fast PWM with OCR4A = 0 must clear OC4A (PC7) after BOTTOM wrap
+    bus.write_data(0x27U, 0x80U); // DDRC: PC7 output
+    bus.write_data(0x2AU, 0x80U); // DDRD: PD7 output
+    bus.write_data(0xD1U, 0x08U); // OCR4C = 8 (TOP)
+    bus.write_data(0xCFU, 0x00U); // OCR4A = 0
+    bus.write_data(0xD2U, 0x04U); // OCR4D = 4
+    bus.write_data(0xC0U, 0x82U); // TCCR4A: COM4A=2 (non-inv), PWM4A=1
+    bus.write_data(0xC2U, 0x09U); // TCCR4C: COM4D=2 (bits 3:2), PWM4D=1
+    bus.write_data(0xC3U, 0x00U); // TCCR4D: WGM4=0 (Fast PWM), FPNC4/FPES4=0
+    bus.write_data(0xC1U, 0x01U); // TCCR4B: CS40 (clk/1)
+    bus.tick_peripherals(10U);
+    CHECK((bus.read_data(0x28U) & 0x80U) == 0U); // PORTC PC7 (OC4A) must NOT stick HIGH
+    CHECK((bus.read_data(0x2BU) & 0x80U) != 0U); // PORTD PD7 (OC4D) driven HIGH at overflow via TCCR4C COM4D
+}
+
+TEST_CASE("Regression: AVR Dx/Ex rampz=0, NVMCTRL vector, 4 MHz default clock, and EVSYS")
+{
+    using vioavr::core::DeviceCatalog;
+
+    for (const char* name : {
+        "AVR32DA28", "AVR32DA32", "AVR32DA48",
+        "AVR32DB28", "AVR32DB32", "AVR32DB48",
+        "AVR64DA28", "AVR64DA32", "AVR64DA48", "AVR64DA64",
+        "AVR64DB28", "AVR64DB32", "AVR64DB48", "AVR64DB64",
+    }) {
+        auto d = DeviceCatalog::find(name);
+        REQUIRE(d != nullptr);
+        CHECK(d->rampz_address == 0U);
+    }
+
+    for (const char* name : {"AVR128DA48", "AVR128DB48", "AVR64EA48", "AVR64DD32", "AVR64DU32"}) {
+        auto d = DeviceCatalog::find(name);
+        REQUIRE(d != nullptr);
+        CHECK(d->cpu_frequency_hz == 4'000'000U);
+    }
+
+    auto ea48 = DeviceCatalog::find("AVR64EA48");
+    REQUIRE(ea48 != nullptr);
+    CHECK(ea48->nvm_ctrls[0].vector_index == 33U);
+    CHECK(ea48->evsys.strobe_address == 0x200U);
+    CHECK(ea48->evsys.channels_address == 0x210U);
+    CHECK(ea48->evsys.users_address == 0x220U);
+    CHECK(ea48->evsys.channel_count == 6U);
+    CHECK(ea48->evsys.user_count == 30U);
+}

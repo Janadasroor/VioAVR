@@ -25,7 +25,7 @@ inline constexpr DeviceDescriptor avr64ea48 {
     .sph_address = 0x3EU,
     .sreg_address = 0x3FU,
     .ccp_address = 0x34U,
-    .cpu_frequency_hz = 16'000'000U,
+    .cpu_frequency_hz = 4'000'000U,
 
     .adcea_count = 1U,
     .adceas = {{
@@ -218,7 +218,14 @@ inline constexpr DeviceDescriptor avr64ea48 {
     }},
 
     .evsys = {
-    },
+            .strobe_address = 0x200U,
+            .channels_address = 0x210U,
+            .users_address = 0x220U,
+            .channel_count = 6U,
+            .user_count = 30U,
+            .evout_user_start = 9U,
+            .evout_user_count = 6U,
+        },
 
     .ccl = {
         .ctrla_address = 0x1C0U,
@@ -390,6 +397,7 @@ inline constexpr DeviceDescriptor avr64ea48 {
             .intflags_address = 0x1005U,
             .addr_address = 0x100CU,
             .data_address = 0x1008U,
+            .vector_index = 33U,
             .family = NvmFamily::Ex,
         }
     }},
