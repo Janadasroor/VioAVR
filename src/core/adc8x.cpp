@@ -5,6 +5,7 @@
 #include "vioavr/core/analog_signal_bank.hpp"
 #include "vioavr/core/logger.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -411,13 +412,21 @@ void Adc8x::complete_conversion() noexcept {
         }
     } else {
         u8 vrefsel = (ctrlc_ & 0x30U) >> 4U;
-        if (vrefsel == 0x00U) {
-            vref = vref_periph_ ? vref_periph_->adc0_reference_voltage(vdd_) : 1.1;
-        } else if (vrefsel == 0x01U) {
+        if (vrefsel == 0x01U) {
             vref = vdd_; // VDD
+        } else if (vref_periph_) {
+            vref = vref_periph_->adc0_reference_voltage(vdd_);
         } else if (vrefsel == 0x02U) {
             vref = 2.5;
+        } else {
+            vref = 1.1;
         }
+    }
+    if (!std::isfinite(vref) || vref <= 0.0) {
+        vref = (std::isfinite(vdd_) && vdd_ > 0.0) ? vdd_ : 5.0;
+    }
+    if (!std::isfinite(input_voltage)) {
+        input_voltage = 0.0;
     }
 
     u32 raw_result = 0;
@@ -446,11 +455,13 @@ void Adc8x::complete_conversion() noexcept {
         }
         intflags_ |= 0x02U; // SAMPRDY
     } else if (desc_.is_12bit_default) {
-        raw_result = static_cast<u32>((input_voltage / vref) * 4096.0);
+        const double ratio = std::clamp(input_voltage / vref, 0.0, 1.0);
+        raw_result = static_cast<u32>(ratio * 4096.0);
         if (raw_result > 4095U) raw_result = 4095U;
         if ((ctrla_ & 0x0CU) == 0x04U) raw_result >>= 2U; // RESSEL_10BIT_gc
     } else {
-        raw_result = static_cast<u32>((input_voltage / vref) * 1024.0);
+        const double ratio = std::clamp(input_voltage / vref, 0.0, 1.0);
+        raw_result = static_cast<u32>(ratio * 1024.0);
         if (raw_result > 1023U) raw_result = 1023U;
         if (ctrla_ & 0x04U) raw_result >>= 2U;
     }

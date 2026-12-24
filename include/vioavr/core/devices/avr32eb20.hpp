@@ -25,7 +25,7 @@ inline constexpr DeviceDescriptor avr32eb20 {
     .sph_address = 0x3EU,
     .sreg_address = 0x3FU,
     .ccp_address = 0x34U,
-    .cpu_frequency_hz = 16'000'000U,
+    .cpu_frequency_hz = 4'000'000U,
 
     .adcea_count = 1U,
     .adceas = {{
@@ -221,6 +221,7 @@ inline constexpr DeviceDescriptor avr32eb20 {
     },
 
     .vref = {
+        .is_dx_ex = true,
     },
 
     .clkctrl = {

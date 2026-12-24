@@ -4,15 +4,17 @@
 namespace vioavr::core {
 
 static double opamp_gain_from_resmux(u8 resmux) noexcept {
-    u8 gain_bits = (resmux >> 5) & 0x07U;
-    switch (gain_bits) {
-        case 0: return 1.0;
-        case 1: return 2.0;
-        case 2: return 4.0;
-        case 3: return 8.0;
-        case 4: return 16.0;
-        case 5: return 32.0;
-        case 6: return 64.0;
+    // AVR DB OPAMP_OPxRESMUX.MUXWIP[2:0] (bits 7:5) resistor ladder ratio (R1+R2)/R1
+    const u8 wip = (resmux >> 5U) & 0x07U;
+    switch (wip) {
+        case 0: return 16.0 / 15.0; // WIP0: R1=15R, R2=1R
+        case 1: return 8.0 / 7.0;   // WIP1: R1=14R, R2=2R
+        case 2: return 4.0 / 3.0;   // WIP2: R1=12R, R2=4R
+        case 3: return 2.0;         // WIP3: R1=8R,  R2=8R
+        case 4: return 4.0;         // WIP4: R1=4R,  R2=12R
+        case 5: return 8.0;         // WIP5: R1=2R,  R2=14R
+        case 6: return 16.0;        // WIP6: R1=1R,  R2=15R
+        case 7: return 16.0;        // WIP7: R1=1R,  R2=15R (max tap)
         default: return 1.0;
     }
 }
@@ -45,20 +47,22 @@ void Opamp::evaluate() {
     }
 
     double vpos = 0.0, vneg = 0.0;
-    if (desc_.pos_pin_address != 0 && signal_bank_) {
-        // Map pos pin port+bit to signal bank channel
-        u8 port_idx = 0;
-        u16 addr = desc_.pos_pin_address;
-        while (addr > 0x400) { addr -= 0x20; ++port_idx; }
-        u8 bank_ch = port_idx * 8 + desc_.pos_pin_bit;
-        vpos = signal_bank_->voltage(bank_ch);
-    }
-    if (desc_.neg_pin_address != 0 && signal_bank_) {
-        u8 port_idx = 0;
-        u16 addr = desc_.neg_pin_address;
-        while (addr > 0x400) { addr -= 0x20; ++port_idx; }
-        u8 bank_ch = port_idx * 8 + desc_.neg_pin_bit;
-        vneg = signal_bank_->voltage(bank_ch);
+    if (signal_bank_) {
+        const u8 muxpos = muxctrl_ & 0x07U;
+        const u8 muxneg = (muxctrl_ >> 4U) & 0x07U;
+        if (muxctrl_ != 0U) {
+            vpos = signal_bank_->voltage(muxpos);
+            vneg = (muxneg == 0x07U) ? vout_ : signal_bank_->voltage(8U + muxneg);
+        } else {
+            if (desc_.pos_pin_address != 0) {
+                u8 port_idx = static_cast<u8>((desc_.pos_pin_address > 0x400U) ? ((desc_.pos_pin_address - 0x400U) / 0x20U) : 0U);
+                vpos = signal_bank_->voltage(static_cast<u8>(port_idx * 8U + desc_.pos_pin_bit));
+            }
+            if (desc_.neg_pin_address != 0) {
+                u8 port_idx = static_cast<u8>((desc_.neg_pin_address > 0x400U) ? ((desc_.neg_pin_address - 0x400U) / 0x20U) : 0U);
+                vneg = signal_bank_->voltage(static_cast<u8>(port_idx * 8U + desc_.neg_pin_bit));
+            }
+        }
     }
 
     double gain = opamp_gain_from_resmux(resctrl_);

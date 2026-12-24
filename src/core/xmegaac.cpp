@@ -33,8 +33,14 @@ double XmegaAc::comp_input_positive(const CompRegs& regs) const noexcept {
 }
 
 double XmegaAc::comp_input_negative(const CompRegs& regs) const noexcept {
-    if (!signal_bank_) return 0.0;
     u8 muxneg = regs.mux & 0x07U;
+    if (muxneg == 0x05U) {
+        // ATxmega CTRLB.SCALEFAC[5:0]: V_scaler = Vcc * (SCALEFAC + 1) / 64
+        const double vcc = signal_bank_ ? signal_bank_->voltage(0) : 3.3;
+        const double base_vcc = (vcc > 0.0) ? vcc : 3.3;
+        return base_vcc * (static_cast<double>((ctrlb_ & 0x3FU) + 1U) / 64.0);
+    }
+    if (!signal_bank_) return 0.0;
     return signal_bank_->voltage(8 + muxneg);
 }
 
@@ -156,6 +162,13 @@ void XmegaAc::write(u16 address, u8 value) noexcept {
         ctrlb_ = value & 0x3FU;
     } else if (address == desc_.winctrl_address) {
         winctrl_ = value & 0x33U;
+    } else if (address == desc_.status_address && desc_.status_address != 0U) {
+        // AC0IF (bit 0), AC1IF (bit 1), WIF (bit 2) are write-1-to-clear.
+        status_ &= static_cast<u8>(~(value & 0x07U));
+        if ((status_ & 0x07U) == 0U) {
+            pending_int_ = false;
+        }
+        update_interrupt_state();
     }
 }
 
