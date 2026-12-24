@@ -92,7 +92,7 @@ inline constexpr DeviceDescriptor at90can64 {
     .timers8 = {{ {
             .tcnt_address = 0x46U, .ocra_address = 0x47U, .ocrb_address = 0x0U, .tifr_address = 0x35U, .timsk_address = 0x6EU, .tccra_address = 0x44U, .tccrb_address = 0x0U, .assr_address = 0x0U,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .assr_reset = 0x0U,
-            .compare_a_vector_index = 0U,
+            .compare_a_vector_index = 16U,
             .compare_b_vector_index = 0U,
             .overflow_vector_index = 17U,
             .ocra_pin_address = 0x25U, .ocra_pin_bit = 7U, .ocrb_pin_address = 0x0U, .ocrb_pin_bit = 0U,
@@ -115,7 +115,7 @@ inline constexpr DeviceDescriptor at90can64 {
         {
             .tcnt_address = 0xB2U, .ocra_address = 0xB3U, .ocrb_address = 0x0U, .tifr_address = 0x37U, .timsk_address = 0x70U, .tccra_address = 0xB0U, .tccrb_address = 0x0U, .assr_address = 0xB6U,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .assr_reset = 0x0U,
-            .compare_a_vector_index = 0U,
+            .compare_a_vector_index = 9U,
             .compare_b_vector_index = 0U,
             .overflow_vector_index = 10U,
             .ocra_pin_address = 0x25U, .ocra_pin_bit = 4U, .ocrb_pin_address = 0x0U, .ocrb_pin_bit = 0U,
@@ -241,9 +241,9 @@ inline constexpr DeviceDescriptor at90can64 {
         {
             .udr_address = 0xCEU, .ucsra_address = 0xC8U, .ucsrb_address = 0xC9U, .ucsrc_address = 0xCAU, .ubrrl_address = 0xCCU, .ubrrh_address = 0xCDU,
             .ucsra_reset = 0x0U, .ucsrb_reset = 0x0U, .ucsrc_reset = 0x0U,
-            .rx_vector_index = 21U,
-            .udre_vector_index = 22U,
-            .tx_vector_index = 23U,
+            .rx_vector_index = 32U,
+            .udre_vector_index = 33U,
+            .tx_vector_index = 34U,
             .u2x_mask = 0x2U, 
             .rxc_mask = 0x80U, 
             .txc_mask = 0x40U, 
