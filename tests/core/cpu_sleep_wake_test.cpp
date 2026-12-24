@@ -1,5 +1,6 @@
 #include "doctest.h"
 #include "vioavr/core/avr_cpu.hpp"
+#include "vioavr/core/cpu_control.hpp"
 #include "vioavr/core/device.hpp"
 #include "vioavr/core/hex_image.hpp"
 #include "vioavr/core/memory_bus.hpp"
@@ -38,17 +39,15 @@ constexpr vioavr::core::u16 kSleep = 0x9588U;
 constexpr vioavr::core::u16 kReti = 0x9518U;
 constexpr vioavr::core::u16 kNop = 0x0000U;
 
-using namespace vioavr::core;
-void step_to(AvrCpu& cpu, u32 target_pc) { while (cpu.program_counter() < target_pc && cpu.state() != CpuState::halted) { cpu.step(); } }
 }  // namespace
 
 TEST_CASE("CPU Sleep and Wake Test")
 {
     using vioavr::core::AvrCpu;
+    using vioavr::core::CpuControl;
     using vioavr::core::CpuState;
     using vioavr::core::HexImage;
     using vioavr::core::MemoryBus;
-    using vioavr::core::SregFlag;
     using vioavr::core::Timer8;
     using vioavr::core::devices::atmega328p;
 
@@ -56,82 +55,76 @@ TEST_CASE("CPU Sleep and Wake Test")
     Timer8 timer0 {"TIMER0", atmega328p.timers8[0]};
     bus.attach_peripheral(timer0);
     AvrCpu cpu {bus};
+    CpuControl cpu_ctrl {cpu, atmega328p};
+    bus.attach_peripheral(cpu_ctrl);
+
+    // ATmega328P TIMER0_COMPA_vect = vector 14 -> word address 28 (0x1C)
+    std::vector<vioavr::core::u16> flash(32U, kNop);
+    flash[0]  = encode_ldi(16U, 10U);                                   // OCR0A = 10
+    flash[1]  = encode_out(0x27U, 16U);                                 // OUT OCR0A (0x47 - 0x20)
+    flash[2]  = encode_ldi(19U, 0x02U);                                 // OCIE0A
+    flash[3]  = encode_sts(19U);
+    flash[4]  = atmega328p.timers8[0].timsk_address;                    // STS TIMSK0, r19
+    flash[5]  = encode_ldi(21U, 0x01U);                                 // SMCR.SE = 1 (Idle mode)
+    flash[6]  = encode_out(static_cast<vioavr::core::u8>(atmega328p.smcr_address - 0x20U), 21U);
+    flash[7]  = encode_ldi(20U, 0x01U);                                 // CS00 = 1
+    flash[8]  = encode_out(0x25U, 20U);                                 // OUT TCCR0B (0x45 - 0x20)
+    flash[9]  = kSei;
+    flash[10] = kSleep;
+    flash[11] = encode_ldi(18U, 0x55U);                                 // executes after wake/RETI
+    flash[28] = encode_ldi(17U, 0x77U);                                 // TIMER0_COMPA ISR body
+    flash[29] = kReti;
 
     bus.load_image(HexImage {
-        .flash_words = {
-            encode_ldi(16U, 10U),     // 0 OCR0A compare threshold (set to 10 to clear SEI delay)
-            encode_out(0x27U, 16U),   // 1 OCR0 (0x33 -> 0x13)
-            encode_ldi(19U, 0x02U),   // 2 OCIE0A
-            encode_sts(19U), atmega328p.timers8[0].timsk_address,  // 3,4 TIMSK0
-            encode_ldi(20U, 0x01U),   // 5 CS00
-            encode_out(0x25U, 20U),   // 6 TCCR0B (0x45 -> 0x25)
-            kSei,                     // 7
-            kSleep,                   // 8
-            encode_ldi(18U, 0x55U),   // 9 executes after wake/RETI
-            kNop,                     // 10
-            kNop,                     // 11
-            kNop,                     // 12
-            kNop,                     // 13
-            encode_ldi(17U, 0x77U),   // 14 ISR body
-            kReti                     // 15
-        },
+        .flash_words = flash,
         .entry_word = 0U
     });
 
     cpu.reset();
 
+    // Steps 0..9 run setup through SEI; step 10 executes SLEEP (PC 10 -> 11).
+    auto run_to_sleep = [&]() {
+        for (int i = 0; i < 10; ++i) cpu.step();
+    };
+
     SUBCASE("Reach sleep state") {
-        // Steps 1-7: Setup
-        for (int i = 0; i < 7; ++i) cpu.step();
-        
-        // Step 8: PC 8 (SLEEP)
-        cpu.step();
-        
+        run_to_sleep();
         const auto snapshot = cpu.snapshot();
-        CHECK(snapshot.program_counter == 9U); 
+        CHECK(snapshot.program_counter == 11U);
         CHECK(snapshot.state == CpuState::sleeping);
     }
 
     SUBCASE("Wake from sleep via Timer interrupt") {
-        // Run to PC 8 then SLEEP
-        for (int i = 0; i < 8; ++i) cpu.step();
+        run_to_sleep();
         CHECK(cpu.state() == CpuState::sleeping);
-        
-        // Wait for timer to reach OCR0A=10 and trigger interrupt
+
         int watchdog = 1000;
         while (cpu.state() == CpuState::sleeping && --watchdog > 0) {
             cpu.step();
         }
         CHECK(watchdog > 0);
-        
-        // At this point, the interrupt has been serviced and state is running.
-        // The PC has moved to the interrupt vector (13).
         CHECK(cpu.snapshot().state == CpuState::running);
         CHECK(cpu.snapshot().in_interrupt_handler);
     }
 
     SUBCASE("ISR Execution and RETI") {
-        for (int i = 0; i < 8; ++i) cpu.step();
-        
+        run_to_sleep();
+
         int watchdog = 1000;
         while (cpu.state() == CpuState::sleeping && --watchdog > 0) {
             cpu.step();
         }
-        
-        // Execute through ISR until we return
-        // watchdog is reused
         while (cpu.snapshot().in_interrupt_handler && --watchdog > 0) {
             cpu.step();
         }
         CHECK(watchdog > 0);
 
         const auto snapshot = cpu.snapshot();
-        // Return address should be 9 (the instruction after SLEEP)
-        CHECK(snapshot.program_counter == 9U);
+        CHECK(snapshot.program_counter == 11U);
         CHECK_FALSE(snapshot.in_interrupt_handler);
         CHECK(snapshot.gpr[17] == 0x77U);
-        
-        cpu.step(); // Execute LDI R18, 0x55 at PC 9
+
+        cpu.step(); // Execute LDI R18, 0x55 at PC 11
         CHECK(cpu.snapshot().gpr[18] == 0x55U);
     }
 }

@@ -920,6 +920,9 @@ void Machine::wire_peripherals()
                     if (auto* port = resolve_port(desc.icp_pin_address)) {
                         t16->connect_input_capture(*port, desc.icp_pin_bit);
                     }
+                    if (auto* port = resolve_port(desc.t_pin_address)) {
+                        t16->connect_external_clock(*port, desc.t_pin_bit);
+                    }
                     break;
                 }
             }

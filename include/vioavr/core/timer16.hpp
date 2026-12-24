@@ -91,6 +91,10 @@ private:
     u16 ocrd_ {};
     u16 ocrd_buffer_ {};
     u8 dt1_ {};
+    u8 dt_a_ {};
+    u8 dt_b_ {};
+    u8 dt_c_ {};
+    u8 dt_d_ {};
     u8 tc1h_ {};
     u8 timsk_ {};
     u8 tifr_ {};
