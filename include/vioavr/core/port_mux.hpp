@@ -151,10 +151,21 @@ public:
         u8 pin_bit = (wo_index < 6) ? desc_.tca_wo_pin_bit[wo_index] : wo_index;
 
         if (enabled) {
+            tca0_wo_enabled_mask_ |= static_cast<u8>(1U << wo_index);
             pin_mux_->claim_pin(port_idx, pin_bit, PinOwner::timer);
             pin_mux_->update_pin(port_idx, pin_bit, PinOwner::timer, true, level, false);
         } else {
-            pin_mux_->release_pin(port_idx, pin_bit, PinOwner::timer);
+            tca0_wo_enabled_mask_ &= static_cast<u8>(~(1U << wo_index));
+            bool shared = false;
+            for (u8 i = 0; i < 6; ++i) {
+                if ((tca0_wo_enabled_mask_ & (1U << i)) && desc_.tca_wo_pin_bit[i] == pin_bit) {
+                    shared = true;
+                    break;
+                }
+            }
+            if (!shared) {
+                pin_mux_->release_pin(port_idx, pin_bit, PinOwner::timer);
+            }
         }
     }
 
@@ -383,6 +394,7 @@ private:
     u8 usartroutea_{0};
     u8 evoutroutea_{0};
     u8 evout_claimed_mask_{0};
+    u8 tca0_wo_enabled_mask_{0};
     u8 tcaroutea_{0};
     u8 tcbroutea_{0};
     PinMux* pin_mux_{nullptr};

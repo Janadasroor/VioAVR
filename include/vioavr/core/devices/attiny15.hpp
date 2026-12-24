@@ -25,7 +25,7 @@ inline constexpr DeviceDescriptor attiny15 {
     .adc_count = 1U,
     .adcs = {{
         {
-            .admux_address = 0x07U,
+            .admux_address = 0x27U,
             .vector_index = 8U,
         }
     }},
@@ -33,15 +33,16 @@ inline constexpr DeviceDescriptor attiny15 {
     .ac_count = 1U,
     .acs = {{
         {
-            .acsr_address = 0x08U,
+            .acsr_address = 0x28U,
         }
     }},
 
     .timer8_count = 1U,
     .timers8 = {{
         {
-            .tcnt_address = 0x32U,
+            .tcnt_address = 0x52U,
             .overflow_vector_index = 5U,
+            .overflow_enable_mask = 0x02U,
             .timer_index = 0U,
         }
     }},
@@ -49,13 +50,15 @@ inline constexpr DeviceDescriptor attiny15 {
     .timer16_count = 1U,
     .timers16 = {{
         {
-            .tcnt_address = 0x2FU,
-            .ocra_address = 0x2EU,
-            .ocrb_address = 0x2DU,
-            .tifr_address = 0x38U,
-            .timsk_address = 0x39U,
-            .tccra_address = 0x30U,
+            .tcnt_address = 0x4FU,
+            .ocra_address = 0x4EU,
+            .ocrb_address = 0x4DU,
+            .tifr_address = 0x58U,
+            .timsk_address = 0x59U,
+            .tccra_address = 0x50U,
             .overflow_vector_index = 4U,
+            .compare_a_enable_mask = 0x40U,
+            .overflow_enable_mask = 0x04U,
         }
     }},
 

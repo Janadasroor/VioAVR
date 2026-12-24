@@ -36,7 +36,7 @@ inline constexpr DeviceDescriptor attiny20 {
     .ac_count = 1U,
     .acs = {{
         {
-            .acsr_address = 0x13U,
+            .acsr_address = 0x14U,
         }
     }},
 
@@ -64,6 +64,8 @@ inline constexpr DeviceDescriptor attiny20 {
             .tccra_address = 0x24U,
             .tccrb_address = 0x23U,
             .tccrc_address = 0x22U,
+            .compare_a_enable_mask = 0x10U,
+            .compare_b_enable_mask = 0x20U,
         }
     }},
 
@@ -105,11 +107,11 @@ inline constexpr DeviceDescriptor attiny20 {
 
     .port_count = 2U,
     .ports = {{
-        { "PORTB", 0x24U, 0x25U, 0x26U,
+        { "PORTB", 0x04U, 0x05U, 0x06U,
           0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
           0x00U, 0x00U, 0xFFFFU, 255U }
 ,
-        { "PORTA", 0x20U, 0x21U, 0x22U,
+        { "PORTA", 0x00U, 0x01U, 0x02U,
           0x00U, 0x00U, 0x00U, 0x00U, 0x00U, 0x00U,
           0x00U, 0x00U, 0xFFFFU, 255U }
     }}
