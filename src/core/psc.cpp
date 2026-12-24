@@ -157,7 +157,7 @@ void Psc::write(u16 address, u8 value) noexcept {
     } else if (address == desc_.pim_address) {
         pim_ = value;
     } else if (address == desc_.pifr_address) {
-        pifr_ &= ~value;
+        pifr_ &= static_cast<u8>(~(value & ~0x06U)); // preserve read-only PRN bits [2:1]
     } else if (address == desc_.pfrc0a_address) {
         pfrc0a_ = value;
     } else if (address == desc_.pfrc0b_address) {

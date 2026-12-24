@@ -98,8 +98,15 @@ TEST_CASE("Timer16 Fidelity: All 16 WGM modes") {
 
         INFO("max_seen=", max_seen, " top=", c.top);
         CHECK(max_seen <= c.top);
+        // In CTC modes (WGM 4, 12), TOV1 is only set when TOP == 0xFFFF.
+        const u8 wgm = static_cast<u8>((c.tccra & 0x03) | ((c.tccrb & 0x18) >> 1));
+        const bool is_ctc_sub_max = (wgm == 4 || wgm == 12) && c.top < 0xFFFF;
         INFO("saw_overflow=", saw_overflow);
-        CHECK(saw_overflow);
+        if (is_ctc_sub_max) {
+            CHECK_FALSE(saw_overflow);
+        } else {
+            CHECK(saw_overflow);
+        }
     }
 }
 

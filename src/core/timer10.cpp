@@ -85,8 +85,10 @@ void Timer10::tick(u64 elapsed_cycles) noexcept {
 
     const u8 cs = tccrb_ & desc_.cs_mask;
     if (cs == 0) return;
-    if (cs <= 5) {
-        static const u16 prescalers[] = {0, 1, 8, 64, 256, 1024};
+    if (cs <= 15) {
+        static const u16 prescalers[16] = {
+            0, 1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384
+        };
         const u16 divisor = prescalers[cs];
         cycle_accumulator_ += timer_ticks;
         u64 ticks = cycle_accumulator_ / divisor;
@@ -143,7 +145,7 @@ void Timer10::write(u16 address, u8 value) noexcept {
         ocrc_ = ocrc_buf_;
     } else if (address == desc_.ocrd_address) {
         ocrd_buf_ = (static_cast<u16>(tc4h_) << 8) | value;
-        if (!(tccrd_ & 0x03U)) ocrd_ = ocrd_buf_;
+        if (!(tccrc_ & 0x01U)) ocrd_ = ocrd_buf_; // PWM4D is TCCR4C bit 0
     } else if (address == desc_.tccra_address) {
         tccra_ = value;
     } else if (address == desc_.tccrb_address) {
@@ -203,8 +205,8 @@ void Timer10::connect_compare_output_d_inverted(GpioPort& port, u8 bit) noexcept
 void Timer10::connect_adc_auto_trigger(Adc& adc) noexcept { adc_ = &adc; }
 
 bool Timer10::power_reduction_enabled() const noexcept {
-    if (bus_ && desc_.pr_address) {
-        return (bus_->read_data(desc_.pr_address) & desc_.pr_bit);
+    if (bus_ && desc_.pr_address != 0U && desc_.pr_bit != 0xFFU) {
+        return (bus_->read_data(desc_.pr_address) & (1U << desc_.pr_bit)) != 0U;
     }
     return false;
 }
@@ -328,7 +330,7 @@ void Timer10::handle_compare_match_b() noexcept {
 void Timer10::handle_compare_match_d() noexcept {
     tifr_ |= 0x80U;
     if (adc_) adc_->notify_auto_trigger(desc_.compare_d_trigger_source);
-    u8 com = (tccrd_ >> 4) & 0x03;
+    u8 com = (tccrc_ >> 2) & 0x03U; // COM4D is TCCR4C bits 3:2
     if (com == 2) {
         if (up_direction_) {
             apply_pin_level(pin_d_, false);

@@ -189,7 +189,7 @@ void Tcd::write(u16 address, u8 value) noexcept {
     switch (offset) {
     case REG_CTRLA: {
         const bool was_enabled = enabled_;
-        ctrla_ = value & 0x67;
+        ctrla_ = value & 0x7F; // include CNTPRES[1:0] (bits 4:3)
         enabled_ = (ctrla_ & CTRLA_ENABLE) != 0;
         status_ |= STATUS_ENRDY;
         if (!enabled_) {
@@ -290,7 +290,9 @@ void Tcd::run_counter(u64 cycles) noexcept {
     if (cntpres > 2U) cntpres = 2U;
     if (syncpres > 3U) syncpres = 3U;
     u16 prescaler = kSyncPrescalers[syncpres] * kCntPrescalers[cntpres];
-    u64 total_ticks = cycles * kCounterClockCycles / prescaler;
+    accumulated_cycles_ += cycles * kCounterClockCycles;
+    u64 total_ticks = accumulated_cycles_ / prescaler;
+    accumulated_cycles_ %= prescaler;
     if (total_ticks == 0) return;
 
     u16 period = cmpbcl_;
@@ -462,7 +464,8 @@ bool Tcd::pending_interrupt_request(InterruptRequest& request) const noexcept {
         request = InterruptRequest{.vector_index = desc_.ovf_vector_index, .source_id = 0U};
         return true;
     }
-    if ((intctrl_ & (INT_TRIGA | INT_TRIGB)) && (intflags_ & (INT_TRIGA | INT_TRIGB))) {
+    if (((intctrl_ & INT_TRIGA) && (intflags_ & INT_TRIGA)) ||
+        ((intctrl_ & INT_TRIGB) && (intflags_ & INT_TRIGB))) {
         request = InterruptRequest{.vector_index = desc_.trig_vector_index, .source_id = 0U};
         return true;
     }
@@ -477,9 +480,15 @@ bool Tcd::consume_interrupt_request(InterruptRequest& request) noexcept {
         update_interrupt_pending();
         return true;
     }
-    if ((intctrl_ & (INT_TRIGA | INT_TRIGB)) && (intflags_ & (INT_TRIGA | INT_TRIGB))) {
+    if ((intctrl_ & INT_TRIGA) && (intflags_ & INT_TRIGA)) {
         request = InterruptRequest{.vector_index = desc_.trig_vector_index, .source_id = 0U};
-        intflags_ &= ~(INT_TRIGA | INT_TRIGB);
+        intflags_ &= ~INT_TRIGA;
+        update_interrupt_pending();
+        return true;
+    }
+    if ((intctrl_ & INT_TRIGB) && (intflags_ & INT_TRIGB)) {
+        request = InterruptRequest{.vector_index = desc_.trig_vector_index, .source_id = 0U};
+        intflags_ &= ~INT_TRIGB;
         update_interrupt_pending();
         return true;
     }
@@ -491,6 +500,7 @@ void Tcd::update_interrupt_pending() noexcept {
     if ((intctrl_ & INT_OVF) && (intflags_ & INT_OVF)) int_pending_ = true;
     if ((intctrl_ & INT_TRIGA) && (intflags_ & INT_TRIGA)) int_pending_ = true;
     if ((intctrl_ & INT_TRIGB) && (intflags_ & INT_TRIGB)) int_pending_ = true;
+    IoPeripheral::set_interrupt_pending(int_pending_);
 }
 
 } // namespace vioavr::core

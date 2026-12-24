@@ -154,7 +154,7 @@ void Timer8::tick_async(const u64 elapsed_ticks) noexcept
         return;
     }
 
-    const u8 cs = tccrb_ & kCsMask;
+    const u8 cs = tccrb_ & desc_.cs_mask;
     if (cs == 0) {
         return;
     }
@@ -474,7 +474,15 @@ void Timer8::handle_compare_match_b() noexcept
 {
     tifr_ |= desc_.compare_b_enable_mask;
     update_interrupt_state();
-    apply_pin_action(pin_b_, get_pin_action_b());
+    PinAction action = get_pin_action_b();
+    if (mode_ == Mode::pc_pwm_ff || mode_ == Mode::pc_pwm_ocra) {
+        if (action == PinAction::clear) { // Non-inverting
+            action = counting_up_ ? PinAction::clear : PinAction::set;
+        } else if (action == PinAction::set) { // Inverting
+            action = counting_up_ ? PinAction::set : PinAction::clear;
+        }
+    }
+    apply_pin_action(pin_b_, action);
 }
 
 void Timer8::handle_overflow() noexcept
