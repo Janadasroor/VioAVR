@@ -679,7 +679,7 @@ inline NvmFamily nvm_family_for_name(std::string_view name) noexcept {
             || starts_with("DU") || starts_with("SD")) {
             return NvmFamily::Dx;
         }
-        if (starts_with("EA") || starts_with("EB")) {
+        if (starts_with("EA") || starts_with("EB") || starts_with("LA")) {
             return NvmFamily::Ex;
         }
     }
