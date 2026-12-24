@@ -117,10 +117,11 @@ u8 Timer10::read(u16 address) noexcept {
     if (address == desc_.pllcsr_address) {
         // Advance PLL lock counter on each read (works in both JIT and interpreter paths)
         if (pll_lock_counter_ > 0 && !pll_locked_) {
-            pll_lock_counter_ -= 5; // ~5 cycles per IN op
-            if (pll_lock_counter_ <= 0) {
+            if (pll_lock_counter_ <= 5) {
                 pll_lock_counter_ = 0;
                 pll_locked_ = true;
+            } else {
+                pll_lock_counter_ -= 5; // ~5 cycles per IN op
             }
         }
         u8 val = static_cast<u8>((pllcsr_ & 0xF6U) | (pll_locked_ ? 0x01U : 0x00U));
