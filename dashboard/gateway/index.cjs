@@ -32,6 +32,32 @@ async function main() {
   let bridgeAlive = true;
   const bridge = spawn(BRIDGE_PATH, [shmName]);
 
+  const sendToBridge = (line) => {
+    if (bridgeAlive && bridge.stdin && !bridge.stdin.destroyed && bridge.stdin.writable) {
+      bridge.stdin.write(line);
+    }
+  };
+
+  if (bridge.stdin) {
+    bridge.stdin.on('error', () => {});
+  }
+
+  let stdoutBuffer = '';
+  bridge.stdout.on('data', (chunk) => {
+    stdoutBuffer += chunk.toString('utf8');
+    let newlineIdx;
+    while ((newlineIdx = stdoutBuffer.indexOf('\n')) !== -1) {
+      const line = stdoutBuffer.slice(0, newlineIdx).trim();
+      stdoutBuffer = stdoutBuffer.slice(newlineIdx + 1);
+      if (!line) continue;
+      wss.clients.forEach(client => {
+        if (client.readyState === WebSocket.OPEN) {
+          client.send(line);
+        }
+      });
+    }
+  });
+
   bridge.stderr.on('data', (data) => {
     const errorMsg = data.toString().trim();
     console.error(`Bridge Error: ${errorMsg}`);
@@ -56,33 +82,43 @@ async function main() {
     console.log('Client connected to dashboard gateway');
     ws.send(JSON.stringify({ type: 'bridge_status', alive: bridgeAlive, message: bridgeAlive ? 'Bridge connected' : 'Bridge unavailable — SHM daemon not running' }));
 
-    const onBridgeData = (data) => {
-      if (ws.readyState === WebSocket.OPEN) ws.send(data.toString().trim());
-    };
-    bridge.stdout.on('data', onBridgeData);
-
     const pollTimer = setInterval(() => {
-      if (bridgeAlive) bridge.stdin.write('POLL\n');
+      if (bridgeAlive) sendToBridge('POLL\n');
     }, 50);
 
     let runInterval = null;
 
     ws.on('message', (message) => {
-      const data = JSON.parse(message);
+      let data;
+      try {
+        data = JSON.parse(message.toString('utf8'));
+      } catch (_) {
+        ws.send(JSON.stringify({ type: 'error', message: 'Invalid JSON message' }));
+        return;
+      }
+      if (!data || typeof data !== 'object') {
+        ws.send(JSON.stringify({ type: 'error', message: 'Invalid message payload' }));
+        return;
+      }
+
       if (data.type === 'run') {
         if (!bridgeAlive) { ws.send(JSON.stringify({ type: 'error', message: 'Cannot run: bridge daemon not running' })); return; }
-        if (!runInterval) runInterval = setInterval(() => bridge.stdin.write('CMD 8\n'), 10);
+        if (!runInterval) runInterval = setInterval(() => sendToBridge('CMD 8\n'), 10);
       } else if (data.type === 'stop') {
-        clearInterval(runInterval); runInterval = null;
+        if (runInterval) { clearInterval(runInterval); runInterval = null; }
       } else if (data.type === 'reset') {
         if (!bridgeAlive) { ws.send(JSON.stringify({ type: 'error', message: 'Cannot reset: bridge daemon not running' })); return; }
-        bridge.stdin.write('CMD 1\n');
+        sendToBridge('CMD 1\n');
       } else if (data.type === 'load') {
         if (!bridgeAlive) { ws.send(JSON.stringify({ type: 'error', message: 'Cannot load hex: bridge daemon not running' })); return; }
-        bridge.stdin.write(`CMD 2 ${data.path}\n`);
+        if (typeof data.path !== 'string' || data.path.length === 0 || data.path.length > 255 || /[\r\n\0]/.test(data.path)) {
+          ws.send(JSON.stringify({ type: 'error', message: 'Invalid hex path' }));
+          return;
+        }
+        sendToBridge(`CMD 2 ${data.path}\n`);
       } else if (data.type === 'vcd') {
         if (!bridgeAlive) { ws.send(JSON.stringify({ type: 'error', message: 'Cannot toggle VCD: bridge daemon not running' })); return; }
-        bridge.stdin.write('CMD 16\n');
+        sendToBridge('CMD 16\n');
       } else if (data.type === 'list_hex') {
         const searchDirs = [
           process.cwd(),
@@ -106,7 +142,6 @@ async function main() {
     ws.on('close', () => {
       clearInterval(pollTimer);
       if (runInterval) clearInterval(runInterval);
-      bridge.stdout.removeListener('data', onBridgeData);
       console.log('Client disconnected');
     });
   });
