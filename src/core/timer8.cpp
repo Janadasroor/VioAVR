@@ -244,7 +244,7 @@ void Timer8::write(const u16 address, const u8 value) noexcept
         update_active_state();
     }
     else if (address == desc_.assr_address) {
-        assr_ = static_cast<u8>((assr_ & (desc_.as2_mask | desc_.exclk_mask | desc_.tcn2ub_mask | desc_.ocr2aub_mask | desc_.ocr2bub_mask | desc_.tcr2aub_mask | desc_.tcr2bub_mask)) | (value & (desc_.as2_mask | desc_.exclk_mask)));
+        assr_ = static_cast<u8>((assr_ & (desc_.tcn2ub_mask | desc_.ocr2aub_mask | desc_.ocr2bub_mask | desc_.tcr2aub_mask | desc_.tcr2bub_mask)) | (value & (desc_.as2_mask | desc_.exclk_mask)));
     }
     else if (address == desc_.timsk_address) {
         timsk_ = value;

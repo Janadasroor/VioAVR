@@ -16,6 +16,7 @@ PinChangeInterrupt::PinChangeInterrupt(const std::string_view name,
       shared_state_ptr_(&shared_state_),
       map_shared_registers_(true)
 {
+    shared_state_ptr_->register_member(this);
     std::vector<u16> addrs = {desc.pcmsk_address, desc.pcicr_address, desc.pcifr_address};
     std::sort(addrs.begin(), addrs.end());
 
@@ -47,6 +48,7 @@ PinChangeInterrupt::PinChangeInterrupt(const std::string_view name,
         addrs.push_back(desc.pcicr_address);
         addrs.push_back(desc.pcifr_address);
     }
+    shared_state_ptr_->register_member(this);
     std::sort(addrs.begin(), addrs.end());
     
     size_t ri = 0;
@@ -112,11 +114,25 @@ void PinChangeInterrupt::write(const u16 address, const u8 value) noexcept
 {
     if (address == desc_.pcicr_address) {
         shared_state_ptr_->pcicr = value;
+        for (size_t i = 0; i < shared_state_ptr_->member_count; ++i) {
+            if (auto* m = shared_state_ptr_->members[i]) {
+                m->update_interrupt_pending();
+                m->update_active_state();
+            }
+        }
+        return;
     } else if (address == desc_.pcifr_address) {
         shared_state_ptr_->pcifr &= static_cast<u8>(~value);
-        if ((shared_state_ptr_->pcifr & desc_.pcifr_flag_mask) == 0U) {
-            pcint_pending_ = false;
+        for (size_t i = 0; i < shared_state_ptr_->member_count; ++i) {
+            if (auto* m = shared_state_ptr_->members[i]) {
+                if ((shared_state_ptr_->pcifr & m->desc_.pcifr_flag_mask) == 0U) {
+                    m->pcint_pending_ = false;
+                }
+                m->update_interrupt_pending();
+                m->update_active_state();
+            }
         }
+        return;
     } else if (address == desc_.pcmsk_address) {
         pcmsk_ = value;
     }
