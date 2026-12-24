@@ -19,6 +19,7 @@
 
 #ifdef USE_SIMAVR
 #include <sim_avr.h>
+#include <sim_core.h>
 #include <sim_elf.h>
 #include <cstring>
 #endif
@@ -103,9 +104,10 @@ int main() {
             }
             avr->data[0x5D] = 0xFFU;
             avr->data[0x5E] = 0x08U;
-            for (int i = 0; i < c.steps; ++i) avr_run_one(avr);
+            for (int i = 0; i < c.steps; ++i) avr->pc = avr_run_one(avr);
 
-            const u8 sim_sreg = avr_sreg_get(avr);
+            u8 sim_sreg = 0;
+            READ_SREG_INTO(avr, sim_sreg);
             const u16 sim_sp = static_cast<u16>(avr->data[0x5D] | (avr->data[0x5E] << 8U));
             if (avr->cycle != got_cyc) {
                 ok = false;
