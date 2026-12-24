@@ -26,7 +26,7 @@ GdbStub::~GdbStub() {
 void GdbStub::start(uint16_t port) {
     if (running_) return;
 
-    port_ = port;
+    port_.store(port);
     running_ = true;
     listen_thread_ = std::thread(&GdbStub::listen_loop, this);
 }
@@ -59,18 +59,32 @@ void GdbStub::listen_loop() {
     addr.sin_port = htons(port_);
 
     if (bind(server_fd_, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0) {
+        std::cerr << "GDB Stub bind() failed on port " << port_.load()
+                  << ": " << std::strerror(socket_error()) << std::endl;
+        port_.store(0);
+        running_ = false;
         socket_close(server_fd_);
         server_fd_ = kInvalidSocket;
         return;
+    }
+
+    sockaddr_in bound_addr {};
+    socklen_t bound_len = sizeof(bound_addr);
+    if (getsockname(server_fd_, reinterpret_cast<sockaddr*>(&bound_addr), &bound_len) == 0) {
+        port_.store(ntohs(bound_addr.sin_port));
     }
 
     if (listen(server_fd_, 1) < 0) {
+        std::cerr << "GDB Stub listen() failed on port " << port_.load()
+                  << ": " << std::strerror(socket_error()) << std::endl;
+        port_.store(0);
+        running_ = false;
         socket_close(server_fd_);
         server_fd_ = kInvalidSocket;
         return;
     }
 
-    std::cout << "GDB Stub listening on port " << port_ << std::endl;
+    std::cout << "GDB Stub listening on port " << port_.load() << std::endl;
 
     while (running_) {
 #ifdef _WIN32
