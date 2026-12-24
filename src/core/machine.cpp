@@ -547,6 +547,7 @@ void Machine::initialize_peripherals()
     u16 pll_addr = 0;
     if (device_.psc_count > 0) pll_addr = device_.pscs[0].pllcsr_address;
     else if (device_.usb_count > 0) pll_addr = device_.usbs[0].pllcsr_address;
+    else if (device_.pllcsr_address != 0U) pll_addr = device_.pllcsr_address;
     
     if (pll_addr != 0) {
         auto pll = std::make_unique<PllController>(pll_addr);

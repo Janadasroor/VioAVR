@@ -101,3 +101,51 @@ TEST_CASE("AVR8L Regression — 1-word LDS/STS, CCP addresses, and ATtiny26 SPH"
     REQUIRE(m26 != nullptr);
     CHECK(m26->bus().device().sph_address == 0x0U);
 }
+
+TEST_CASE("Classic ATtiny Regression — vectors, TIFR/TIMSK, ADCL/ADCH, and ATtiny85 PLLCSR") {
+    for (const char* name : {"ATtiny13", "ATtiny13A"}) {
+        auto m = Machine::create_for_device(name);
+        REQUIRE(m != nullptr);
+        CHECK(m->bus().device().timers8[0].overflow_vector_index == 3U);
+        CHECK(m->bus().device().timers8[0].compare_a_vector_index == 6U);
+        CHECK(m->bus().device().timers8[0].compare_b_vector_index == 7U);
+    }
+
+    for (const char* name : {"ATtiny2313", "ATtiny2313A", "ATtiny4313",
+                             "ATtiny261", "ATtiny261A", "ATtiny461",
+                             "ATtiny461A", "ATtiny861", "ATtiny861A",
+                             "ATtiny25", "ATtiny45"}) {
+        auto m = Machine::create_for_device(name);
+        REQUIRE(m != nullptr);
+        CHECK(m->bus().device().timers8[0].tifr_address == 0x58U);
+        CHECK(m->bus().device().timers8[0].timsk_address == 0x59U);
+    }
+
+    auto m84a = Machine::create_for_device("ATtiny84A");
+    REQUIRE(m84a != nullptr);
+    const auto& d84 = m84a->bus().device();
+    CHECK(d84.adcs[0].adcl_address == 0x24U);
+    CHECK(d84.adcs[0].adch_address == 0x25U);
+    CHECK(d84.acs[0].vector_index == 12U);
+    CHECK(d84.timers8[0].compare_a_vector_index == 9U);
+    CHECK(d84.timers8[0].compare_b_vector_index == 10U);
+    CHECK(d84.timers8[0].overflow_vector_index == 11U);
+    CHECK(d84.timers16[0].input_capture_vector_index == 5U);
+    CHECK(d84.timers16[0].compare_a_vector_index == 6U);
+    CHECK(d84.timers16[0].compare_b_vector_index == 7U);
+    CHECK(d84.timers16[0].overflow_vector_index == 8U);
+
+    auto m85 = Machine::create_for_device("ATtiny85");
+    REQUIRE(m85 != nullptr);
+    const auto& d85 = m85->bus().device();
+    CHECK(d85.adcs[0].adcl_address == 0x24U);
+    CHECK(d85.adcs[0].adch_address == 0x25U);
+    CHECK(d85.acs[0].vector_index == 7U);
+    CHECK(d85.pllcsr_address == 0x47U);
+
+    // Enable PLLE (bit 1) on ATtiny85 PLLCSR -> PLOCK (bit 0) asserts
+    auto& bus85 = m85->bus();
+    bus85.write_data(0x47U, 0x02U);
+    bus85.tick_peripherals(100);
+    CHECK((bus85.read_data(0x47U) & 0x01U) != 0U);
+}
