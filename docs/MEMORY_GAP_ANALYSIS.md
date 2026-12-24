@@ -18,7 +18,7 @@ datasheets in `docs/datasheets/`.
 | **User row access** | Done | `mapped_user_signatures` is backed by a real user row, so the signature bytes read back as the device reports them. |
 | **Boot row** | Open | The DA/DB boot row is not modelled: no `NVMCTRL` boot-row commands, no write protection for it. Only matters for firmware that writes the boot row. |
 | **Fuse/lockbit read** | Done | `LPM` with `SIGRD` returns the signature bytes, the `BLBSET` sequence returns the fuse bytes, and the lock bits are enforced for `LPM` across the boot/application boundary. |
-| **Boot row protection** | Open | `BOOTRST` and the boot section lock bits are not enforced on *writes*; reads are enforced. |
+| **Boot row protection** | Open | Classic AVR `BLB0`/`BLB1` SPM write protection is enforced in `MemoryBus` (`src/core/memory_bus.cpp:519-537`); AVR8X `NVMCTRL` `BOOTRST` / boot-section write protection is not yet modelled. |
 
 ## 2. Legacy SPM / EEPROM (ATmega/ATtiny)
 
@@ -27,7 +27,7 @@ datasheets in `docs/datasheets/`.
 | **SPM section stalling** | Done | A write to the RWW section stalls the CPU when it fetches from that section (commits `26ec773`, `e439fed`); the scope is the targeted section only. |
 | **EEPROM read stall** | Done | 4 cycles, as the datasheet asks. |
 | **EEPROM write stall** | Done | 2 cycles at the start of the write; the long write itself no longer stalls the CPU (the value is committed asynchronously, the way the mapped write behaves). |
-| **EEPROM protection (EESAVE)** | Open | The `EESAVE` fuse is not honoured: a chip erase clears the EEPROM even when the fuse says it should be kept. |
+| **EEPROM protection (EESAVE)** | Done | `MemoryBus::eesave_enabled()` checks `SYSCFG0` bit 0 (active-high on AVR8X) and `HFUSE` bit 3 (active-low on classic AVR); `CHER` preserves EEPROM when set. Verified by `AVR8X NVMCTRL - EESAVE Fuse Preserves EEPROM on Chip Erase`. |
 | **LPM signature / fuse read** | Done | See above. |
 
 ## 3. External memory (XMEM)
