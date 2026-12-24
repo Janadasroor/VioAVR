@@ -23,3 +23,11 @@ VMX_DIR=/path/to/viomatrixc-linux-x86_64 bash tests/cosim/real_world/run.sh
 ```bash
 VMX_DIR=/path/to/viomatrixc-linux-x86_64 bash tests/cosim/real_world/run_spwm.sh
 ```
+
+## Real-MOSFET SPWM H-Bridge Test (`run_spwm_mosfet.sh`)
+
+Same two-stage verification using complementary power MOSFET models (`IRLZ44N`-class N-ch low-side, `IRF9540N`-class P-ch high-side) with gate capacitances (`Cgso`/`Cgdo`/`Cbd`), intrinsic body diodes, and `2N2222` NPN high-side level shifters (`-12 V` `Vgs` drive from `5 V` MCU logic on a `24 V` bus):
+
+```bash
+VMX_DIR=/path/to/viomatrixc-linux-x86_64 bash tests/cosim/real_world/run_spwm_mosfet.sh
+```

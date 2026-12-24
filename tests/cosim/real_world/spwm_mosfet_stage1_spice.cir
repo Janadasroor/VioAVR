@@ -1,0 +1,82 @@
+* Stage 1 (SPICE-only): 24V Real-MOSFET Bipolar SPWM H-Bridge Inverter
+* Uses real complementary power MOSFET models (IRLZ44N-class N-ch low-side,
+* IRF9540N-class P-ch high-side) with gate capacitances, body diodes, and
+* 2N2222 NPN high-side level shifters (12V Vgs clamp via divider).
+*
+* Fundamental: 500 Hz (2 ms period)
+* Carrier:     20 kHz triangle (50 us period)
+* Mod index:   0.8 -> ideal differential Vpk ~ 19.2 V, Vrms ~ 13.6 V
+
+.param VBUS=24
+.param F0=500
+.param FC=20000
+.param MA=0.8
+.param PI=3.14159265358979
+.param DT=0.08
+
+* DC Bus
+Vbus bus 0 DC {VBUS}
+
+* Reference sine & 20 kHz triangle carrier
+Bref ref 0 V = {MA} * sin(2 * {PI} * {F0} * time)
+Btri tri 0 V = (2 / {PI}) * asin(sin(2 * {PI} * {FC} * time))
+
+* Complementary 5V gate commands with dead-time (g_a: AH+BL, g_b: BH+AL)
+Bg_a g_a 0 V = (v(ref) - v(tri) >  {DT}) ? 5 : 0
+Bg_b g_b 0 V = (v(ref) - v(tri) < -{DT}) ? 5 : 0
+
+* --- Real device models ---
+* Low-side logic-level N-channel MOSFET (IRLZ44N-class, Rds(on) ~ 25 mOhm)
+.model M_NCH NMOS(Level=1 Vto=1.8 Kp=40 Rd=0.015 Rs=0.008 Rg=2 Lambda=0.01 Cgso=800p Cgdo=200p Cbd=200p)
+* High-side P-channel power MOSFET (IRF9540N-class, Rds(on) ~ 117 mOhm)
+.model M_PCH PMOS(Level=1 Vto=-3.5 Kp=15 Rd=0.05 Rs=0.03 Rg=3 Lambda=0.01 Cgso=600p Cgdo=180p Cbd=180p)
+* Intrinsic body diodes (antiparallel clamping)
+.model D_BODY D(Is=1e-9 Rs=0.05 N=1.5)
+* High-side level-shifter NPN (2N2222)
+.model Q_LS NPN(Is=14.34f Bf=255.9 Vaf=74.03 Ikf=0.2847 Rb=10 Rc=1 Cjc=7.306p Cje=22.01p)
+
+* --- High-side level shifters (5V logic -> -12V Vgs gate drive on 24V bus) ---
+* When g_a = 5V: Q_ah ON -> gate_ah pulled to ~12V (Vgs = -12V -> M_ah ON)
+* When g_a = 0V: Q_ah OFF -> gate_ah pulled to 24V (Vgs = 0V -> M_ah OFF)
+Rb_ah g_a b_ah 1k
+Q_ah  c_ah b_ah 0 Q_LS
+Rls_a c_ah gate_ah 1k
+Rpu_a bus  gate_ah 1k
+
+Rb_bh g_b b_bh 1k
+Q_bh  c_bh b_bh 0 Q_LS
+Rls_b c_bh gate_bh 1k
+Rpu_b bus  gate_bh 1k
+
+* --- Low-side gate resistors ---
+Rg_al g_b gate_al 22
+Rg_bl g_a gate_bl 22
+
+* --- Real 4-MOSFET H-Bridge (with body diodes) ---
+* Leg A
+M_ah node_a gate_ah bus bus M_PCH
+D_ah node_a bus D_BODY
+M_al node_a gate_al 0   0   M_NCH
+D_al 0      node_a D_BODY
+
+* Leg B
+M_bh node_b gate_bh bus bus M_PCH
+D_bh node_b bus D_BODY
+M_bl node_b gate_bl 0   0   M_NCH
+D_bl 0      node_b D_BODY
+
+* Differential LC output filter (L_total = 440 uH, C = 4.7 uF, fc ~ 3.5 kHz)
+L1   node_a lf_a  220u
+Rl1  lf_a   out_a 0.2
+L2   node_b lf_b  220u
+Rl2  lf_b   out_b 0.2
+Cf   out_a  out_b 4.7u
+
+* Resistive load & symmetric common-mode bleed
+Rload out_a out_b 10
+Rcm_a out_a 0 100k
+Rcm_b out_b 0 100k
+
+.options method=gear reltol=1e-3 vntol=1e-3 abstol=1e-6
+.tran 1u 6m 0 2u
+.end
