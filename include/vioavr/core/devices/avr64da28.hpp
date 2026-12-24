@@ -26,7 +26,7 @@ inline constexpr DeviceDescriptor avr64da28 {
     .sreg_address = 0x3FU,
     .rampz_address = 0U,
     .ccp_address = 0x34U,
-    .cpu_frequency_hz = 16'000'000U,
+    .cpu_frequency_hz = 4'000'000U,
 
     .adc8x_count = 1U,
     .adcs8x = {{
@@ -50,6 +50,7 @@ inline constexpr DeviceDescriptor avr64da28 {
             .res_ready_vector_index = 24U,
             .wcomp_vector_index = 25U,
             .user_event_address = 0x22CU,
+            .is_12bit_default = true,
         }
     }},
 
@@ -285,6 +286,7 @@ inline constexpr DeviceDescriptor avr64da28 {
     },
 
     .vref = {
+        .is_dx_ex = true,
     },
 
     .clkctrl = {
@@ -464,6 +466,7 @@ inline constexpr DeviceDescriptor avr64da28 {
         {
             .ctrla_address = 0x6A0U,
             .data_address = 0x6A2U,
+            .is_10bit = true,
         }
     }},
 

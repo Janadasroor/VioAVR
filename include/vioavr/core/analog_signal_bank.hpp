@@ -5,6 +5,7 @@
 #include <array>
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 
 namespace vioavr::core {
 
@@ -31,7 +32,7 @@ public:
             return;
         }
 
-        voltages_[channel].store(voltage < 0.0 ? 0.0 : voltage, std::memory_order_relaxed);
+        voltages_[channel].store((!std::isfinite(voltage) || voltage < 0.0) ? 0.0 : voltage, std::memory_order_relaxed);
     }
 
     /**
