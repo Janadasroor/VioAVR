@@ -115,9 +115,10 @@ TEST_CASE("AVR8X TCB - Single Shot Mode 6") {
     tcb.tick(10);
     CHECK((tcb.read(devices::atmega4809.timers_tcb[0].ctrla_address) & 0x01) != 0); // Still enabled at match
     
-    // One more tick should trigger logic and disable
+    // One more tick should clear STATUS.RUN while leaving CTRLA.ENABLE set
     tcb.tick(1);
-    CHECK((tcb.read(devices::atmega4809.timers_tcb[0].ctrla_address) & 0x01) == 0);
+    CHECK((tcb.read(devices::atmega4809.timers_tcb[0].ctrla_address) & 0x01) != 0);
+    CHECK((tcb.read(devices::atmega4809.timers_tcb[0].status_address) & 0x01) == 0);
     CHECK((tcb.read(devices::atmega4809.timers_tcb[0].intflags_address) & 0x01) != 0);
 }
 

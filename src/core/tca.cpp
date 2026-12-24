@@ -220,7 +220,7 @@ u8 Tca::read(u16 address) noexcept {
         if (address == desc_.cmp2_address) return cmp2_l();
         if (address == desc_.cmp2_address + 1) return cmp2_h();
         // Split mode: BUF addresses map to H-timer registers
-        if (address == desc_.perbuf_address) return per_h() & 0x0FU;
+        if (address == desc_.perbuf_address) return per_h();
         if (address == desc_.cmp0buf_address) return cmp0_h();
         if (address == desc_.cmp1buf_address) return cmp1_h();
         if (address == desc_.cmp2buf_address) return cmp2_h();
@@ -347,7 +347,7 @@ void Tca::write(u16 address, u8 value) noexcept {
         else if (address == desc_.cmp2_address) cmp2_l() = value;
         else if (address == desc_.cmp2_address + 1) cmp2_h() = value;
         // Split mode: BUF addresses map to H-timer registers (HPER, HCMP0-2)
-        else if (address == desc_.perbuf_address) { per_h() = (per_h() & 0xF0U) | (value & 0x0FU); }
+        else if (address == desc_.perbuf_address) { per_h() = value; }
         else if (address == desc_.cmp0buf_address) { cmp0_h() = value; }
         else if (address == desc_.cmp1buf_address) { cmp1_h() = value; }
         else if (address == desc_.cmp2buf_address) { cmp2_h() = value; }
@@ -579,11 +579,14 @@ void Tca::perform_tick() {
         } else {
             norm_.tcnt++;
         }
-    } else if (wgmode >= 0x05) { // DUALSLOPE
+    } else if (wgmode >= 0x05) { // DUALSLOPE: 5=DSTOP, 6=DSBOTH, 7=DSBOTTOM
         if (counting_up_) {
             if (norm_.tcnt >= norm_.per) {
                 counting_up_ = false;
                 update_cond = true; // UPDATE at TOP in Dual Slope
+                if (wgmode == 0x05 || wgmode == 0x06) {
+                    ovf_at_bottom = true; // OVF at TOP for DSTOP (5) and DSBOTH (6)
+                }
                 if (norm_.tcnt > 0) norm_.tcnt--;
             } else {
                 norm_.tcnt++;
@@ -591,8 +594,10 @@ void Tca::perform_tick() {
         } else {
             if (norm_.tcnt == 0) {
                 counting_up_ = true;
-                ovf_at_bottom = true;
                 update_cond = true; // UPDATE at BOTTOM for dual slope
+                if (wgmode == 0x06 || wgmode == 0x07) {
+                    ovf_at_bottom = true; // OVF at BOTTOM for DSBOTH (6) and DSBOTTOM (7)
+                }
                 norm_.tcnt++;
             } else {
                 norm_.tcnt--;
@@ -630,10 +635,12 @@ void Tca::perform_tick() {
             if (evsys_ && desc_.ovf_generator_id != 0) evsys_->trigger_event(desc_.ovf_generator_id);
         }
 
-        if (buf_.per_valid) { norm_.per = buf_.per; buf_.per_valid = false; ctrlf_ &= 0xFEU; }
-        if (buf_.cmp0_valid) { norm_.cmp0 = buf_.cmp0; buf_.cmp0_valid = false; ctrlf_ &= 0xFDU; }
-        if (buf_.cmp1_valid) { norm_.cmp1 = buf_.cmp1; buf_.cmp1_valid = false; ctrlf_ &= 0xFBU; }
-        if (buf_.cmp2_valid) { norm_.cmp2 = buf_.cmp2; buf_.cmp2_valid = false; ctrlf_ &= 0xF7U; }
+        if ((ctrle_ & 0x02U) == 0U) { // Honor LUPD (lock update)
+            if (buf_.per_valid) { norm_.per = buf_.per; buf_.per_valid = false; ctrlf_ &= 0xFEU; }
+            if (buf_.cmp0_valid) { norm_.cmp0 = buf_.cmp0; buf_.cmp0_valid = false; ctrlf_ &= 0xFDU; }
+            if (buf_.cmp1_valid) { norm_.cmp1 = buf_.cmp1; buf_.cmp1_valid = false; ctrlf_ &= 0xFBU; }
+            if (buf_.cmp2_valid) { norm_.cmp2 = buf_.cmp2; buf_.cmp2_valid = false; ctrlf_ &= 0xF7U; }
+        }
     }
 
     update_outputs();
@@ -654,7 +661,7 @@ void Tca::perform_tick_split() {
         if (buf_.per_valid) { per_l() = static_cast<u8>(buf_.per & 0xFFU); buf_.per_valid = false; ctrlf_ &= 0xFEU; }
         if (buf_.cmp0_valid) { cmp0_l() = static_cast<u8>(buf_.cmp0 & 0xFFU); buf_.cmp0_valid = false; ctrlf_ &= 0xFDU; }
         if (buf_.cmp1_valid) { cmp1_l() = static_cast<u8>(buf_.cmp1 & 0xFFU); buf_.cmp1_valid = false; ctrlf_ &= 0xFBU; }
-        if (buf_.cmp2_valid) { cmp2_l() = static_cast<u8>(buf_.cmp2 & 0xFFU); buf_.cmp2_valid = false; }
+        if (buf_.cmp2_valid) { cmp2_l() = static_cast<u8>(buf_.cmp2 & 0xFFU); buf_.cmp2_valid = false; ctrlf_ &= 0xF7U; }
     }
 
     // High byte (completely independent in split mode)

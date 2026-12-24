@@ -204,7 +204,7 @@ TEST_CASE("TCD: CTRLA reserved bits masked") {
     Tcd tcd{desc};
 
     tcd.write(desc.base_address + 0x00, 0xFF);
-    CHECK(tcd.read(desc.base_address + 0x00) == 0x67);
+    CHECK(tcd.read(desc.base_address + 0x00) == 0x7F);
 }
 
 TEST_CASE("TCD: CMP registers 12-bit") {

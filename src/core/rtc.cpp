@@ -253,9 +253,14 @@ bool Rtc::pending_interrupt_request(InterruptRequest& request) const noexcept {
 }
 
 bool Rtc::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if ((intflags_ & intctrl_) & 0x03) {
+    if ((intflags_ & intctrl_) & 0x01U) {
         request.vector_index = desc_.ovf_vector_index;
-        intflags_ &= ~0x03;
+        intflags_ &= ~0x01U;
+        return true;
+    }
+    if ((intflags_ & intctrl_) & 0x02U) {
+        request.vector_index = desc_.ovf_vector_index;
+        intflags_ &= ~0x02U;
         return true;
     }
     if ((pitintflags_ & 0x01) && (pitintctrl_ & 0x01)) {

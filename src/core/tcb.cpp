@@ -264,16 +264,10 @@ void Tcb::perform_tick(bool clock_event) {
     } else if (mode == 6) { // Single-shot
         if (cnt_ >= ccmp_) {
             cnt_ = 0; // Reset on match
-            ctrla_ &= ~0x01; // Disable
+            status_ &= ~0x01U; // Clear RUN in STATUS (do not disable ENABLE)
             intflags_ |= 0x01;
         } else {
             cnt_++;
-        }
-    } else if (mode == 7) { // Timeout
-        cnt_++;
-        if (cnt_ >= ccmp_) {
-            cnt_ = 0;
-            intflags_ |= 0x01;
         }
     } else {
         // Measurement Modes (2-5): counter free-runs
@@ -331,7 +325,7 @@ void Tcb::on_event(bool level) noexcept {
         return;
     }
 
-    if (mode == 2 || mode == 0) { // Input Capture or Periodic/TEP
+    if (mode == 2) { // Input Capture (do not overwrite CCMP in Periodic mode 0)
         if (match_edge) {
             ccmp_ = cnt_;
             intflags_ |= 0x01; // CAPT
