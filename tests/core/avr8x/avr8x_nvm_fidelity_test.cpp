@@ -32,7 +32,7 @@ TEST_CASE("AVR8X NVM - EEPROM Page Buffering Fidelity") {
 
     // 2. Clear Page Buffer command
     // CTRLA address for NVMCTRL is 0x1000
-    bus.write_data(0x1000, 0x09); // EEBUFCLR
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(0x1000, 0x09); // EEBUFCLR
     // MemoryBus should process it immediately (cycles = 1)
     machine.run(1);
 
@@ -41,7 +41,7 @@ TEST_CASE("AVR8X NVM - EEPROM Page Buffering Fidelity") {
     CHECK(bus.read_data(0x1400) == 0xFF);
 
     // 4. Execute ERWEE (Erase and Write EEPROM)
-    bus.write_data(0x1000, 0x08); // ee_erase_write (0x08 in our enum)
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(0x1000, 0x08); // ee_erase_write (0x08 in our enum)
     
     // Check Status: BUSY
     CHECK((bus.read_data(0x1002) & 0x03) != 0);

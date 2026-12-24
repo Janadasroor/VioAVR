@@ -219,6 +219,10 @@ bool CpuControl::is_ccp_unlocked() const noexcept {
     return cpu_.cycles() < ccp_expiry_;
 }
 
+bool CpuControl::is_ccp_spm_unlocked() const noexcept {
+    return ccp_ == 0x9DU && cpu_.cycles() < ccp_expiry_;
+}
+
 void CpuControl::unlock_ccp(u8 signature) noexcept {
     // 0xD8: IOREG, 0x9D: SPM
     if (signature == 0xD8 || signature == 0x9D) {

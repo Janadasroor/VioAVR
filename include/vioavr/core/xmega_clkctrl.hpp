@@ -13,7 +13,8 @@ namespace vioavr::core {
 /// The effective CPU frequency is computed from the selected source
 /// divided by PSADIV, and a callback notifies consumers on changes.
 ///
-/// CCP write sequences are not enforced (same as AVR8X ClkCtrl).
+/// When wired to an AvrCpu via `set_ccp_check_callback()`, CCP write sequences
+/// are enforced on CLK.CTRL, CLK.PSCTRL, and CLK.LOCK.
 class XmegaClkCtrl : public IoPeripheral {
 public:
     // CLK.CTRL bits
@@ -40,6 +41,7 @@ public:
     static constexpr u8 psbcdiv_clkper4[4] = { 1, 1, 1, 2 };
 
     using FrequencyChangedCallback = std::function<void(u32 new_hz)>;
+    using CcpCheckCallback = std::function<bool()>;
 
     explicit XmegaClkCtrl(u16 ctrl_addr, u16 psctrl_addr, u16 lock_addr, u16 rtcctrl_addr,
                           u32 xosc_freq_hz = 0U, u32 pll_freq_hz = 0U) noexcept
@@ -76,14 +78,15 @@ public:
     }
 
     void write(u16 address, u8 value) noexcept override {
-        bool locked = (lock_ & 0x01U) != 0U;
-        if (address == ctrl_addr_ && !locked) {
+        const bool locked = (lock_ & 0x01U) != 0U;
+        const bool ccp_ok = !ccp_check_ || ccp_check_();
+        if (address == ctrl_addr_ && !locked && ccp_ok) {
             clk_ctrl_ = value & SCLKSEL_MASK;
             recompute_freq();
-        } else if (address == psctrl_addr_ && !locked) {
+        } else if (address == psctrl_addr_ && !locked && ccp_ok) {
             psctrl_ = value & (PSADIV_MASK | PSBCDIV_MASK);
             recompute_freq();
-        } else if (address == lock_addr_) {
+        } else if (address == lock_addr_ && ccp_ok) {
             lock_ = value & 0x01U;
         } else if (address == rtcctrl_addr_) {
             rtcctrl_ = value;
@@ -119,6 +122,11 @@ public:
 
     void set_frequency_changed_callback(FrequencyChangedCallback cb) noexcept {
         on_freq_changed_ = std::move(cb);
+    }
+
+    /// Set callback checked before accepting writes to CCP-protected registers.
+    void set_ccp_check_callback(CcpCheckCallback cb) noexcept {
+        ccp_check_ = std::move(cb);
     }
 
     void set_xosc_frequency(u32 hz) noexcept {
@@ -166,6 +174,7 @@ private:
     u32 effective_freq_hz_ {32'000'000U};
 
     FrequencyChangedCallback on_freq_changed_;
+    CcpCheckCallback ccp_check_;
 };
 
 } // namespace vioavr::core

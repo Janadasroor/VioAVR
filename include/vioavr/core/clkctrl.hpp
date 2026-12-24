@@ -15,8 +15,9 @@ namespace vioavr::core {
 /// CPU frequency changes. Consumers (e.g. UART baud rate calculator) must
 /// call `cpu_frequency_hz()` rather than using a hard-coded constant.
 ///
-/// CCP (Configuration Change Protection) write sequences are not enforced
-/// in the emulator — writes to protected registers are accepted immediately.
+/// When wired to an AvrCpu via `set_ccp_check_callback()`, CCP (Configuration
+/// Change Protection) write sequences are enforced on MCLKCTRLA, MCLKCTRLB,
+/// and MCLKLOCK.
 class ClkCtrl : public IoPeripheral {
 public:
     // MCLKCTRLA bits
@@ -41,6 +42,7 @@ public:
     };
 
     using FrequencyChangedCallback = std::function<void(u32 new_hz)>;
+    using CcpCheckCallback = std::function<bool()>;
 
     explicit ClkCtrl(const ClkctrlDescriptor& desc, u32 base_freq_hz = 20'000'000U) noexcept
         : desc_(desc), base_freq_hz_(base_freq_hz)
@@ -98,12 +100,13 @@ public:
     }
 
     void write(u16 address, u8 value) noexcept override {
-        // LOCKEN prevents writes to MCLKCTRLA/B once set
-        bool locked = (mclklock_ & 0x01U) != 0U;
+        // LOCKEN prevents writes to MCLKCTRLA/B once set; CCP protects all three.
+        const bool locked = (mclklock_ & 0x01U) != 0U;
+        const bool ccp_ok = !ccp_check_ || ccp_check_();
 
-        if (address == desc_.ctrla_address && !locked)      { mclkctrla_ = value;    update_status(); recompute_freq(); }
-        else if (address == desc_.ctrlb_address && !locked) { mclkctrlb_ = value;    recompute_freq(); }
-        else if (address == desc_.mclklock_address && !locked) { mclklock_  = value & 0x01U; }
+        if (address == desc_.ctrla_address && !locked && ccp_ok)      { mclkctrla_ = value;    update_status(); recompute_freq(); }
+        else if (address == desc_.ctrlb_address && !locked && ccp_ok) { mclkctrlb_ = value;    recompute_freq(); }
+        else if (address == desc_.mclklock_address && !locked && ccp_ok) { mclklock_  = value & 0x01U; }
         // mclkstatus_ is read-only
         else if (address == desc_.osc20mctrla_address)      { osc20mctrla_  = value; }
         else if (address == desc_.osc20mcalib_address)      { osc20mcaliba_ = value & 0x7FU; }
@@ -129,6 +132,11 @@ public:
     /// Set callback invoked whenever the computed CPU frequency changes.
     void set_frequency_changed_callback(FrequencyChangedCallback cb) noexcept {
         on_freq_changed_ = std::move(cb);
+    }
+
+    /// Set callback checked before accepting writes to CCP-protected registers.
+    void set_ccp_check_callback(CcpCheckCallback cb) noexcept {
+        ccp_check_ = std::move(cb);
     }
 
     /// Override the base OSC20M frequency (default 3.333 MHz = 20 MHz / 6).
@@ -195,6 +203,7 @@ private:
     u32 effective_freq_hz_{20'000'000U};
 
     FrequencyChangedCallback on_freq_changed_;
+    CcpCheckCallback ccp_check_;
 };
 
 } // namespace vioavr::core
