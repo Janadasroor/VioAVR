@@ -501,8 +501,13 @@ bool MemoryBus::consume_interrupt_request(InterruptRequest& request, const u8 ac
 
     request = best_request;
     bool consumed = best_peripheral->consume_interrupt_request(request);
-    if (consumed && cpu_int_) {
-        cpu_int_->on_interrupt_acknowledged(request.vector_index);
+    if (consumed) {
+        // Re-evaluate CPU interrupt_pending_ even when the same peripheral still has
+        // another flag pending (or another peripheral was already pending).
+        interrupts_dirty_ = true;
+        if (cpu_int_) {
+            cpu_int_->on_interrupt_acknowledged(request.vector_index);
+        }
     }
     return consumed;
 }
