@@ -212,7 +212,7 @@ void Adc::on_event(u64 cycle) noexcept {
 bool Adc::power_reduction_enabled() const noexcept {
     if (!bus_) return false;
     const auto& d = bus_->device();
-    if (d.pradc_bit == 0xFF) return false;
+    if (d.prr_address == 0U || d.pradc_bit == 0xFF) return false;
     return (bus_->read_data(d.prr_address) & (1 << d.pradc_bit)) != 0;
 }
 
