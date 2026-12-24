@@ -114,7 +114,8 @@ TEST_CASE("ATtiny ATDF audit — VPORT base addresses and 2-series ADC0/AC0/CCL 
         REQUIRE(m != nullptr);
         auto& bus = m->bus();
 
-        // AC0.DACREF writable and drives comparator negative threshold
+        // AC0.DACREF writable and drives comparator negative threshold (VREF.CTRLA AC0REFSEL = AVDD)
+        bus.write_data(0xA0U, 0x07U);
         bus.write_data(0x684U, 128U);
         CHECK(bus.read_data(0x684U) == 128U); // ~2.50 V with 5.0 V Vref
 
@@ -185,7 +186,8 @@ TEST_CASE("tinyAVR 2-series EVSYS — CHANNEL, SWEVENTA, and AC0 -> EVSYS -> TCA
         bus.write_data(0xA09U, 0x01U); // EVCTRL: CNTAEI = 1
         bus.write_data(0xA00U, 0x01U); // CTRLA: ENABLE
 
-        // Drive AC0 above/below DACREF (~2.5 V) -> triggers CH0 -> increments TCA0.CNT!
+        // Drive AC0 above/below DACREF (~2.5 V with VREF.CTRLA AC0REFSEL = AVDD) -> triggers CH0 -> increments TCA0.CNT!
+        bus.write_data(0xA0U, 0x07U);
         bus.write_data(0x684U, 128U);  // DACREF ~2.5 V
         bus.write_data(0x682U, 0x03U); // MUXNEG = DACREF, MUXPOS = AIN0
         bus.write_data(0x680U, 0x01U); // AC0 ENABLE

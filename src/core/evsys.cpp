@@ -106,6 +106,16 @@ void EventSystem::write(u16 address, u8 value) noexcept {
         rebuild_cache();
     } else if (desc_.sync_strobe_address != 0 && address == desc_.sync_strobe_address) {
         sync_strobe_ = value;
+        for (size_t i = 0; i < sync_channels_.size() && i < 8; ++i) {
+            if (value & (1U << i)) {
+                for (size_t u = 0; u < sync_users_.size(); ++u) {
+                    if (sync_users_[u] == (i + 1U) && u < callbacks_.size() && callbacks_[u]) {
+                        callbacks_[u](true);
+                        callbacks_[u](false);
+                    }
+                }
+            }
+        }
     } else if (desc_.sync_channels_address != 0 && address >= desc_.sync_channels_address &&
                address < desc_.sync_channels_address + desc_.sync_channel_count) {
         sync_channels_[address - desc_.sync_channels_address] = value;
