@@ -98,7 +98,7 @@ void Timer16::reset() noexcept {
     ocra_buffer_ = 0U; ocrb_buffer_ = 0U; ocrc_buffer_ = 0U; ocrd_buffer_ = 0U;
     icr_ = 0U;
     tccra_ = 0U; tccrb_ = 0U; tccrc_ = 0U; tccrd_ = 0U; tccre_ = 0U;
-    dt1_ = 0U; tc1h_ = 0U;
+    dt1_ = 0U; dt_a_ = 0U; dt_b_ = 0U; dt_c_ = 0U; dt_d_ = 0U; tc1h_ = 0U;
     timsk_ = 0U; tifr_ = 0U;
     etimsk_ = 0U; etifr_ = 0U;
     temp_ = 0U;
@@ -192,10 +192,21 @@ void Timer16::perform_tick() noexcept {
     bool is_phase_correct = false;
 
     u8 wgm = desc_.is_8bit_timer1 ? 0U : static_cast<u8>((tccra_ & 0x03U) | ((tccrb_ & desc_.wgm12_mask) >> 1));
+    if (desc_.dt1_address != 0U && pin_mux_) {
+        auto step_dt = [&](const std::optional<BoundPin>& pin, u8& cnt) {
+            if (cnt > 0U && --cnt == 0U && pin) {
+                pin_mux_->update_pin_by_address(pin->port->port_address(), pin->bit, PinOwner::timer, true, true);
+            }
+        };
+        step_dt(pin_a_, dt_a_);
+        step_dt(pin_b_, dt_b_);
+        step_dt(pin_c_, dt_c_);
+        step_dt(pin_d_, dt_d_);
+    }
+
     if (desc_.is_8bit_timer1) {
         top = (ocrc_ != 0U) ? ocrc_ : 0xFFU;
-    }
-    switch (wgm) {
+    } else switch (wgm) {
         case 0:  top = 0xFFFFU; break;
         case 1:  top = 0x00FFU; is_phase_correct = true; update_ocr_at_top = true; break;
         case 2:  top = 0x01FFU; is_phase_correct = true; update_ocr_at_top = true; break;
@@ -495,11 +506,11 @@ void Timer16::handle_input_capture() noexcept {
 }
 
 bool Timer16::on_external_pin_change(u16 address, u8 bit, PinLevel level) noexcept {
-    if (pin_icp_ && address == pin_icp_->port->port_address() && bit == pin_icp_->bit) {
+    if (pin_icp_ && (address == pin_icp_->port->pin_address() || address == pin_icp_->port->port_address()) && bit == pin_icp_->bit) {
         notify_input_capture(level == PinLevel::high);
         return true;
     }
-    if (pin_t1_ && address == pin_t1_->port->port_address() && bit == pin_t1_->bit) {
+    if (pin_t1_ && (address == pin_t1_->port->pin_address() || address == pin_t1_->port->port_address()) && bit == pin_t1_->bit) {
         bool high = (level == PinLevel::high);
         u8 cs = tccrb_ & desc_.cs_mask;
         if (cs == 6 && last_t1_state_ == 1 && !high) { // Falling edge
@@ -550,7 +561,22 @@ void Timer16::update_pwm_pins(bool is_match, u8 channel_mask) noexcept {
     bool is_non_pwm = (wgm == 0 || wgm == 4 || wgm == 12);
     [[maybe_unused]] bool is_fast_pwm = (wgm >= 5 && wgm <= 7) || (wgm >= 13 && wgm <= 15);
 
-    auto update_pin = [&](const std::optional<BoundPin>& pin, u8 com, u16 ocr) {
+    const u8 dt1h = (desc_.dt1_address != 0U) ? static_cast<u8>((dt1_ >> 4U) & 0x0FU) : 0U;
+    auto drive_pin_dt = [&](const std::optional<BoundPin>& pin, bool level, u8& dt_cnt) {
+        if (!pin) return;
+        if (dt1h > 0U && level) {
+            const auto st = pin_mux_->get_state_by_address(pin->port->port_address(), pin->bit);
+            if (!st.drive_level) {
+                dt_cnt = dt1h;
+                pin_mux_->update_pin_by_address(pin->port->port_address(), pin->bit, PinOwner::timer, true, false);
+                return;
+            }
+        }
+        dt_cnt = 0U;
+        pin_mux_->update_pin_by_address(pin->port->port_address(), pin->bit, PinOwner::timer, true, level);
+    };
+
+    auto update_pin = [&](const std::optional<BoundPin>& pin, u8 com, u16 ocr, u8& dt_cnt) {
         if (!pin || com == 0) {
             return;
         }
@@ -583,16 +609,16 @@ void Timer16::update_pwm_pins(bool is_match, u8 channel_mask) noexcept {
             new_level = (com == 2)
                 ? (tcnt_ < ocr) || (!counting_up_ && tcnt_ == ocr)
                 : (tcnt_ > ocr) || (counting_up_ && tcnt_ == ocr);
-            pin_mux_->update_pin_by_address(pin->port->port_address(), pin->bit, PinOwner::timer, true, new_level);
+            drive_pin_dt(pin, new_level, dt_cnt);
         } else {
             new_level = (com == 2) ? (tcnt_ < ocr) : (tcnt_ >= ocr);
-            pin_mux_->update_pin_by_address(pin->port->port_address(), pin->bit, PinOwner::timer, true, new_level);
+            drive_pin_dt(pin, new_level, dt_cnt);
         }
     };
-    if (channel_mask & CH_A) update_pin(pin_a_, (tccra_ >> 6) & 0x03, ocra_);
-    if (channel_mask & CH_B) update_pin(pin_b_, (tccra_ >> 4) & 0x03, ocrb_);
-    if (channel_mask & CH_C) update_pin(pin_c_, (tccra_ >> 2) & 0x03, ocrc_);
-    if (channel_mask & CH_D) update_pin(pin_d_, (tccrc_ >> 4) & 0x03, ocrd_);
+    if (channel_mask & CH_A) update_pin(pin_a_, (tccra_ >> 6) & 0x03, ocra_, dt_a_);
+    if (channel_mask & CH_B) update_pin(pin_b_, (tccra_ >> 4) & 0x03, ocrb_, dt_b_);
+    if (channel_mask & CH_C) update_pin(pin_c_, (tccra_ >> 2) & 0x03, ocrc_, dt_c_);
+    if (channel_mask & CH_D) update_pin(pin_d_, (tccrc_ >> 4) & 0x03, ocrd_, dt_d_);
 }
 
 bool Timer16::pending_interrupt_request(InterruptRequest& request) const noexcept {

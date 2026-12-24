@@ -289,6 +289,14 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
                 }
             }
         }
+        if (desc16.t_pin_address != 0) {
+            for (auto* port : ports_) {
+                if (port->port_address() == desc16.t_pin_address || port->pin_address() == desc16.t_pin_address) {
+                    timer->connect_external_clock(*port, desc16.t_pin_bit);
+                    break;
+                }
+            }
+        }
 
         bus_.attach_peripheral(*timer);
         owned_peripherals_.push_back(std::move(timer));
