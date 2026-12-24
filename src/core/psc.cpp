@@ -54,6 +54,11 @@ void Psc::reset() noexcept {
     ocrra_ = 0;
     ocrsb_ = 0;
     ocrrb_ = 0;
+    ocrsa_buf_ = 0;
+    ocrra_buf_ = 0;
+    ocrsb_buf_ = 0;
+    ocrrb_buf_ = 0;
+    ocr_buf_dirty_ = false;
     pfrc0a_ = 0;
     pfrc0b_ = 0;
     temp_high_ = 0;
@@ -94,28 +99,28 @@ u8 Psc::read(u16 address) noexcept {
     if (address == desc_.pom_address) return pom_;
     
     if (address == desc_.ocrsa_address) {
-        read_temp_high_ = (ocrsa_ >> 8) & 0x0F;
-        return ocrsa_ & 0xFF;
+        read_temp_high_ = (ocrsa_buf_ >> 8) & 0x0F;
+        return ocrsa_buf_ & 0xFF;
     }
     if (address == desc_.ocrsa_address + 1) {
         return read_temp_high_;
     }
     
     if (address == desc_.ocrra_address) {
-        read_temp_high_ = (ocrra_ >> 8) & 0x0F;
-        return ocrra_ & 0xFF;
+        read_temp_high_ = (ocrra_buf_ >> 8) & 0x0F;
+        return ocrra_buf_ & 0xFF;
     }
     if (address == desc_.ocrra_address + 1) return read_temp_high_;
     
     if (address == desc_.ocrsb_address) {
-        read_temp_high_ = (ocrsb_ >> 8) & 0x0F;
-        return ocrsb_ & 0xFF;
+        read_temp_high_ = (ocrsb_buf_ >> 8) & 0x0F;
+        return ocrsb_buf_ & 0xFF;
     }
     if (address == desc_.ocrsb_address + 1) return read_temp_high_;
     
     if (address == desc_.ocrrb_address) {
-        read_temp_high_ = (ocrrb_ >> 8) & 0x0F;
-        return ocrrb_ & 0xFF;
+        read_temp_high_ = (ocrrb_buf_ >> 8) & 0x0F;
+        return ocrrb_buf_ & 0xFF;
     }
     if (address == desc_.ocrrb_address + 1) return read_temp_high_;
     
@@ -134,6 +139,13 @@ void Psc::write(u16 address, u8 value) noexcept {
             fault_active_ = false;
             fault_a_.level = true;
             fault_b_.level = true;
+            if ((pconf_ & 0x20U) == 0U) {
+                ocrsa_ = ocrsa_buf_;
+                ocrra_ = ocrra_buf_;
+                ocrsb_ = ocrsb_buf_;
+                ocrrb_ = ocrrb_buf_;
+                ocr_buf_dirty_ = false;
+            }
         } else if (!run) {
             fault_active_ = false;
         }
@@ -164,10 +176,14 @@ void Psc::write(u16 address, u8 value) noexcept {
         } else {
             // Low byte written second, completing the 16-bit value
             u16 val = (u16(temp_high_) << 8) | value;
-            if (offset == 0) { ocrsa_ = val; read_temp_high_ = temp_high_; }
-            else if (offset == 2) { ocrra_ = val; read_temp_high_ = temp_high_; }
-            else if (offset == 4) { ocrsb_ = val; read_temp_high_ = temp_high_; }
-            else if (offset == 6) { ocrrb_ = val; read_temp_high_ = temp_high_; }
+            const bool running = (pctl_ & desc_.prun_mask) != 0U;
+            if (offset == 0) { ocrsa_buf_ = val; if (!running) ocrsa_ = val; read_temp_high_ = temp_high_; }
+            else if (offset == 2) { ocrra_buf_ = val; if (!running) ocrra_ = val; read_temp_high_ = temp_high_; }
+            else if (offset == 4) { ocrsb_buf_ = val; if (!running) ocrsb_ = val; read_temp_high_ = temp_high_; }
+            else if (offset == 6) { ocrrb_buf_ = val; if (!running) ocrrb_ = val; read_temp_high_ = temp_high_; }
+            if (running) {
+                ocr_buf_dirty_ = true;
+            }
         }
     }
     update_outputs();
@@ -304,6 +320,7 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
             else {
                 down_counting_ = false;
                 pifr_ |= desc_.ec_flag_mask;
+                latch_buffered_ocr();
                 notify_adc();
             }
         } else {
@@ -323,6 +340,7 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
                     if (ramp_number_ == 0) {
                         counter_ = 0;
                         pifr_ |= desc_.ec_flag_mask;
+                        latch_buffered_ocr();
                         notify_adc();
                     }
                 } else if (is_two_ramp || is_centered) {
@@ -330,6 +348,7 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
                 } else {
                     counter_ = 0;
                     pifr_ |= desc_.ec_flag_mask;
+                    latch_buffered_ocr();
                     notify_adc();
                     
                     if ((pfrc0a_ & 0x0F) == 0x04) {
@@ -343,6 +362,17 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
             }
         }
         update_outputs();
+    }
+}
+
+void Psc::latch_buffered_ocr() noexcept {
+    // AT90PWM316 PCNFn bit 5 = PLOCKn: hold buffered OCR updates until cleared
+    if (ocr_buf_dirty_ && (pconf_ & 0x20U) == 0U) {
+        ocrsa_ = ocrsa_buf_;
+        ocrra_ = ocrra_buf_;
+        ocrsb_ = ocrsb_buf_;
+        ocrrb_ = ocrrb_buf_;
+        ocr_buf_dirty_ = false;
     }
 }
 
