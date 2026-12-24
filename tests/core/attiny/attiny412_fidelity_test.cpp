@@ -241,7 +241,7 @@ TEST_CASE("tinyAVR 2-series ADC0 — 12-bit SAMPLE, 32-bit RESULT accumulation, 
     CHECK(sample_pga >= 1628U);
     CHECK(sample_pga <= 1648U);
 
-    // 4. Differential mode (COMMAND.DIFF = 0x80): AIN1 (2.0 V) - AIN2 (0.75 V) = 1.25 V -> 1024
+    // 4. Signed 12-bit differential mode (COMMAND.DIFF = 0x80): AIN1 (2.0 V) - AIN2 (0.75 V) = 1.25 V -> 512
     m->analog_signal_bank().set_voltage(1, 2.0);
     m->analog_signal_bank().set_voltage(2, 0.75);
     bus.write_data(0x60BU, 0x00U); // PGA off
@@ -250,8 +250,8 @@ TEST_CASE("tinyAVR 2-series ADC0 — 12-bit SAMPLE, 32-bit RESULT accumulation, 
     bus.tick_peripherals(2000);
     const u16 sample_diff = static_cast<u16>(bus.read_data(0x614U)) |
                             (static_cast<u16>(bus.read_data(0x615U)) << 8U);
-    CHECK(sample_diff >= 1018U);
-    CHECK(sample_diff <= 1030U);
+    CHECK(sample_diff >= 506U);
+    CHECK(sample_diff <= 518U);
 }
 
 TEST_CASE("tinyAVR 2-series header fixes: SP, PORT, USART, CCL, and ADC0 STATUS") {
@@ -294,4 +294,63 @@ TEST_CASE("tinyAVR 2-series header fixes: SP, PORT, USART, CCL, and ADC0 STATUS"
     // ATtiny1627 (24-pin): LUT3 defaults to PC4
     CHECK(attiny1627.ccl.luts[3].output_pin_address == 0x444U);
     CHECK(attiny1627.ccl.luts[3].output_bit_index == 4U);
+}
+
+TEST_CASE("ATtiny1626 ADC0 tinyAVR 2-series bitfields match ATDF") {
+    auto m = Machine::create("attiny1626");
+    REQUIRE(m != nullptr);
+    auto& bus = m->memory_bus();
+    m->analog_signal_bank().set_voltage(1, 1.024);
+    m->analog_signal_bank().set_voltage(2, 2.274);
+
+    // Enable ADC0, CTRLB.PRESC = 0x00 (DIV2), CTRLC.REFSEL = 0x05 (2.048 V)
+    bus.write_data(0x600U, 0x01U); // CTRLA: ENABLE
+    bus.write_data(0x601U, 0x00U); // CTRLB: PRESC = DIV2
+    bus.write_data(0x602U, 0x05U); // CTRLC: REFSEL = 2.048 V
+    bus.write_data(0x608U, 0x04U); // CTRLE: SAMPDUR = 4
+    bus.write_data(0x60CU, 0x01U); // MUXPOS: AIN1
+
+    // 1. REFSEL 2.048 V: 1.024 V -> 2048 (mid-scale 12-bit)
+    bus.write_data(0x605U, 0x3FU); // clear INTFLAGS
+    bus.write_data(0x60AU, 0x11U); // SINGLE_12BIT | IMMEDIATE
+    bus.tick_peripherals(200);
+    const u16 s_ref = static_cast<u16>(bus.read_data(0x614U)) |
+                      (static_cast<u16>(bus.read_data(0x615U)) << 8U);
+    CHECK(s_ref >= 2040U);
+    CHECK(s_ref <= 2056U);
+    // INTFLAGS: RESRDY (bit 0) and SAMPRDY (bit 1) set
+    const u8 flags = bus.read_data(0x605U);
+    CHECK((flags & 0x01U) != 0U);
+    CHECK((flags & 0x02U) != 0U);
+
+    // 2. CTRLD.WINCM = ABOVE (0x02), WINSRC = SAMPLE (bit 3) -> WCMP is bit 2 (0x04)
+    bus.write_data(0x605U, 0x3FU);
+    bus.write_data(0x61EU, 0xE8U); // WINHT = 1000 (0x03E8)
+    bus.write_data(0x61FU, 0x03U);
+    bus.write_data(0x603U, 0x0AU); // CTRLD: WINSRC=SAMPLE | WINCM=ABOVE
+    bus.write_data(0x60AU, 0x11U); // SINGLE_12BIT | IMMEDIATE
+    bus.tick_peripherals(200);
+    CHECK((bus.read_data(0x605U) & 0x04U) != 0U);
+
+    // 3. Negative signed differential: AIN1 (1.024) - AIN2 (2.274) = -1.25 V @ 5.0 V ref -> -512
+    bus.write_data(0x602U, 0x00U); // VDD = 5.0 V
+    bus.write_data(0x603U, 0x00U); // WINCM off
+    bus.write_data(0x605U, 0x3FU);
+    bus.write_data(0x60DU, 0x02U); // MUXNEG: AIN2
+    bus.write_data(0x60AU, 0x91U); // DIFF | SINGLE_12BIT | IMMEDIATE
+    bus.tick_peripherals(200);
+    const auto s_neg = static_cast<int16_t>(
+        static_cast<u16>(bus.read_data(0x614U)) |
+        (static_cast<u16>(bus.read_data(0x615U)) << 8U));
+    CHECK(s_neg <= -506);
+    CHECK(s_neg >= -518);
+
+    // 4. STATUS (0x606) ADCBUSY clears after conversion; MUXPOS_WRITE trigger works
+    bus.write_data(0x605U, 0x3FU);
+    bus.write_data(0x60AU, 0x12U); // SINGLE_12BIT | MUXPOS_WRITE (0x02)
+    bus.write_data(0x60CU, 0x01U); // trigger by writing MUXPOS
+    CHECK((bus.read_data(0x606U) & 0x01U) != 0U); // busy right after trigger
+    bus.tick_peripherals(200);
+    CHECK((bus.read_data(0x606U) & 0x01U) == 0U); // idle after completion
+    CHECK((bus.read_data(0x605U) & 0x01U) != 0U); // RESRDY set
 }
