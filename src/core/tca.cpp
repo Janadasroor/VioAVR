@@ -22,6 +22,16 @@ Tca::Tca(std::string name, const TcaDescriptor& desc)
             desc_.cmp1_address, static_cast<u16>(desc_.cmp1_address + 1),
             desc_.cmp2_address, static_cast<u16>(desc_.cmp2_address + 1)
         };
+        const auto add_pair = [&addrs](u16 base) {
+            if (base != 0U) {
+                addrs.push_back(base);
+                addrs.push_back(static_cast<u16>(base + 1U));
+            }
+        };
+        add_pair(desc_.perbuf_address);
+        add_pair(desc_.cmp0buf_address);
+        add_pair(desc_.cmp1buf_address);
+        add_pair(desc_.cmp2buf_address);
         std::sort(addrs.begin(), addrs.end());
         addrs.erase(std::unique(addrs.begin(), addrs.end()), addrs.end());
         
