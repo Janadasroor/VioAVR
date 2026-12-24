@@ -1,0 +1,70 @@
+name: simavr Differential Oracle
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'src/core/**'
+      - 'include/vioavr/core/**'
+      - 'tools/diff_oracle/**'
+      - '.github/workflows/simavr-diff.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'src/core/**'
+      - 'include/vioavr/core/**'
+      - 'tools/diff_oracle/**'
+      - '.github/workflows/simavr-diff.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CMAKE_BUILD_PARALLEL_LEVEL: 4
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+
+jobs:
+  diff-oracle:
+    name: ATmega328P Differential Check (VioAVR vs simavr)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Microchip DFP packs
+        uses: actions/cache@v4
+        with:
+          path: avr-pack/
+          key: dfp-linux-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-simavr-diff-${{ github.sha }}
+          restore-keys: ccache-simavr-diff-
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build ccache pkg-config libelf-dev \
+            gcc-avr avr-libc binutils-avr \
+            libsimavr-dev python3
+
+      - name: Configure & Build VioAVR
+        run: |
+          cmake --preset ci-release
+          cmake --build --preset ci-release --target vioavr_core
+
+      - name: Build & Run simavr Differential Oracle
+        run: |
+          g++ -std=c++20 -O2 -DUSE_SIMAVR \
+            -Iinclude \
+            $(pkg-config --cflags simavr) \
+            tools/diff_oracle/simavr_diff.cpp \
+            build/src/core/libvioavr_core.a \
+            $(pkg-config --libs simavr) \
+            -o build/simavr_diff
+          ./build/simavr_diff
