@@ -9,7 +9,7 @@ inline constexpr DeviceDescriptor atmega1608 {
     .sram_bytes = 2048U,
     .sram_start = 0x3800U,
     .eeprom_bytes = 256U,
-    .interrupt_vector_count = 39U,
+    .interrupt_vector_count = 36U,
     .interrupt_vector_size = 4U,
     .flash_page_size = 64U,
     .register_file_range = { 0x0000, 0x001F },
@@ -137,7 +137,7 @@ inline constexpr DeviceDescriptor atmega1608 {
             .clksel_address = 0x147U, .cnt_address = 0x148U, .per_address = 0x14AU,
             .cmp_address = 0x14CU, .pitctrla_address = 0x150U, .pitstatus_address = 0x151U,
             .pitintctrl_address = 0x152U, .pitintflags_address = 0x153U,
-            .ovf_vector_index = 7U, .pit_vector_index = 4U,
+            .ovf_vector_index = 3U, .pit_vector_index = 4U,
             .ovf_generator_id = 6U,
             .cmp_generator_id = 7U
         } }},
@@ -148,8 +148,8 @@ inline constexpr DeviceDescriptor atmega1608 {
             .users_address = 0x1A0U,
             .channel_count = 6U,
             .user_count = 24U,
-            .evout_user_start = 2U,
-            .evout_user_count = 2U,
+            .evout_user_start = 9U,
+            .evout_user_count = 6U,
         },
 
     .ccl = {
@@ -183,7 +183,7 @@ inline constexpr DeviceDescriptor atmega1608 {
                 .generator_id = 19U,
                 .output_pin_address = 0x4A0U, .output_bit_index = 3
             }, {0}, {0}, {0}, {0} },
-            .vector_index = 0U
+            .vector_index = 5U
         },
     .portmux = {
             .twispiroutea_address = 0x5E3U,
@@ -319,7 +319,7 @@ inline constexpr DeviceDescriptor atmega1608 {
             .intflags_address = 0x1004U,
             .addr_address = 0x1008U,
             .data_address = 0x1006U,
-            .vector_index = 0U
+            .vector_index = 30U
         } }},
     .cpu_int_count = 1U,
     .cpu_ints = {{ {
@@ -338,7 +338,7 @@ inline constexpr DeviceDescriptor atmega1608 {
     .spi8x_count = 1U,
     .spis8x = {{ {
             .ctrla_address = 0x8C0U, .ctrlb_address = 0x8C1U, .intctrl_address = 0x8C2U, .intflags_address = 0x8C3U, .data_address = 0x8C4U,
-            .vector_index = 12U,
+            .vector_index = 16U,
             .user_event_address = 0x0U,
             .index = 0U
         } }},

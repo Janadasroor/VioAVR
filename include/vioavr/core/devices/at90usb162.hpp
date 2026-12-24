@@ -102,7 +102,7 @@ inline constexpr DeviceDescriptor at90usb162 {
             .timer_index = 1U,
             .capture_vector_index = 14U,
             .compare_a_vector_index = 15U,
-            .compare_b_vector_index = 15U,
+            .compare_b_vector_index = 16U,
             .compare_c_vector_index = 17U,
             .overflow_vector_index = 18U,
             .ocra_pin_address = 0x0U, .ocra_pin_bit = 0U, .ocrb_pin_address = 0x0U, .ocrb_pin_bit = 0U, .ocrc_pin_address = 0x0U, .ocrc_pin_bit = 0U,

@@ -9,7 +9,7 @@ inline constexpr DeviceDescriptor atmega4809 {
     .sram_bytes = 6144U,
     .sram_start = 0x2800U,
     .eeprom_bytes = 256U,
-    .interrupt_vector_count = 43U,
+    .interrupt_vector_count = 40U,
     .interrupt_vector_size = 4U,
     .flash_page_size = 128U,
     .register_file_range = { 0x0000, 0x001F },
@@ -65,7 +65,6 @@ inline constexpr DeviceDescriptor atmega4809 {
             .sampctrl_address = 0x605U, .muxpos_address = 0x606U, .muxneg_address = 0x0U, .command_address = 0x608U, .evctrl_address = 0x609U,
             .intctrl_address = 0x60AU, .intflags_address = 0x60BU, .dbgctrl_address = 0x60CU, .calib_address = 0x616U, .temp_address = 0x60DU,
             .res_address = 0x610U, .winlt_address = 0x612U, .winht_address = 0x614U,
-            .status_address = 0x60DU,
             .res_ready_vector_index = 22U, .wcomp_vector_index = 23U,
             .user_event_address = 0x1A8U,
             .resrd_generator_id = 36U
@@ -145,7 +144,7 @@ inline constexpr DeviceDescriptor atmega4809 {
             .calib_address = 0x146U, .clksel_address = 0x147U, .cnt_address = 0x148U, .per_address = 0x14AU,
             .cmp_address = 0x14CU, .pitctrla_address = 0x150U, .pitstatus_address = 0x151U,
             .pitintctrl_address = 0x152U, .pitintflags_address = 0x153U,
-            .ovf_vector_index = 7U, .pit_vector_index = 4U,
+            .ovf_vector_index = 3U, .pit_vector_index = 4U,
             .ovf_generator_id = 6U,
             .cmp_generator_id = 7U
         } }},
@@ -156,8 +155,8 @@ inline constexpr DeviceDescriptor atmega4809 {
             .users_address = 0x1A0U,
             .channel_count = 8U,
             .user_count = 24U,
-            .evout_user_start = 2U,
-            .evout_user_count = 2U,
+            .evout_user_start = 9U,
+            .evout_user_count = 6U,
         },
 
     .ccl = {
@@ -191,7 +190,7 @@ inline constexpr DeviceDescriptor atmega4809 {
                 .generator_id = 19U,
                 .output_pin_address = 0x4A0U, .output_bit_index = 3
             }, {0}, {0}, {0}, {0} },
-            .vector_index = 0U
+            .vector_index = 5U
         },
     .portmux = {
             .twispiroutea_address = 0x5E3U,
@@ -338,7 +337,7 @@ inline constexpr DeviceDescriptor atmega4809 {
             .intflags_address = 0x1004U,
             .addr_address = 0x1008U,
             .data_address = 0x1006U,
-            .vector_index = 0U
+            .vector_index = 30U
         } }},
     .cpu_int_count = 1U,
     .cpu_ints = {{ {
@@ -357,7 +356,7 @@ inline constexpr DeviceDescriptor atmega4809 {
     .spi8x_count = 1U,
     .spis8x = {{ {
             .ctrla_address = 0x8C0U, .ctrlb_address = 0x8C1U, .intctrl_address = 0x8C2U, .intflags_address = 0x8C3U, .data_address = 0x8C4U,
-            .vector_index = 12U,
+            .vector_index = 16U,
             .user_event_address = 0x0U,
             .index = 0U
         } }},

@@ -83,14 +83,14 @@ inline constexpr DeviceDescriptor at90pwm3 {
                 },
         {
                     .acsr_address = 0x50U, .accon_address = 0xAEU, .didr_address = 0x0U,
-                    .vector_index = 7U,
+                    .vector_index = 8U,
                     .aip_pin_address = 0x29U, .aip_pin_bit = 2U, .aim_pin_address = 0x29U, .aim_pin_bit = 3U,
                     .acd_mask = 0x80U, .acbg_mask = 0x0, .aco_mask = 0x2U,
                     .acif_mask = 0x20U, .acie_mask = 0x40U, .acic_mask = 0x0, .acis_mask = 0x30U
                 },
         {
                     .acsr_address = 0x50U, .accon_address = 0xAFU, .didr_address = 0x0U,
-                    .vector_index = 7U,
+                    .vector_index = 9U,
                     .aip_pin_address = 0x23U, .aip_pin_bit = 4U, .aim_pin_address = 0x23U, .aim_pin_bit = 5U,
                     .acd_mask = 0x80U, .acbg_mask = 0x0, .aco_mask = 0x4U,
                     .acif_mask = 0x40U, .acie_mask = 0x40U, .acic_mask = 0x0, .acis_mask = 0x30U
@@ -126,7 +126,7 @@ inline constexpr DeviceDescriptor at90pwm3 {
             .tcnt_address = 0x84U, .ocra_address = 0x88U, .ocrb_address = 0x8AU, .ocrc_address = 0x0U, .icr_address = 0x86U, .tifr_address = 0x36U, .timsk_address = 0x6FU, .tccra_address = 0x80U, .tccrb_address = 0x81U, .tccrc_address = 0x82U,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .tccrc_reset = 0x0U,
             .timer_index = 1U,
-            .capture_vector_index = 3U,
+            .capture_vector_index = 11U,
             .compare_a_vector_index = 12U,
             .compare_b_vector_index = 13U,
             .compare_c_vector_index = 0U,

@@ -83,14 +83,14 @@ inline constexpr DeviceDescriptor at90pwm161 {
                 },
         {
                     .acsr_address = 0x20U, .accon_address = 0x7EU, .didr_address = 0x0U,
-                    .vector_index = 7U,
+                    .vector_index = 8U,
                     .aip_pin_address = 0x23U, .aip_pin_bit = 4U, .aim_pin_address = 0x23U, .aim_pin_bit = 5U,
                     .acd_mask = 0x80U, .acbg_mask = 0x0, .aco_mask = 0x4U,
                     .acif_mask = 0x40U, .acie_mask = 0x40U, .acic_mask = 0x0, .acis_mask = 0x30U
                 },
         {
                     .acsr_address = 0x20U, .accon_address = 0x7FU, .didr_address = 0x0U,
-                    .vector_index = 7U,
+                    .vector_index = 9U,
                     .aip_pin_address = 0x0U, .aip_pin_bit = 0U, .aim_pin_address = 0x0U, .aim_pin_bit = 0U,
                     .acd_mask = 0x80U, .acbg_mask = 0x0, .aco_mask = 0x8U,
                     .acif_mask = 0x80U, .acie_mask = 0x40U, .acic_mask = 0x0, .acis_mask = 0x30U
