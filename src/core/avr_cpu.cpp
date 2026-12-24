@@ -10,6 +10,7 @@
 #include "vioavr/core/timer10.hpp"
 #include "vioavr/core/cpu_int.hpp"
 #include "vioavr/core/clkctrl.hpp"
+#include "vioavr/core/nvm_ctrl.hpp"
 #include "vioavr/core/slpctrl.hpp"
 #include "vioavr/core/rstctrl.hpp"
 
@@ -49,8 +50,12 @@ AvrCpu::AvrCpu(MemoryBus& bus) noexcept
                 wdt8x_ = wdt8x;
             } else if (auto* clk = dynamic_cast<ClkCtrl*>(peripheral)) {
                 clk_ctrl_ = clk;
+                clk->set_ccp_check_callback([this]() noexcept { return cpu_control().is_ccp_unlocked(); });
             } else if (auto* xclk = dynamic_cast<XmegaClkCtrl*>(peripheral)) {
                 xmega_clk_ctrl_ = xclk;
+                xclk->set_ccp_check_callback([this]() noexcept { return cpu_control().is_ccp_unlocked(); });
+            } else if (auto* nvm = dynamic_cast<NvmCtrl*>(peripheral)) {
+                nvm->set_ccp_check_callback([this]() noexcept { return cpu_control().is_ccp_spm_unlocked(); });
             } else if (auto* slp = dynamic_cast<SlpCtrl*>(peripheral)) {
                 slp_ctrl_ = slp;
             } else if (auto* rst = dynamic_cast<RstCtrl*>(peripheral)) {

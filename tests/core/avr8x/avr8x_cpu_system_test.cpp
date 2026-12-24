@@ -31,11 +31,13 @@ TEST_CASE("AVR8X CPU System Control Integration Test")
         // Default frequency should be 3.333 MHz (20MHz / 6)
         CHECK(cpu.cycles_per_second() == 3'333'333U);
 
-        // Change prescaler to /1 (MCLKCTRLB = 0x00)
+        // Change prescaler to /1 (MCLKCTRLB = 0x00) with CCP unlock (IOREG = 0xD8)
+        bus.write_data(atmega4809.ccp_address, 0xD8U);
         bus.write_data(atmega4809.clkctrl.ctrlb_address, 0x00U);
         CHECK(cpu.cycles_per_second() == 20'000'000U);
 
-        // Change clock source to OSCULP32K (MCLKCTRLA = 0x01)
+        // Change clock source to OSCULP32K (MCLKCTRLA = 0x01) with CCP unlock
+        bus.write_data(atmega4809.ccp_address, 0xD8U);
         bus.write_data(atmega4809.clkctrl.ctrla_address, 0x01U);
         CHECK(cpu.cycles_per_second() == 32'768U);
     }

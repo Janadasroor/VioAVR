@@ -26,12 +26,12 @@ TEST_CASE("AVR8X NVMCTRL - Page Erase") {
     bus.write_data(FLASH_MAP + 1, 0xDE);
     bus.write_data(ADDR, 0x00);
     bus.write_data(ADDR + 1, 0x00);
-    bus.write_data(CTRLA, 0x01);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(CTRLA, 0x01);
     bus.tick_peripherals(70000);
     CHECK(bus.flash_words()[0] == 0xDEAD);
 
     // Erase via PAGEERASE
-    bus.write_data(CTRLA, 0x02);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(CTRLA, 0x02);
     CHECK((bus.read_data(STATUS) & 0x01) != 0);
     bus.tick_peripherals(70000);
     CHECK((bus.read_data(STATUS) & 0x01) == 0);
@@ -50,7 +50,7 @@ TEST_CASE("AVR8X NVMCTRL - Page Erase Write") {
     bus.write_data(ADDR, 0x00);
     bus.write_data(ADDR + 1, 0x00);
 
-    bus.write_data(CTRLA, 0x03);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(CTRLA, 0x03);
     CHECK((bus.read_data(STATUS) & 0x01) != 0);
     bus.tick_peripherals(70000);
     CHECK((bus.read_data(STATUS) & 0x01) == 0);
@@ -69,12 +69,12 @@ TEST_CASE("AVR8X NVMCTRL - Chip Erase") {
     bus.write_data(FLASH_MAP + 1, 0xDE);
     bus.write_data(ADDR, 0x00);
     bus.write_data(ADDR + 1, 0x00);
-    bus.write_data(CTRLA, 0x01);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(CTRLA, 0x01);
     bus.tick_peripherals(70000);
     CHECK(bus.flash_words()[0] == 0xDEAD);
 
     // Chip erase
-    bus.write_data(CTRLA, 0x05);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(CTRLA, 0x05);
     CHECK((bus.read_data(STATUS) & 0x01) != 0);
     bus.tick_peripherals(1700000);
     CHECK((bus.read_data(STATUS) & 0x01) == 0);
@@ -92,7 +92,7 @@ TEST_CASE("AVR8X NVMCTRL - Interrupt on Completion") {
     // Enable NVM ready interrupt
     bus.write_data(INTCTRL, 0x01);
 
-    bus.write_data(CTRLA, 0x02);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(CTRLA, 0x02);
     CHECK((bus.read_data(INTFLAGS) & 0x01) == 0);
 
     bus.tick_peripherals(70000);

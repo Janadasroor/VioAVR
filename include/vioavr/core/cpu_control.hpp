@@ -78,6 +78,7 @@ public:
     [[nodiscard]] SleepMode current_sleep_mode() const noexcept { return sleep_mode_; }
     [[nodiscard]] bool sleep_enabled() const noexcept { return sleep_enabled_; }
     [[nodiscard]] bool is_ccp_unlocked() const noexcept;
+    [[nodiscard]] bool is_ccp_spm_unlocked() const noexcept;
     void unlock_ccp(u8 signature) noexcept;
     void enter_sleep() noexcept { sleeping_ = true; }
     void exit_sleep() noexcept { sleeping_ = false; }

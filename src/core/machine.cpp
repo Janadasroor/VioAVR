@@ -244,6 +244,7 @@ void Machine::initialize_peripherals()
     // AVR8X ClkCtrl (MCLKCTRLA/MCLKCTRLB style)
     if (device_.clkctrl.ctrla_address != 0U && device_.tc_count == 0U) {
         auto p = std::make_unique<ClkCtrl>(device_.clkctrl, 20'000'000U);
+        p->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_unlocked(); });
         cpu_->set_clk_ctrl(p.get());
         bus_->attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
@@ -251,6 +252,7 @@ void Machine::initialize_peripherals()
     // XMEGA ClkCtrl (CLK.CTRL/PSCTRL/LOCK/RTCCTRL style at base 0x60)
     if (device_.tc_count > 0U) {
         auto p = std::make_unique<XmegaClkCtrl>(0x60U, 0x61U, 0x63U, 0x64U);
+        p->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_unlocked(); });
         cpu_->set_xmega_clk_ctrl(p.get());
         bus_->attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
@@ -604,6 +606,7 @@ void Machine::initialize_peripherals()
     for (u8 i = 0; i < device_.nvm_ctrl_count; ++i) {
         const auto& desc = device_.nvm_ctrls[i];
         auto nvm = std::make_unique<NvmCtrl>(desc);
+        nvm->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_spm_unlocked(); });
         nvm->set_bus(*bus_);
         if (i == 0) bus_->set_nvm_ctrl(nvm.get());
         bus_->attach_peripheral(*nvm);

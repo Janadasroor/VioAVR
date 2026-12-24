@@ -52,6 +52,7 @@ u8 NvmCtrl::read(u16 address) noexcept {
 
 void NvmCtrl::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
+        if (ccp_check_ && !ccp_check_()) return; // CCP=SPM (0x9D) required
         ctrla_ = value & 0x7FU; // Only CMD bits are writable in CTRLA for now
         if (ctrla_ != 0) {
             // Family-aware busy model (see NvmFamily in device.hpp).

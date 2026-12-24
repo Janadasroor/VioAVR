@@ -467,7 +467,7 @@ TEST_CASE("Regression: AVR-Ex EEPER erases only buffered bytes of one page")
         bus.write_data(kMapped + 1U, l1);
         bus.write_data(kMapped + 2U, l2);
         bus.write_data(kMapped + 3U, l3);
-        bus.write_data(kCtrla, 0x14U); // EEPW
+        bus.write_data(0x0034U, 0x9DU); bus.write_data(kCtrla, 0x14U); // EEPW
         bus.tick_peripherals(65000U);
     };
 
@@ -477,7 +477,7 @@ TEST_CASE("Regression: AVR-Ex EEPER erases only buffered bytes of one page")
 
     // Load only byte 1 in the page buffer, then EEPER.
     bus.write_data(kMapped + 1U, 0xFFU);
-    bus.write_data(kCtrla, 0x17U); // EEPER
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(kCtrla, 0x17U); // EEPER
     bus.tick_peripherals(65000U);
 
     CHECK(bus.read_data(kMapped + 1U) == 0xFFU); // erased
@@ -486,7 +486,7 @@ TEST_CASE("Regression: AVR-Ex EEPER erases only buffered bytes of one page")
     CHECK(bus.read_data(kMapped + 3U) == 0x44U); // untouched
 
     // EECHER still wipes the whole array.
-    bus.write_data(kCtrla, 0x30U); // EECHER
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(kCtrla, 0x30U); // EECHER
     bus.tick_peripherals(1600000U);
     CHECK(bus.read_data(kMapped + 0U) == 0xFFU);
     CHECK(bus.read_data(kMapped + 3U) == 0xFFU);
@@ -507,19 +507,19 @@ TEST_CASE("Regression: AVR-Dx EEBER/EEMBERn erase only the addressed bytes")
     CHECK(bus.nvm_ctrl()->family() == NvmFamily::Dx);
 
     bus.write_data(kMapped + 0U, 0x11U);
-    bus.write_data(kCtrla, 0x12U); bus.tick_peripherals(65000U); // EEWR: 1 byte
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(kCtrla, 0x12U); bus.tick_peripherals(65000U); // EEWR: 1 byte
     bus.write_data(kMapped + 1U, 0x22U);
-    bus.write_data(kCtrla, 0x12U); bus.tick_peripherals(65000U);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(kCtrla, 0x12U); bus.tick_peripherals(65000U);
     bus.write_data(kMapped + 2U, 0x33U);
-    bus.write_data(kCtrla, 0x12U); bus.tick_peripherals(65000U);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(kCtrla, 0x12U); bus.tick_peripherals(65000U);
     bus.write_data(kMapped + 3U, 0x44U);
-    bus.write_data(kCtrla, 0x12U); bus.tick_peripherals(65000U);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(kCtrla, 0x12U); bus.tick_peripherals(65000U);
     CHECK(bus.read_data(kMapped + 0U) == 0x11U);
     CHECK(bus.read_data(kMapped + 2U) == 0x33U);
 
     // EEBER at ADDR = mapped+2 erases that byte only.
     bus.write_data(kMapped + 2U, 0x33U); // refresh buffer + set ADDR
-    bus.write_data(kCtrla, 0x18U);       // EEBER
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(kCtrla, 0x18U);       // EEBER
     bus.tick_peripherals(65000U);
     CHECK(bus.read_data(kMapped + 2U) == 0xFFU);
     CHECK(bus.read_data(kMapped + 0U) == 0x11U);
@@ -527,7 +527,7 @@ TEST_CASE("Regression: AVR-Dx EEBER/EEMBERn erase only the addressed bytes")
 
     // EEMBER4 at ADDR = mapped+0 erases bytes 0..3.
     bus.write_data(kMapped + 0U, 0x11U);
-    bus.write_data(kCtrla, 0x1AU); // EEMBER4
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(kCtrla, 0x1AU); // EEMBER4
     bus.tick_peripherals(65000U);
     CHECK(bus.read_data(kMapped + 0U) == 0xFFU);
     CHECK(bus.read_data(kMapped + 3U) == 0xFFU);
@@ -1645,7 +1645,7 @@ TEST_CASE("Regression: NVMCTRL Dx commands use Dx busy model")
 
     // CTRLA=0x1000, STATUS=0x1002 (bit0 FLBUSY, bit1 EEBUSY).
     // FLPER (0x08): flash busy ~4ms, not EE busy.
-    bus.write_data(0x1000U, 0x08U);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(0x1000U, 0x08U);
     CHECK((bus.read_data(0x1002U) & 0x01U) != 0U);
     CHECK((bus.read_data(0x1002U) & 0x02U) == 0U);
     bus.tick_peripherals(1000U);
@@ -1654,14 +1654,14 @@ TEST_CASE("Regression: NVMCTRL Dx commands use Dx busy model")
     CHECK((bus.read_data(0x1002U) & 0x03U) == 0U);
 
     // EEWR (0x12): EE busy only.
-    bus.write_data(0x1000U, 0x12U);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(0x1000U, 0x12U);
     CHECK((bus.read_data(0x1002U) & 0x02U) != 0U);
     CHECK((bus.read_data(0x1002U) & 0x01U) == 0U);
     bus.tick_peripherals(65000U);
     CHECK((bus.read_data(0x1002U) & 0x03U) == 0U);
 
     // NOOP (0x01, was misclassified as 4ms PAGEWRITE): clears immediately.
-    bus.write_data(0x1000U, 0x01U);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(0x1000U, 0x01U);
     bus.tick_peripherals(10U);
     CHECK((bus.read_data(0x1002U) & 0x03U) == 0U);
 }
@@ -2004,8 +2004,10 @@ TEST_CASE("Regression: AVRxt wake latency is 6 + oscillator start-up")
     CHECK(cpu.get_sleep_wake_latency() == 2U);
     bus.write_data(slpctrla, 0x05U); // SEN + Power-down, OSC20M default
     CHECK(cpu.get_sleep_wake_latency() == 8U);
+    bus.write_data(avr128db32.ccp_address, 0xD8U);
     bus.write_data(mclkctrla, 0x03U); // EXTCLK: 2-cycle start-up
     CHECK(cpu.get_sleep_wake_latency() == 4U);
+    bus.write_data(avr128db32.ccp_address, 0xD8U);
     bus.write_data(mclkctrla, 0x02U); // XOSC32K, CSUT reset = 1K
     CHECK(cpu.get_sleep_wake_latency() == 1026U);
 }
@@ -2091,7 +2093,7 @@ TEST_CASE("Regression: NVMCTRL EEPROM write does not stall the CPU")
         .entry_word = 0U
     });
 
-    machine.bus().write_data(0x1000U, 0x12U); // EEWR
+    machine.bus().write_data(0x0034U, 0x9DU); machine.bus().write_data(0x1000U, 0x12U); // EEWR
     for (int i = 0; i < 20; ++i) machine.step();
     CHECK(machine.cpu().program_counter() == 20U); // advanced, not stalled
     CHECK((machine.bus().read_data(0x1002U) & 0x02U) != 0U); // EEBUSY: still in flight
