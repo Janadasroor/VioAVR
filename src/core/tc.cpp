@@ -194,7 +194,6 @@ void Tc::perform_tick() noexcept {
 
 void Tc::handle_matches(u16 prev_cnt) noexcept {
     auto check_match = [&](u16 cmp, u8 flag, u8 wo_idx, u8 pol_bit) {
-        if (cmp == 0) return;
         if (cnt_ == cmp || (just_hit_top_ && prev_cnt == cmp)) {
             intflags_ |= flag;
             if (is_single_slope_pwm()) wo_states_[wo_idx] = !(ctrlc_ & pol_bit);
@@ -581,28 +580,28 @@ void Tc::write(u16 address, u8 value) noexcept {
     else if (address == desc_.ctrlgset_address) ctrlg_ |= value;
     else if (address == desc_.intflags_address) intflags_ &= ~value;
     else if (address == desc_.temp_address) temp_ = value;
-    else if (address == desc_.cnt_address) { cnt_ = (cnt_ & 0xFF00) | value; }
-    else if (address == desc_.cnt_address + 1) { cnt_ = (static_cast<u16>(value) << 8) | (cnt_ & 0xFF); }
-    else if (address == desc_.period_address) { per_ = (per_ & 0xFF00) | value; }
-    else if (address == desc_.period_address + 1) { per_ = (static_cast<u16>(value) << 8) | (per_ & 0xFF); }
-    else if (address == desc_.cca_address) { cca_ = (cca_ & 0xFF00) | value; }
-    else if (address == desc_.cca_address + 1) { cca_ = (static_cast<u16>(value) << 8) | (cca_ & 0xFF); }
-    else if (address == desc_.ccb_address) { ccb_ = (ccb_ & 0xFF00) | value; }
-    else if (address == desc_.ccb_address + 1) { ccb_ = (static_cast<u16>(value) << 8) | (ccb_ & 0xFF); }
-    else if (desc_.ccc_address && address == desc_.ccc_address) { ccc_ = (ccc_ & 0xFF00) | value; }
-    else if (desc_.ccc_address && address == desc_.ccc_address + 1) { ccc_ = (static_cast<u16>(value) << 8) | (ccc_ & 0xFF); }
-    else if (desc_.ccd_address && address == desc_.ccd_address) { ccd_ = (ccd_ & 0xFF00) | value; }
-    else if (desc_.ccd_address && address == desc_.ccd_address + 1) { ccd_ = (static_cast<u16>(value) << 8) | (ccd_ & 0xFF); }
-    else if (address == desc_.perbuf_address) { per_buf_ = (per_buf_ & 0xFF00) | value; }
-    else if (address == desc_.perbuf_address + 1) { per_buf_ = (static_cast<u16>(value) << 8) | (per_buf_ & 0xFF); per_buf_valid_ = true; ctrlf_ |= 0x10; }
-    else if (address == desc_.ccabuf_address) { cca_buf_ = (cca_buf_ & 0xFF00) | value; }
-    else if (address == desc_.ccabuf_address + 1) { cca_buf_ = (static_cast<u16>(value) << 8) | (cca_buf_ & 0xFF); cca_buf_valid_ = true; ctrlf_ |= 0x01; }
-    else if (address == desc_.ccbbuf_address) { ccb_buf_ = (ccb_buf_ & 0xFF00) | value; }
-    else if (address == desc_.ccbbuf_address + 1) { ccb_buf_ = (static_cast<u16>(value) << 8) | (ccb_buf_ & 0xFF); ccb_buf_valid_ = true; ctrlf_ |= 0x02; }
-    else if (desc_.cccbuf_address && address == desc_.cccbuf_address) { ccc_buf_ = (ccc_buf_ & 0xFF00) | value; }
-    else if (desc_.cccbuf_address && address == desc_.cccbuf_address + 1) { ccc_buf_ = (static_cast<u16>(value) << 8) | (ccc_buf_ & 0xFF); ccc_buf_valid_ = true; ctrlf_ |= 0x04; }
-    else if (desc_.ccdbuf_address && address == desc_.ccdbuf_address) { ccd_buf_ = (ccd_buf_ & 0xFF00) | value; }
-    else if (desc_.ccdbuf_address && address == desc_.ccdbuf_address + 1) { ccd_buf_ = (static_cast<u16>(value) << 8) | (ccd_buf_ & 0xFF); ccd_buf_valid_ = true; ctrlf_ |= 0x08; }
+    else if (address == desc_.cnt_address) { temp_ = value; }
+    else if (address == desc_.cnt_address + 1) { cnt_ = (static_cast<u16>(value) << 8) | temp_; }
+    else if (address == desc_.period_address) { temp_ = value; }
+    else if (address == desc_.period_address + 1) { per_ = (static_cast<u16>(value) << 8) | temp_; }
+    else if (address == desc_.cca_address) { temp_ = value; }
+    else if (address == desc_.cca_address + 1) { cca_ = (static_cast<u16>(value) << 8) | temp_; }
+    else if (address == desc_.ccb_address) { temp_ = value; }
+    else if (address == desc_.ccb_address + 1) { ccb_ = (static_cast<u16>(value) << 8) | temp_; }
+    else if (desc_.ccc_address && address == desc_.ccc_address) { temp_ = value; }
+    else if (desc_.ccc_address && address == desc_.ccc_address + 1) { ccc_ = (static_cast<u16>(value) << 8) | temp_; }
+    else if (desc_.ccd_address && address == desc_.ccd_address) { temp_ = value; }
+    else if (desc_.ccd_address && address == desc_.ccd_address + 1) { ccd_ = (static_cast<u16>(value) << 8) | temp_; }
+    else if (address == desc_.perbuf_address) { temp_ = value; }
+    else if (address == desc_.perbuf_address + 1) { per_buf_ = (static_cast<u16>(value) << 8) | temp_; per_buf_valid_ = true; ctrlf_ |= 0x10; }
+    else if (address == desc_.ccabuf_address) { temp_ = value; }
+    else if (address == desc_.ccabuf_address + 1) { cca_buf_ = (static_cast<u16>(value) << 8) | temp_; cca_buf_valid_ = true; ctrlf_ |= 0x01; }
+    else if (address == desc_.ccbbuf_address) { temp_ = value; }
+    else if (address == desc_.ccbbuf_address + 1) { ccb_buf_ = (static_cast<u16>(value) << 8) | temp_; ccb_buf_valid_ = true; ctrlf_ |= 0x02; }
+    else if (desc_.cccbuf_address && address == desc_.cccbuf_address) { temp_ = value; }
+    else if (desc_.cccbuf_address && address == desc_.cccbuf_address + 1) { ccc_buf_ = (static_cast<u16>(value) << 8) | temp_; ccc_buf_valid_ = true; ctrlf_ |= 0x04; }
+    else if (desc_.ccdbuf_address && address == desc_.ccdbuf_address) { temp_ = value; }
+    else if (desc_.ccdbuf_address && address == desc_.ccdbuf_address + 1) { ccd_buf_ = (static_cast<u16>(value) << 8) | temp_; ccd_buf_valid_ = true; ctrlf_ |= 0x08; }
 }
 
 } // namespace vioavr::core

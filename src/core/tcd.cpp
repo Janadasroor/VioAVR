@@ -302,11 +302,11 @@ void Tcd::run_counter(u64 cycles) noexcept {
         u8 wgmode = ctrlb_ & 0x03;
         if (wgmode == WGMODE_ONERAMP) {
             counter_++;
-            if (cmpaset_ > 0 && counter_ == cmpaset_) {
+            if (counter_ == cmpaset_) {
                 intflags_ |= INT_TRIGA;
                 update_interrupt_pending();
             }
-            if (cmpbset_ > 0 && counter_ == cmpbset_) {
+            if (counter_ == cmpbset_) {
                 intflags_ |= INT_TRIGB;
                 update_interrupt_pending();
             }
@@ -319,7 +319,7 @@ void Tcd::run_counter(u64 cycles) noexcept {
             // Two ramps: 0->CMPACLR (WOA), 0->CMPBCLR (WOB); OVF at cycle end.
             counter_++;
             if (ramp_ == 0U) {
-                if (cmpaset_ > 0 && counter_ == cmpaset_) {
+                if (counter_ == cmpaset_) {
                     intflags_ |= INT_TRIGA;
                     update_interrupt_pending();
                 }
@@ -328,7 +328,7 @@ void Tcd::run_counter(u64 cycles) noexcept {
                     ramp_ = 1U;
                 }
             } else {
-                if (cmpbset_ > 0 && counter_ == cmpbset_) {
+                if (counter_ == cmpbset_) {
                     intflags_ |= INT_TRIGB;
                     update_interrupt_pending();
                 }

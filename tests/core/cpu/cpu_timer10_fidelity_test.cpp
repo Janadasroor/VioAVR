@@ -40,9 +40,15 @@ TEST_CASE("Timer10 High-Speed PLL Clock Fidelity")
     timer4.tick(10);
     CHECK(timer4.read(atmega32u4.timers10[0].tcnt_address) == 10);
 
-    // 3. Enable Timer4 high-speed PLL clock via PLLFRQ (0x52) PLLTM=10 (64 MHz / 4x).
+    // 3. PLLFRQ (0x52) PLLTM=10 (64 MHz / 4x) with PLLE=0 must stay at 1x.
     bus.write_data(atmega32u4.timers10[0].pllfrq_address, 0x20);
     CHECK(timer4.read(atmega32u4.timers10[0].pllfrq_address) == 0x20);
+    bus.write_data(atmega32u4.timers10[0].tcnt_address, 0);
+    timer4.tick(10);
+    CHECK(timer4.read(atmega32u4.timers10[0].tcnt_address) == 10);
+
+    // 4. Enable PLL (PLLCSR.PLLE = bit 1) so PLLTM=10 clocks Timer4 at 4x.
+    bus.write_data(atmega32u4.timers10[0].pllcsr_address, 0x02);
     bus.write_data(atmega32u4.timers10[0].tcnt_address, 0);
     timer4.tick(10);
     CHECK(timer4.read(atmega32u4.timers10[0].tcnt_address) == 40);

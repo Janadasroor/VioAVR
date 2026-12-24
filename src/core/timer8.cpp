@@ -108,8 +108,11 @@ void Timer8::tick(const u64 elapsed_cycles) noexcept
     if (is_async) {
         if (!(assr_ & desc_.exclk_mask)) {
             tosc_accumulator_ += elapsed_cycles;
-            const u64 tosc_ticks = tosc_accumulator_ / 488;
-            tosc_accumulator_ %= 488;
+            const u64 tosc_div = (bus_ && bus_->device().cpu_frequency_hz >= 32768U)
+                ? (bus_->device().cpu_frequency_hz / 32768U)
+                : 488ULL;
+            const u64 tosc_ticks = tosc_accumulator_ / tosc_div;
+            tosc_accumulator_ %= tosc_div;
             if (tosc_ticks > 0) {
                 tick_async(tosc_ticks);
             }
@@ -383,16 +386,10 @@ void Timer8::perform_tick() noexcept
         }
     }
 
-    // 3. Sample matches (use pre-update value for phase-correct at TOP to catch CMP==TOP)
+    // 3. Sample matches (single match per ramp crossing to avoid PC-PWM double match)
     if (is_phase_correct) {
-        if (desc_.ocra_address != 0U) {
-            if (prev_tcnt == ocra_) handle_compare_match_a();
-            else if (tcnt_ == ocra_) handle_compare_match_a();
-        }
-        if (desc_.ocrb_address != 0U) {
-            if (prev_tcnt == ocrb_) handle_compare_match_b();
-            else if (tcnt_ == ocrb_) handle_compare_match_b();
-        }
+        if (desc_.ocra_address != 0U && tcnt_ == ocra_) handle_compare_match_a();
+        if (desc_.ocrb_address != 0U && tcnt_ == ocrb_) handle_compare_match_b();
     } else {
         if (desc_.ocra_address != 0U && tcnt_ == ocra_) handle_compare_match_a();
         if (desc_.ocrb_address != 0U && tcnt_ == ocrb_) handle_compare_match_b();

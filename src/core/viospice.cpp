@@ -275,6 +275,14 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
                 }
             }
         }
+        if (desc16.ocrd_pin_address != 0) {
+            for (auto* port : ports_) {
+                if (port->port_address() == desc16.ocrd_pin_address || port->pin_address() == desc16.ocrd_pin_address) {
+                    timer->connect_compare_output_d(*port, desc16.ocrd_pin_bit);
+                    break;
+                }
+            }
+        }
         if (desc16.icp_pin_address != 0) {
             for (auto* port : ports_) {
                 if (port->port_address() == desc16.icp_pin_address || port->pin_address() == desc16.icp_pin_address) {

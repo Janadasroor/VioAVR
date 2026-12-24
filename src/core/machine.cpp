@@ -914,6 +914,9 @@ void Machine::wire_peripherals()
                     if (auto* port = resolve_port(desc.ocrc_pin_address)) {
                         t16->connect_compare_output_c(*port, desc.ocrc_pin_bit);
                     }
+                    if (auto* port = resolve_port(desc.ocrd_pin_address)) {
+                        t16->connect_compare_output_d(*port, desc.ocrd_pin_bit);
+                    }
                     if (auto* port = resolve_port(desc.icp_pin_address)) {
                         t16->connect_input_capture(*port, desc.icp_pin_bit);
                     }
