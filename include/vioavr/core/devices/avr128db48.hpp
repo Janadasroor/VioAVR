@@ -26,7 +26,7 @@ inline constexpr DeviceDescriptor avr128db48 {
     .sreg_address = 0x3FU,
     .rampz_address = 0x3BU,
     .ccp_address = 0x34U,
-    .cpu_frequency_hz = 16'000'000U,
+    .cpu_frequency_hz = 4'000'000U,
 
     .adc8x_count = 1U,
     .adcs8x = {{

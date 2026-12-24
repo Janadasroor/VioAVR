@@ -25,7 +25,7 @@ inline constexpr DeviceDescriptor avr64dd32 {
     .sph_address = 0x3EU,
     .sreg_address = 0x3FU,
     .ccp_address = 0x34U,
-    .cpu_frequency_hz = 16'000'000U,
+    .cpu_frequency_hz = 4'000'000U,
 
     .adc8x_count = 1U,
     .adcs8x = {{
@@ -195,7 +195,14 @@ inline constexpr DeviceDescriptor avr64dd32 {
     }},
 
     .evsys = {
-    },
+            .strobe_address = 0x200U,
+            .channels_address = 0x210U,
+            .users_address = 0x220U,
+            .channel_count = 6U,
+            .user_count = 25U,
+            .evout_user_start = 9U,
+            .evout_user_count = 4U,
+        },
 
     .ccl = {
         .ctrla_address = 0x1C0U,
