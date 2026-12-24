@@ -224,6 +224,16 @@ public:
     
     void set_lockbit(u8 value) noexcept { lockbit_ = value; }
     [[nodiscard]] u8 lockbit() const noexcept { return lockbit_; }
+    void set_fuse(size_t index, u8 value) noexcept { if (index < fuses_.size()) fuses_[index] = value; }
+    [[nodiscard]] u8 fuse(size_t index) const noexcept { return index < fuses_.size() ? fuses_[index] : 0xFFU; }
+    /// Returns true if EESAVE fuse preserves EEPROM across chip erase.
+    /// AVR8X: FUSE.SYSCFG0 (offset 5) bit 0, active-high.
+    /// Classic AVR: HFUSE (index 1) bit 3, active-low.
+    [[nodiscard]] bool eesave_enabled() const noexcept {
+        return device_.mapped_fuses.size > 0
+            ? (fuses_[5] & 0x01U) != 0U
+            : (fuses_[1] & 0x08U) == 0U;
+    }
     
     void execute_nvm_command(u8 command, u32 address, u16 data) noexcept;
     // NVM family: from the attached NVMCTRL descriptor (generated from the

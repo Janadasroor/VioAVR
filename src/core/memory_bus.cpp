@@ -870,9 +870,9 @@ void MemoryBus::perform_deferred_nvm_dx_ex(u8 command) noexcept {
         case 0x1F: // Ex EEPBCLR
             std::ranges::fill(eeprom_page_buffer_, 0xFFU);
             break;
-        case 0x20: // CHER: erase flash + EEPROM (+ user row like mega path)
+        case 0x20: // CHER: erase flash + EEPROM (unless EESAVE preserves EEPROM)
             erase_flash_pages(0U, static_cast<u32>(flash_.size()) / device_.flash_page_size + 1U);
-            erase_eeprom_all();
+            if (!eesave_enabled()) erase_eeprom_all();
             break;
         case 0x01: // NOOP
         case 0x00: // NONE/NOCMD
@@ -917,7 +917,7 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
                 if (device_.mapped_user_signatures.size > 0) {
                     std::ranges::fill(user_row_, 0xFFU);
                 }
-                if (eeprom_) {
+                if (eeprom_ && !eesave_enabled()) {
                     eeprom_->erase_all();
                 }
                 break;
