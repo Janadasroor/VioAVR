@@ -238,6 +238,7 @@ void Machine::initialize_peripherals()
     }
     if (device_.bod.ctrla_address != 0U) {
         auto p = std::make_unique<BodCtrl>(device_.bod);
+        p->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_unlocked(); });
         bus_->attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }

@@ -62,7 +62,7 @@ private:
     // The settle_counter_ mechanism exists but is disabled — see tick().
     static constexpr u64 PROPAGATION_DELAY = 0;
 
-    bool is_enabled() const noexcept { return (ctrla_ & (0x01U | 0x80U)); }
+    bool is_enabled() const noexcept { return (ctrla_ & 0x01U) != 0U; }
     void update_interrupt_state() noexcept;
     void evaluate() noexcept;
 

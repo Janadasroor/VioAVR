@@ -20,7 +20,7 @@ public:
     [[nodiscard]] std::span<const AddressRange> mapped_ranges() const noexcept override;
 
     [[nodiscard]] bool is_lvl1_vector(u8 vector_index) const noexcept {
-        return vector_index >= lvl1vec_ && lvl1vec_ < 255U;
+        return lvl1vec_ != 0U && vector_index == lvl1vec_;
     }
 
     [[nodiscard]] u8 highest_priority_vector() const noexcept {
@@ -60,7 +60,7 @@ private:
     u8 ctrla_{0};
     u8 status_{0};
     u8 lvl0pri_{0};
-    u8 lvl1vec_{0xFF}; // Default to 0xFF (disabled)
+    u8 lvl1vec_{0x00}; // Default to 0x00 (disabled)
     u8 last_ack_vector_{0};
     std::array<AddressRange, 1> ranges_{};
 };

@@ -141,10 +141,10 @@ TEST_CASE("VRef — ADC0 reference selection (CTRLA bits [6:4])")
     const Case cases[] = {
         {0x00U, 0.55}, // 0.55V
         {0x01U, 1.1 }, // 1.1V   → bits[6:4]=001 → CTRLA = 0x10
-        {0x02U, 1.5 }, // 1.5V
-        {0x03U, 2.5 }, // 2.5V
-        {0x04U, 4.3 }, // 4.3V
-        {0x05U, vdd }, // VDD
+        {0x02U, 2.5 }, // 2.5V
+        {0x03U, 4.34}, // 4.34V
+        {0x04U, 1.5 }, // 1.5V
+        {0x07U, vdd }, // AVDD
     };
 
     for (const auto& c : cases) {
@@ -165,10 +165,10 @@ TEST_CASE("VRef — AC0 reference selection (CTRLA bits [2:0])")
     const Case cases[] = {
         {0x00U, 0.55},
         {0x01U, 1.1 },
-        {0x02U, 1.5 },
-        {0x03U, 2.5 },
-        {0x04U, 4.3 },
-        {0x05U, vdd },
+        {0x02U, 2.5 },
+        {0x03U, 4.34},
+        {0x04U, 1.5 },
+        {0x07U, vdd },
     };
 
     for (const auto& c : cases) {

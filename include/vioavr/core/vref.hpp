@@ -21,7 +21,7 @@ public:
 
     /// Reference select encoding → voltage in V (ATmega4809 Table 22-3)
     static constexpr double ref_voltages[8] = {
-        0.55, 1.1, 1.5, 2.5, 4.3, 5.0/*VDD*/, 5.0, 5.0
+        0.55, 1.1, 2.5, 4.34, 1.5, 5.0/*reserved*/, 5.0/*reserved*/, 5.0/*AVDD*/
     };
 
     explicit VRef(const VrefDescriptor& desc) noexcept : desc_(desc) {
@@ -59,14 +59,14 @@ public:
     /// Returns the configured ADC0 reference voltage in Volts.
     [[nodiscard]] double adc0_reference_voltage(double vdd = 5.0) const noexcept {
         u8 sel = (ctrla_ & ADC0REFSEL_MASK) >> 4U;
-        if (sel == 5U) return vdd;  // VDD
+        if (sel == 0x07U) return vdd;  // AVDD
         return (sel < 8U) ? ref_voltages[sel] : vdd;
     }
 
     /// Returns the configured AC0 reference voltage in Volts.
     [[nodiscard]] double ac0_reference_voltage(double vdd = 5.0) const noexcept {
         u8 sel = ctrla_ & AC0REFSEL_MASK;
-        if (sel == 5U) return vdd;
+        if (sel == 0x07U) return vdd;  // AVDD
         return (sel < 8U) ? ref_voltages[sel] : vdd;
     }
 

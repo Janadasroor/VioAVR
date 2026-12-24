@@ -63,7 +63,7 @@ TEST_CASE("WDT8X — STATUS EWIF write-1-to-clear") {
     CHECK((bus.read_data(STATUS) & 0x01) == 0);
 }
 
-TEST_CASE("WDT8X — WDR when disabled starts WDT") {
+TEST_CASE("WDT8X — WDR when PERIOD=0 is a no-op") {
     Machine machine{atmega4809};
     auto& bus = machine.bus();
     machine.reset();
@@ -80,7 +80,7 @@ TEST_CASE("WDT8X — WDR when disabled starts WDT") {
 
     wdt->reset_timer();
     wdt->tick(128001);
-    CHECK((rst->reset_flags() & 0x08) != 0);
+    CHECK((rst->reset_flags() & 0x08) == 0);
 }
 
 TEST_CASE("WDT8X — Period 2 (16ms) timing") {

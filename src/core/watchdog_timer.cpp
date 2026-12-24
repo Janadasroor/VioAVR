@@ -53,6 +53,8 @@ void WatchdogTimer::reset() noexcept
 {
     wdtcsr_ = 0U;
     cycles_left_ = 0U;
+    timed_sequence_active_ = false;
+    timed_sequence_cycles_left_ = 0;
     interrupt_pending_ = false;
 }
 
@@ -88,7 +90,7 @@ void WatchdogTimer::write(const u16 address, const u8 value) noexcept
         // Timed sequence start: WDCE and WDE must be set to 1
         if ((value & kWdce) != 0U && (value & desc_.wde_mask) != 0U) {
             timed_sequence_active_ = true;
-            timed_sequence_cycles_left_ = 16; // 4 cycles in silicon, but we use a larger buffer for simulation stability
+            timed_sequence_cycles_left_ = 4; // 4-cycle timed change window per AVR datasheet
             wdtcsr_ |= kWdce;
             return;
         }
