@@ -75,7 +75,7 @@ inline constexpr DeviceDescriptor atmega32a {
     .ac_count = 1U,
     .acs = {{ {
                 .acsr_address = 0x28U, .accon_address = 0, .didr_address = 0x0U,
-                .vector_index = 0U,
+                .vector_index = 18U,
                 .aip_pin_address = 0x36U, .aip_pin_bit = 2U, .aim_pin_address = 0x36U, .aim_pin_bit = 3U,
                 .acd_mask = 0x80U, .acbg_mask = 0x40U, .aco_mask = 0x20U,
                 .acif_mask = 0x10U, .acie_mask = 0x8U, .acic_mask = 0x4U, .acis_mask = 0x3U
@@ -256,7 +256,7 @@ inline constexpr DeviceDescriptor atmega32a {
     .eeproms = {{ {
             .eecr_address = 0x3CU, .eedr_address = 0x3DU, .eearl_address = 0x3EU, .eearh_address = 0x3FU,
             .eecr_reset = 0x0U,
-            .vector_index = 0U,
+            .vector_index = 17U,
             .size = 0x400U,
             .mapped_data = { 0x0U, 0x0U }
         } }},
@@ -266,7 +266,7 @@ inline constexpr DeviceDescriptor atmega32a {
             .wdtcsr_address = 0x41U,
             .wdtcsr_reset = 0x0U,
             .vector_index = 0U,
-            .wdie_mask = 0x0U, .wde_mask = 0x8U, .wdce_mask = 0x0U
+            .wdie_mask = 0x0U, .wde_mask = 0x8U, .wdce_mask = 0x10U
         } }},
 
     .wdt8x_count = 0U,

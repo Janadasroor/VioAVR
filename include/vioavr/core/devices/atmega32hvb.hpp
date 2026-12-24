@@ -201,7 +201,7 @@ inline constexpr DeviceDescriptor atmega32hvb {
     .twi_count = 1U,
     .twis = {{ {
                 .twbr_address = 0xB8U, .twsr_address = 0xB9U, .twar_address = 0xBAU, .twdr_address = 0xBBU, .twcr_address = 0xBCU, .twamr_address = 0xBDU,
-                .vector_index = 20U,
+                .vector_index = 21U,
                 .twint_mask = 0x80U, .twen_mask = 0x4U, .twie_mask = 0x1U, .twsto_mask = 0x10U, .twsta_mask = 0x20U, .twea_mask = 0x40U,
                 .pr_address = 100, .pr_bit = 6
             } }},

@@ -73,22 +73,22 @@ TEST_CASE("AVR8X EVSYS Chaining: TCA0 -> CCL -> ADC") {
         // Reset peripherals but keep EVSYS/CCL config? 
         // No, reset() clears them. We just wrote 0xAA to TRUTH, which is fine since we already configured others.
         
-        // Initially ADC should not be converting
-        CHECK((bus.read_data(ADC0_BASE + 0x0D) & 0x01) == 0);
+        // ATmega4809 has no ADC0.STATUS register (0x0D is TEMP); check INTFLAGS.RESRDY (0x0B) after conversion
+        CHECK((bus.read_data(ADC0_BASE + 0x0B) & 0x01) == 0);
 
-        for (int i = 0; i < 12; ++i) machine.step();
+        for (int i = 0; i < 200; ++i) machine.step();
 
-        CHECK((bus.read_data(ADC0_BASE + 0x0D) & 0x01) == 0x01);
+        CHECK((bus.read_data(ADC0_BASE + 0x0B) & 0x01) == 0x01);
     }
 
     SUBCASE("Chain Blocked by Truth 0x00") {
         bus.write_data(CCL_LUT0_TRUTH, 0x00);
         
-        CHECK((bus.read_data(ADC0_BASE + 0x0D) & 0x01) == 0);
+        CHECK((bus.read_data(ADC0_BASE + 0x0B) & 0x01) == 0);
 
-        for (int i = 0; i < 12; ++i) machine.step();
+        for (int i = 0; i < 200; ++i) machine.step();
 
-        // ADC should NOT be converting because CCL output stayed low
-        CHECK((bus.read_data(ADC0_BASE + 0x0D) & 0x01) == 0);
+        // ADC should NOT complete a conversion because CCL output stayed low
+        CHECK((bus.read_data(ADC0_BASE + 0x0B) & 0x01) == 0);
     }
 }

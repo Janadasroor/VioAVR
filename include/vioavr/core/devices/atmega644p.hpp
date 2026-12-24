@@ -210,9 +210,9 @@ inline constexpr DeviceDescriptor atmega644p {
         {
             .udr_address = 0xCEU, .ucsra_address = 0xC8U, .ucsrb_address = 0xC9U, .ucsrc_address = 0xCAU, .ubrrl_address = 0xCCU, .ubrrh_address = 0xCDU,
             .ucsra_reset = 0x0U, .ucsrb_reset = 0x0U, .ucsrc_reset = 0x0U,
-            .rx_vector_index = 20U,
-            .udre_vector_index = 21U,
-            .tx_vector_index = 22U,
+            .rx_vector_index = 28U,
+            .udre_vector_index = 29U,
+            .tx_vector_index = 30U,
             .u2x_mask = 0x2U, 
             .rxc_mask = 0x80U, 
             .txc_mask = 0x40U, 

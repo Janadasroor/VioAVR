@@ -193,7 +193,7 @@ inline constexpr DeviceDescriptor atmega8hva {
     
     .eeprom_count = 1U,
     .eeproms = {{ {
-            .eecr_address = 0x3FU, .eedr_address = 0x40U, .eearl_address = 0x41U, .eearh_address = 0x41U,
+            .eecr_address = 0x3FU, .eedr_address = 0x40U, .eearl_address = 0x41U, .eearh_address = 0x0U,
             .eecr_reset = 0x0U,
             .vector_index = 20U,
             .size = 0x100U,
