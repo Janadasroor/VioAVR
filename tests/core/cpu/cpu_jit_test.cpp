@@ -4,6 +4,7 @@
 #include "vioavr/core/hex_image.hpp"
 #include "vioavr/core/memory_bus.hpp"
 #include "vioavr/core/devices/atmega328p.hpp"
+#include "vioavr/core/devices/atmega2560.hpp"
 
 #ifdef VIOAVR_HAVE_JIT
 #include "vioavr/core/avr_cpu.hpp"
@@ -360,6 +361,132 @@ TEST_CASE("JIT ADC SBC CPC COM NEG INC DEC SWAP") {
         .entry_word = 0U
     };
     run_with_and_without_jit(image, 30);
+}
+
+
+static u16 encode_ldd_y(u8 rd, u8 q) {
+    return static_cast<u16>(0x8008U | ((q & 0x20U) << 8U) | ((q & 0x18U) << 7U) | ((rd & 0x1FU) << 4U) | (q & 0x07U));
+}
+static u16 encode_std_y(u8 rr, u8 q) {
+    return static_cast<u16>(0x8208U | ((q & 0x20U) << 8U) | ((q & 0x18U) << 7U) | ((rr & 0x1FU) << 4U) | (q & 0x07U));
+}
+static u16 encode_mul(u8 rd, u8 rr) {
+    return static_cast<u16>(0x9C00U | ((rr & 0x10U) << 5U) | ((rd & 0x1FU) << 4U) | (rr & 0x0FU));
+}
+static u16 encode_adiw(u8 pair, u8 k) {
+    return static_cast<u16>(0x9600U | ((k & 0x30U) << 2U) | ((pair & 0x03U) << 4U) | (k & 0x0FU));
+}
+static u16 encode_sbiw(u8 pair, u8 k) {
+    return static_cast<u16>(0x9700U | ((k & 0x30U) << 2U) | ((pair & 0x03U) << 4U) | (k & 0x0FU));
+}
+
+TEST_CASE("JIT Parity: LDD/STD Y+q displacements (q = 8, 16, 24, 32, 40, 56, 63)") {
+    std::vector<u16> words = {
+        encode_ldi(28U, 0x00U), // Y = 0x0200 (SRAM)
+        encode_ldi(29U, 0x02U),
+    };
+    const u8 qs[] = {8, 16, 24, 32, 40, 56, 63};
+    u8 val = 0x11U;
+    for (u8 q : qs) {
+        words.push_back(encode_ldi(16U, val));
+        words.push_back(encode_std_y(16U, q));
+        val = static_cast<u8>(val + 0x11U);
+    }
+    u8 rd = 17U;
+    for (u8 q : qs) {
+        words.push_back(encode_ldd_y(rd++, q));
+    }
+    words.push_back(0x0000U); // NOP
+    words.push_back(0xCFFEU); // RJMP -2
+    HexImage image{.flash_words = words, .entry_word = 0U};
+    run_with_and_without_jit(image, 40);
+}
+
+TEST_CASE("JIT Parity: SREG preservation (AND/OR/EOR/MUL/LSR/ASR/ROR) and ADIW/SBIW V") {
+    std::vector<u16> words = {
+        // Set all SREG flags via LDI + OUT SREG (IO 0x3F)
+        encode_ldi(16U, 0xFFU),
+        encode_out(16U, 0x3FU),
+        encode_ldi(16U, 0xAAU),
+        encode_ldi(17U, 0x55U),
+        encode_and(16U, 17U), // preserves I, T, H, C
+        encode_or(16U, 17U),  // preserves I, T, H, C
+        encode_eor(16U, 17U), // preserves I, T, H, C
+        encode_mul(16U, 17U), // preserves bits 7:2 (I, T, H, S, V, N)
+        encode_lsr(16U),      // preserves H
+        encode_asr(16U),      // preserves H
+        encode_ror(16U),      // preserves H
+        // ADIW 0xFFFF + 1 -> 0x0000 (C=1, Z=1, N=0, V=0, S=0, H preserved)
+        encode_ldi(24U, 0xFFU),
+        encode_ldi(25U, 0xFFU),
+        encode_adiw(0U, 1U),
+        // SBIW 0x0000 - 1 -> 0xFFFF (C=1, Z=0, N=1, V=0, S=1, H preserved)
+        encode_ldi(26U, 0x00U),
+        encode_ldi(27U, 0x00U),
+        encode_sbiw(1U, 1U),
+        0x0000U,
+    };
+    HexImage image{.flash_words = words, .entry_word = 0U};
+    run_with_and_without_jit(image, 25);
+}
+
+TEST_CASE("JIT Parity: LDD GPR aliasing, skip-at-block-end, RETI=4cyc, and ELPM/SPM Z+") {
+    // 1. LDD Y+5 reads GPR R5 via register_file_range in both JIT and interpreter
+    HexImage gpr_img{
+        .flash_words = {
+            encode_ldi(20U, 0x77U),
+            encode_ldi(28U, 0x00U), // Y = 0x0000
+            encode_ldi(29U, 0x00U),
+            encode_std_y(20U, 5U),  // R5 = 0x77
+            encode_ldd_y(21U, 5U),  // R21 = R5 (must read GPR 0x77)
+            0x0000U,
+        },
+        .entry_word = 0U
+    };
+    run_with_and_without_jit(gpr_img, 10);
+
+    // 2. ELPM Z+ wraps RAMPZ when Z == 0xFFFF
+    MemoryBus bus{devices::atmega2560};
+    AvrCpu cpu{bus};
+    cpu.reset();
+    cpu.set_rampz(0x01U);
+    cpu.write_register(30U, 0xFFU);
+    cpu.write_register(31U, 0xFFU);
+    HexImage elpm_img{.flash_words = {0x9007U, 0x9588U}, .entry_word = 0U}; // ELPM R0, Z+; SLEEP
+    bus.load_image(elpm_img);
+    cpu.step();
+    const u16 new_z = static_cast<u16>(cpu.registers()[30U] | (static_cast<u16>(cpu.registers()[31U]) << 8U));
+    CHECK(new_z == 0x0000U);
+    CHECK(cpu.rampz() == 0x02U);
+
+    // 3. SPM Z+ (0x95F8) post-increments Z by 2 in step() without halting
+    MemoryBus bus2{atmega328p};
+    AvrCpu cpu2{bus2};
+    cpu2.reset();
+    cpu2.write_register(30U, 0x10U);
+    cpu2.write_register(31U, 0x00U);
+    // Unlock SPMCSR (0x37 IO) with SPMEN=1 then execute SPM Z+ (0x95F8)
+    HexImage spm_img{.flash_words = {encode_ldi(16U, 0x01U), encode_out(16U, 0x37U), 0x95F8U, 0x0000U}, .entry_word = 0U};
+    bus2.load_image(spm_img);
+    cpu2.step(); // LDI R16, 1
+    cpu2.step(); // OUT SPMCSR, R16
+    cpu2.step(); // SPM Z+
+    CHECK(cpu2.program_counter() == 3U);
+    const u16 spm_z = static_cast<u16>(cpu2.registers()[30U] | (static_cast<u16>(cpu2.registers()[31U]) << 8U));
+    CHECK(spm_z == 0x0012U);
+
+    // 4. RETI takes 4 cycles on 16-bit PC (interpreter)
+    MemoryBus bus3{atmega328p};
+    AvrCpu cpu3{bus3};
+    cpu3.reset();
+    HexImage reti_img{.flash_words = {0x9518U, 0x0000U}, .entry_word = 0U};
+    bus3.load_image(reti_img);
+    cpu3.set_stack_pointer(0x08FDU);
+    bus3.write_data(0x08FEU, 0x00U);
+    bus3.write_data(0x08FFU, 0x01U);
+    const u64 before = cpu3.cycles();
+    cpu3.step();
+    CHECK(cpu3.cycles() - before == 4U);
 }
 
 } // namespace

@@ -712,6 +712,9 @@ void AvrCpu::run(const u64 cycle_budget)
                                 static_cast<u16>(regs[0] | (static_cast<u16>(regs[1]) << 8)),
                                 pc
                             );
+#ifdef VIOAVR_HAVE_JIT
+                            if (jit_) jit_->invalidate_all();
+#endif
                             write_data_bus(spmcsr_addr, static_cast<u8>(spmcsr & 0xE0U));
                         }
                     }
@@ -3197,6 +3200,9 @@ void AvrCpu::execute_spm(const DecodedInstruction& instruction)
     const u16 data = static_cast<u16>(gpr_[0] | (static_cast<u16>(gpr_[1]) << 8U));
 
     bus_->execute_spm(spmcsr, z, data, program_counter_);
+#ifdef VIOAVR_HAVE_JIT
+    if (jit_) jit_->invalidate_all();
+#endif
     
     // Clear all SPMCSR command bits [4:0] after execution (hardware behaviour per datasheet)
     write_data_bus(spmcsr_addr, static_cast<u8>(spmcsr & 0xE0U));
