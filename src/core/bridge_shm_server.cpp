@@ -67,7 +67,12 @@ BridgeShmServer::BridgeShmServer(const DeviceDescriptor& device, std::string ins
     // Enable VCD Tracing by default
     vcd_writer_ = std::make_unique<VcdWriter>("trace.vcd");
     for (int i = 0; i < 32; i++) {
-        vcd_writer_->add_signal("pin_" + std::to_string(i), 1, "p" + std::to_string(i));
+        const std::string idx = std::to_string(i);
+        std::string name = "pin_";
+        name += idx;
+        std::string code = "p";
+        code += idx;
+        vcd_writer_->add_signal(name, 1, code);
     }
     vcd_writer_->add_signal("pc", 16, "pc");
     vcd_writer_->write_header();
@@ -197,7 +202,9 @@ void BridgeShmServer::handle_step() {
     if (vcd_writer_) {
         vcd_writer_->next_timestamp(avr_.cpu().cycles() * (1000000000.0 / avr_.frequency()));
         for (uint32_t i = 0; i < 32; ++i) { // Log first 32 pins for now
-            vcd_writer_->update_signal("p" + std::to_string(i), shm_->digital_outputs[i]);
+            std::string code = "p";
+            code += std::to_string(i);
+            vcd_writer_->update_signal(code, shm_->digital_outputs[i]);
         }
         vcd_writer_->update_signal("pc", avr_.cpu().program_counter());
     }
@@ -226,7 +233,12 @@ void BridgeShmServer::handle_command(uint32_t cmd) {
         if (!vcd_writer_) {
             vcd_writer_ = std::make_unique<VcdWriter>("trace.vcd");
             for (int i = 0; i < 32; i++) {
-                vcd_writer_->add_signal("pin_" + std::to_string(i), 1, "p" + std::to_string(i));
+                const std::string idx = std::to_string(i);
+        std::string name = "pin_";
+        name += idx;
+        std::string code = "p";
+        code += idx;
+        vcd_writer_->add_signal(name, 1, code);
             }
             vcd_writer_->add_signal("pc", 16, "pc");
             vcd_writer_->write_header();
