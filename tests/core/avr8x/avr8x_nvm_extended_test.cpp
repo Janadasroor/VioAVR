@@ -135,3 +135,34 @@ TEST_CASE("AVR8X NVMCTRL - CTRLB Wait States") {
     bus.write_data(CTRLB, 0x01);
     CHECK(bus.flash_wait_states() == 1);
 }
+
+TEST_CASE("AVR8X NVMCTRL - EESAVE Fuse Preserves EEPROM on Chip Erase") {
+    auto device = DeviceCatalog::find("ATmega4809");
+    REQUIRE(device != nullptr);
+    Machine machine(*device);
+    machine.reset();
+    auto& bus = machine.bus();
+    constexpr u16 EEPROM_MAP = 0x1400U;
+
+    // Seed EEPROM byte 0 = 0x5A via mapped write + EEERWP (0x08)
+    bus.write_data(EEPROM_MAP, 0x5AU);
+    bus.write_data(ADDR, 0x00U);
+    bus.write_data(ADDR + 1, 0x14U);
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(CTRLA, 0x08U);
+    bus.tick_peripherals(70000);
+    CHECK(bus.read_data(EEPROM_MAP) == 0x5AU);
+
+    // EESAVE = 1 (SYSCFG0 bit 0) -> EEPROM must be preserved on CHER
+    bus.set_fuse(5U, bus.fuse(5U) | 0x01U);
+    CHECK(bus.eesave_enabled());
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(CTRLA, 0x05U);
+    bus.tick_peripherals(1700000);
+    CHECK(bus.read_data(EEPROM_MAP) == 0x5AU);
+
+    // EESAVE = 0 (SYSCFG0 bit 0 cleared) -> EEPROM must be erased on CHER
+    bus.set_fuse(5U, bus.fuse(5U) & ~0x01U);
+    CHECK_FALSE(bus.eesave_enabled());
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(CTRLA, 0x05U);
+    bus.tick_peripherals(1700000);
+    CHECK(bus.read_data(EEPROM_MAP) == 0xFFU);
+}
