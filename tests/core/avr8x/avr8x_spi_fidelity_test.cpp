@@ -54,9 +54,9 @@ TEST_CASE("AVR8X SPI - Double Speed (CLK2X) Fidelity") {
     const u16 spi0_intflags = 0x08C3;
     const u16 spi0_data = 0x08C4;
 
-    // MASTER=1, PRESC=1 (16), ENABLE=1, CLK2X=1 (bit 7)
-    // Value: 0x80 | 0x20 | 0x02 | 0x01 = 0xA3
-    bus.write_data(spi0_ctrla, 0xA3);
+    // MASTER=1 (0x20), PRESC=1 (16, 0x02), ENABLE=1 (0x01), CLK2X=1 (bit 4, 0x10)
+    // Value: 0x10 | 0x20 | 0x02 | 0x01 = 0x33
+    bus.write_data(spi0_ctrla, 0x33);
 
     // Expected duration: (8 * 16) / 2 = 64 cycles.
     bus.write_data(spi0_data, 0x55);

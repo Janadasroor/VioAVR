@@ -106,7 +106,7 @@ private:
     static constexpr u8 CTRLA_RXCIE = 0x80;
     static constexpr u8 CTRLA_TXCIE = 0x40;
     static constexpr u8 CTRLA_DREIE = 0x20;
-    static constexpr u8 CTRLA_LBME = 0x01; // Note: In CTRLA not CTRL B on some?
+    static constexpr u8 CTRLA_LBME = 0x08; // CTRLA.LBME is bit 3 (0x08); 0x01 is RS485[0]
 
     static constexpr u8 CTRLC_PMODE_MASK = 0x30;
     static constexpr u8 CTRLC_SBMODE = 0x08;

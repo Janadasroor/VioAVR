@@ -115,10 +115,9 @@ TEST_CASE("SPI8X — Prescaler /2 timing") {
     auto& bus = machine.bus();
     machine.reset();
 
-    // MASTER=1, PRESC=4(/2), ENABLE=1
-    // presc=4 -> bits 3:1 = 0b100 -> CTRLA bits 3=1,2=0,1=0
-    // CTRLA = 0x20 | 0x08 | 0x01 = 0x29
-    bus.write_data(CTRLA, 0x29);
+    // MASTER=1 (0x20), CLK2X=1 (0x10), PRESC=0 (/4 -> /2 with CLK2X), ENABLE=1 (0x01)
+    // CTRLA = 0x20 | 0x10 | 0x01 = 0x31
+    bus.write_data(CTRLA, 0x31);
     // 8 bits * 2 = 16 cycles
     bus.write_data(DATA, 0x55);
     bus.tick_peripherals(16);

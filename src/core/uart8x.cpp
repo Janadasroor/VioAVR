@@ -246,7 +246,7 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
                     rx_cycle_accumulator_ -= bit_duration;
                     rx_bits_left_--;
                     if (rx_bits_left_ >= (rx_total_bits_ - rx_char_size_ - 1) && rx_bits_left_ <= (rx_total_bits_ - 2)) {
-                        u8 bit_shift = rx_bits_left_ - (rx_total_bits_ - rx_char_size_ - 1);
+                        u8 bit_shift = static_cast<u8>((rx_total_bits_ - 2) - rx_bits_left_);
                         bool bit;
                         if (rx_is_injected_) {
                             bit = (rx_shift_reg_ >> bit_shift) & 1;
@@ -295,7 +295,7 @@ u8 Uart8x::read(u16 address) noexcept {
         return data;
     }
     if (address == desc_.rxdata_address + 1) {
-        u8 high = rx_latched_high_;
+        u8 high = (rx_fifo_count_ > 0) ? rx_fifo_[rx_fifo_read_idx_].high : rx_latched_high_;
         if (status_ & STATUS_RXCIF) high |= RXDATAH_RXCIF;
         return high;
     }
@@ -423,10 +423,6 @@ bool Uart8x::consume_transmitted_byte(u16& data) noexcept {
     }
     data = tx_output_queue_.front();
     tx_output_queue_.pop_front();
-    if (tx_output_queue_.empty()) {
-        status_ &= ~STATUS_TXCIF;
-        update_interrupt_state();
-    }
     return true;
 }
 
