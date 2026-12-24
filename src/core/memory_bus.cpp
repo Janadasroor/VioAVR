@@ -108,7 +108,7 @@ void MemoryBus::attach_peripheral(IoPeripheral& peripheral)
     Logger::debug("Attaching peripheral to memory bus: " + std::string(peripheral.name()) + " this=" + Logger::hex((uintptr_t)&peripheral));
     peripherals_.push_back(&peripheral);
     peripheral.bus_id_ = static_cast<u8>(peripherals_.size() - 1);
-    if (peripheral.supports_interrupt_mask()) {
+    if (peripheral.bus_id_ < 64 && peripheral.supports_interrupt_mask()) {
         mask_support_bits_ |= (1ULL << peripheral.bus_id_);
     } else {
         all_peripherals_support_mask_ = false;
@@ -350,7 +350,7 @@ bool MemoryBus::pending_interrupt_request(InterruptRequest& request, const u8 ac
 
         const u8 bus_id = peripheral->bus_id_;
         // If it supports the mask, and its bit is not set, we can skip it entirely!
-        if ((mask_support_bits_ & (1ULL << bus_id)) != 0) {
+        if (bus_id < 64 && (mask_support_bits_ & (1ULL << bus_id)) != 0) {
             if ((pending_interrupt_mask_ & (1ULL << bus_id)) == 0) {
                 continue;
             }
@@ -416,11 +416,12 @@ bool MemoryBus::pending_interrupt_request(InterruptRequest& request, const u8 ac
 }
 
 void MemoryBus::notify_interrupt_state_change(IoPeripheral* peripheral, bool pending) noexcept {
-    if (peripheral->bus_id_ >= 64) return; // Only first 64 peripherals supported for mask
-    if (pending) {
-        pending_interrupt_mask_ |= (1ULL << peripheral->bus_id_);
-    } else {
-        pending_interrupt_mask_ &= ~(1ULL << peripheral->bus_id_);
+    if (peripheral->bus_id_ < 64) {
+        if (pending) {
+            pending_interrupt_mask_ |= (1ULL << peripheral->bus_id_);
+        } else {
+            pending_interrupt_mask_ &= ~(1ULL << peripheral->bus_id_);
+        }
     }
     interrupts_dirty_ = true;
 }
@@ -439,7 +440,7 @@ bool MemoryBus::consume_interrupt_request(InterruptRequest& request, const u8 ac
         if (peripheral == nullptr) continue;
 
         const u8 bus_id = peripheral->bus_id_;
-        if ((mask_support_bits_ & (1ULL << bus_id)) != 0) {
+        if (bus_id < 64 && (mask_support_bits_ & (1ULL << bus_id)) != 0) {
             if ((pending_interrupt_mask_ & (1ULL << bus_id)) == 0) {
                 continue;
             }
@@ -541,13 +542,13 @@ void MemoryBus::execute_spm(const u8 command, const u32 address, const u16 data,
             return;
         }
         if (address < boot_start_bytes) {
-            if ((lb & 0x08U) == 0U) {
-                Logger::warning("MemoryBus: SPM to Application Section inhibited by BLB0!");
+            if ((lb & 0x04U) == 0U) { // BLB01 inhibits SPM writes to Application Section
+                Logger::warning("MemoryBus: SPM to Application Section inhibited by BLB01!");
                 return;
             }
         } else {
-            if ((lb & 0x20U) == 0U) {
-                Logger::warning("MemoryBus: SPM to Bootloader Section inhibited by BLB1!");
+            if ((lb & 0x10U) == 0U) { // BLB11 inhibits SPM writes to Bootloader Section
+                Logger::warning("MemoryBus: SPM to Bootloader Section inhibited by BLB11!");
                 return;
             }
         }

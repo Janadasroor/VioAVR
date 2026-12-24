@@ -7,13 +7,19 @@ namespace vioavr::core {
 
 NvmCtrl::NvmCtrl(const NvmCtrlDescriptor& desc) : desc_(desc) {
     if (desc_.ctrla_address != 0U) {
-        // Collect all registers and group into ranges
+        // Collect all registers and group into ranges (skip unmapped 16-bit pairs to avoid mapping 0x0001/R1)
         std::vector<u16> addrs = {
             desc_.ctrla_address, desc_.ctrlb_address, desc_.status_address,
-            desc_.intctrl_address, desc_.intflags_address,
-            desc_.data_address, static_cast<u16>(desc_.data_address + 1),
-            desc_.addr_address, static_cast<u16>(desc_.addr_address + 1)
+            desc_.intctrl_address, desc_.intflags_address
         };
+        if (desc_.data_address != 0U) {
+            addrs.push_back(desc_.data_address);
+            addrs.push_back(static_cast<u16>(desc_.data_address + 1U));
+        }
+        if (desc_.addr_address != 0U) {
+            addrs.push_back(desc_.addr_address);
+            addrs.push_back(static_cast<u16>(desc_.addr_address + 1U));
+        }
         std::sort(addrs.begin(), addrs.end());
         
         size_t ri = 0;
@@ -41,11 +47,15 @@ u8 NvmCtrl::read(u16 address) noexcept {
     if (address == desc_.intctrl_address) return intctrl_;
     if (address == desc_.intflags_address) return intflags_;
     
-    if (address == desc_.data_address) return static_cast<u8>(data_ & 0xFFU);
-    if (address == desc_.data_address + 1) return static_cast<u8>((data_ >> 8U) & 0xFFU);
-    
-    if (address == desc_.addr_address) return static_cast<u8>(addr_ & 0xFFU);
-    if (address == desc_.addr_address + 1) return static_cast<u8>((addr_ >> 8U) & 0xFFU);
+    if (desc_.data_address != 0U) {
+        if (address == desc_.data_address) return static_cast<u8>(data_ & 0xFFU);
+        if (address == static_cast<u16>(desc_.data_address + 1U)) return static_cast<u8>((data_ >> 8U) & 0xFFU);
+    }
+
+    if (desc_.addr_address != 0U) {
+        if (address == desc_.addr_address) return static_cast<u8>(addr_ & 0xFFU);
+        if (address == static_cast<u16>(desc_.addr_address + 1U)) return static_cast<u8>((addr_ >> 8U) & 0xFFU);
+    }
 
     return 0x00;
 }
@@ -132,13 +142,13 @@ void NvmCtrl::write(u16 address, u8 value) noexcept {
         intctrl_ = value;
     } else if (address == desc_.intflags_address) {
         intflags_ &= ~value; // Clear on write 1
-    } else if (address == desc_.data_address) {
+    } else if (desc_.data_address != 0U && address == desc_.data_address) {
         data_ = (data_ & 0xFF00U) | value;
-    } else if (address == desc_.data_address + 1) {
+    } else if (desc_.data_address != 0U && address == static_cast<u16>(desc_.data_address + 1U)) {
         data_ = (data_ & 0x00FFU) | (static_cast<u16>(value) << 8U);
-    } else if (address == desc_.addr_address) {
+    } else if (desc_.addr_address != 0U && address == desc_.addr_address) {
         addr_ = (addr_ & 0xFF00U) | value;
-    } else if (address == desc_.addr_address + 1) {
+    } else if (desc_.addr_address != 0U && address == static_cast<u16>(desc_.addr_address + 1U)) {
         addr_ = (addr_ & 0x00FFU) | (static_cast<u16>(value) << 8U);
     }
 }
