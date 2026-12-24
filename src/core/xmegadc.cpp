@@ -94,13 +94,12 @@ void XmegaAdc::start_conversion() noexcept {
 
 void XmegaAdc::complete_conversion() noexcept {
     double vref = 5.0;
-    switch (refctrl_ & 0x0FU) {
-        case 0: vref = 1.0; break;    // INT1V
-        case 1: vref = 0.256; break;  // INT256
-        case 2: vref = 0.512; break;  // INT512
-        case 3: vref = 5.0; break;    // VCC
-        case 4: vref = 5.0; break;    // AREF
-        case 5: vref = 5.0; break;    // DAC
+    switch ((refctrl_ >> 4) & 0x07U) {
+        case 0: vref = 1.0; break;    // INT1V (0x00)
+        case 1: vref = 5.0; break;    // INTVCC (0x10)
+        case 2: vref = 5.0; break;    // AREFA (0x20)
+        case 3: vref = 5.0; break;    // AREFB (0x30)
+        case 4: vref = 2.5; break;    // INTVCC2 (0x40 = VCC/2)
         default: vref = 5.0; break;
     }
 

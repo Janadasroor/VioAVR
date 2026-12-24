@@ -307,3 +307,53 @@ TEST_CASE("XMEGA Regression — OSC.STATUS Ready Flags") {
     clk.write(0x51U, 0x00U);
     CHECK(clk.read(0x51U) == 0x13U);
 }
+
+TEST_CASE("XMEGA Regression — ADC REFCTRL REFSEL Bitfield [6:4]") {
+    XmegaAdcDescriptor d{};
+    d.ctrla_address     = 0x0200U;
+    d.ctrlb_address     = 0x0201U;
+    d.refctrl_address   = 0x0202U;
+    d.evctrl_address    = 0x0203U;
+    d.prescaler_address = 0x0204U;
+    d.intflags_address  = 0x0206U;
+    d.ch0_ctrl_address  = 0x0220U;
+    d.muxctrl_address   = 0x0221U;
+    d.ch0_intctrl_address = 0x0222U;
+    d.ch0res_address    = 0x0224U;
+
+    XmegaAdc adc(d);
+    AnalogSignalBank bank;
+    bank.set_voltage(0U, 1.65);
+    adc.set_analog_signal_bank(&bank);
+    adc.reset();
+
+    // ADC_REFSEL_INTVCC_gc = 0x10 (bits [6:4] = 1 -> VCC = 5.0 V, NOT INT1V = 1.0 V)
+    adc.write(d.refctrl_address, 0x10U);
+    adc.write(d.ctrlb_address, 0x00U); // 12-bit
+    adc.write(d.ctrla_address, 0x05U); // ENABLE | CH0START
+    adc.tick(100);
+    const u16 res_vcc = static_cast<u16>(adc.read(d.ch0res_address)) |
+                        (static_cast<u16>(adc.read(d.ch0res_address + 1U)) << 8);
+    // 1.65 / 5.0 * 4095 = 1351 (would saturate to 4095 if misdecoded as INT1V)
+    CHECK(res_vcc >= 1345U);
+    CHECK(res_vcc <= 1355U);
+
+    // ADC_REFSEL_INT1V_gc = 0x00 -> INT1V = 1.0 V -> 1.65 V saturates to 4095
+    adc.write(d.intflags_address, 0x01U);
+    adc.write(d.refctrl_address, 0x00U);
+    adc.write(d.ctrla_address, 0x05U);
+    adc.tick(100);
+    const u16 res_1v = static_cast<u16>(adc.read(d.ch0res_address)) |
+                       (static_cast<u16>(adc.read(d.ch0res_address + 1U)) << 8);
+    CHECK(res_1v == 4095U);
+
+    // ADC_REFSEL_INTVCC2_gc = 0x40 -> VCC/2 = 2.5 V -> 1.65 / 2.5 * 4095 = 2702
+    adc.write(d.intflags_address, 0x01U);
+    adc.write(d.refctrl_address, 0x40U);
+    adc.write(d.ctrla_address, 0x05U);
+    adc.tick(100);
+    const u16 res_vcc2 = static_cast<u16>(adc.read(d.ch0res_address)) |
+                         (static_cast<u16>(adc.read(d.ch0res_address + 1U)) << 8);
+    CHECK(res_vcc2 >= 2695U);
+    CHECK(res_vcc2 <= 2710U);
+}
