@@ -56,7 +56,7 @@ TEST_CASE("WDT8X — STATUS EWIF write-1-to-clear") {
     bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x01);
 
-    wdt->tick(64001);
+    wdt->tick(80001);
     CHECK((bus.read_data(STATUS) & 0x01) != 0);
 
     bus.write_data(STATUS, 0x01);
@@ -79,7 +79,7 @@ TEST_CASE("WDT8X — WDR when PERIOD=0 is a no-op") {
     bus.write_data(CTRLA, 0x00);
 
     wdt->reset_timer();
-    wdt->tick(128001);
+    wdt->tick(160001);
     CHECK((rst->reset_flags() & 0x08) == 0);
 }
 
@@ -96,7 +96,7 @@ TEST_CASE("WDT8X — Period 2 (16ms) timing") {
     bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x02);
 
-    wdt->tick(255999);
+    wdt->tick(319999);
     CHECK((rst->reset_flags() & 0x08) == 0);
 
     wdt->tick(1);
@@ -134,7 +134,7 @@ TEST_CASE("WDT8X — EWIF early warning at 50%") {
     bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x01);
 
-    wdt->tick(63999);
+    wdt->tick(79999);
     CHECK((bus.read_data(STATUS) & 0x01) == 0);
 
     wdt->tick(1);
@@ -181,7 +181,7 @@ TEST_CASE("WDT8X — STATUS unchanged by writes to other bits") {
     bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x01);
 
-    wdt->tick(64001);
+    wdt->tick(80001);
     CHECK((bus.read_data(STATUS) & 0x01) != 0);
 
     bus.write_data(STATUS, 0x02);

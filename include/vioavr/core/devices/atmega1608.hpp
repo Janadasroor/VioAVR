@@ -57,6 +57,7 @@ inline constexpr DeviceDescriptor atmega1608 {
     .spl_reset = 0x0U,
     .sph_reset = 0x0U,
     .sreg_reset = 0x0U,
+    .cpu_frequency_hz = 20'000'000U,
     .adc_count = 0U,
     .adcs = {{  }},
     .adc8x_count = 1U,
