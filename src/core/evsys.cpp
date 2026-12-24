@@ -15,21 +15,41 @@ EventSystem::EventSystem(const EvsysDescriptor& desc) : desc_(desc) {
         callbacks_.resize(desc_.user_count, nullptr);
     }
 
+    if (desc_.sync_channel_count > 0) {
+        sync_channels_.resize(desc_.sync_channel_count, 0);
+    }
+    if (desc_.sync_user_count > 0) {
+        sync_users_.resize(desc_.sync_user_count, 0);
+    }
+
+    size_t ridx = 0;
     if (desc_.strobe_address != 0) {
-        ranges_[0] = {desc_.strobe_address, desc_.strobe_address};
-        if (desc_.channels_address != 0) {
-            ranges_[1] = {desc_.channels_address, static_cast<u16>(desc_.channels_address + desc_.channel_count - 1)};
-        }
-        if (desc_.users_address != 0) {
-            ranges_[2] = {desc_.users_address, static_cast<u16>(desc_.users_address + desc_.user_count - 1)};
-        }
+        ranges_[ridx++] = {desc_.strobe_address, desc_.strobe_address};
+    }
+    if (desc_.sync_strobe_address != 0) {
+        ranges_[ridx++] = {desc_.sync_strobe_address, desc_.sync_strobe_address};
+    }
+    if (desc_.channels_address != 0 && desc_.channel_count > 0) {
+        ranges_[ridx++] = {desc_.channels_address, static_cast<u16>(desc_.channels_address + desc_.channel_count - 1)};
+    }
+    if (desc_.sync_channels_address != 0 && desc_.sync_channel_count > 0) {
+        ranges_[ridx++] = {desc_.sync_channels_address, static_cast<u16>(desc_.sync_channels_address + desc_.sync_channel_count - 1)};
+    }
+    if (desc_.users_address != 0 && desc_.user_count > 0) {
+        ranges_[ridx++] = {desc_.users_address, static_cast<u16>(desc_.users_address + desc_.user_count - 1)};
+    }
+    if (desc_.sync_users_address != 0 && desc_.sync_user_count > 0) {
+        ranges_[ridx++] = {desc_.sync_users_address, static_cast<u16>(desc_.sync_users_address + desc_.sync_user_count - 1)};
     }
 }
 
 void EventSystem::reset() noexcept {
     strobe_ = 0;
+    sync_strobe_ = 0;
     std::fill(channels_.begin(), channels_.end(), 0);
     std::fill(users_.begin(), users_.end(), 0);
+    std::fill(sync_channels_.begin(), sync_channels_.end(), 0);
+    std::fill(sync_users_.begin(), sync_users_.end(), 0);
     std::fill(channel_levels_.begin(), channel_levels_.end(), false);
     rebuild_cache();
 }
@@ -42,13 +62,22 @@ std::span<const AddressRange> EventSystem::mapped_ranges() const noexcept {
 
 u8 EventSystem::read(u16 address) noexcept {
     if (address == desc_.strobe_address) return strobe_;
+    if (desc_.sync_strobe_address != 0 && address == desc_.sync_strobe_address) return sync_strobe_;
     
     if (address >= desc_.channels_address && address < desc_.channels_address + desc_.channel_count) {
         return channels_[address - desc_.channels_address];
     }
+    if (desc_.sync_channels_address != 0 && address >= desc_.sync_channels_address &&
+        address < desc_.sync_channels_address + desc_.sync_channel_count) {
+        return sync_channels_[address - desc_.sync_channels_address];
+    }
     
     if (address >= desc_.users_address && address < desc_.users_address + desc_.user_count) {
         return users_[address - desc_.users_address];
+    }
+    if (desc_.sync_users_address != 0 && address >= desc_.sync_users_address &&
+        address < desc_.sync_users_address + desc_.sync_user_count) {
+        return sync_users_[address - desc_.sync_users_address];
     }
 
     return 0;
@@ -75,10 +104,18 @@ void EventSystem::write(u16 address, u8 value) noexcept {
     } else if (address >= desc_.channels_address && address < desc_.channels_address + desc_.channel_count) {
         channels_[address - desc_.channels_address] = value;
         rebuild_cache();
+    } else if (desc_.sync_strobe_address != 0 && address == desc_.sync_strobe_address) {
+        sync_strobe_ = value;
+    } else if (desc_.sync_channels_address != 0 && address >= desc_.sync_channels_address &&
+               address < desc_.sync_channels_address + desc_.sync_channel_count) {
+        sync_channels_[address - desc_.sync_channels_address] = value;
     } else if (address >= desc_.users_address && address < desc_.users_address + desc_.user_count) {
         users_[address - desc_.users_address] = value;
         Logger::debug("EVSYS: User set to channel " + std::to_string(value));
         rebuild_cache();
+    } else if (desc_.sync_users_address != 0 && address >= desc_.sync_users_address &&
+               address < desc_.sync_users_address + desc_.sync_user_count) {
+        sync_users_[address - desc_.sync_users_address] = value;
     }
 }
 

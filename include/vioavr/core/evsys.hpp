@@ -49,9 +49,12 @@ private:
     u8 strobe_ {0x00};
     std::vector<u8> channels_;
     std::vector<u8> users_;
+    u8 sync_strobe_ {0};
+    std::vector<u8> sync_channels_;
+    std::vector<u8> sync_users_;
     std::vector<bool> channel_levels_;
 
-    std::array<AddressRange, 3> ranges_ {};
+    std::array<AddressRange, 6> ranges_ {};
     
     // Maps user index -> callback
     std::vector<EventCallback> callbacks_;
