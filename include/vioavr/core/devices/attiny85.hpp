@@ -56,7 +56,7 @@ inline constexpr DeviceDescriptor attiny85 {
             .compare_b_vector_index = 11U,
             .overflow_vector_index = 5U,
             .compare_a_enable_mask = 0x10U,
-            .compare_b_enable_mask = 0x20U,
+            .compare_b_enable_mask = 0x08U,
             .overflow_enable_mask = 0x02U,
             .timer_index = 0U,
         }
@@ -76,6 +76,9 @@ inline constexpr DeviceDescriptor attiny85 {
             .compare_a_vector_index = 3U,
             .compare_b_vector_index = 9U,
             .overflow_vector_index = 4U,
+            .compare_a_enable_mask = 0x40U,
+            .compare_b_enable_mask = 0x20U,
+            .overflow_enable_mask = 0x04U,
         }
     }},
 

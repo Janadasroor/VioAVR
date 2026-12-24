@@ -38,14 +38,14 @@ inline constexpr DeviceDescriptor attiny861a {
     .ac_count = 1U,
     .acs = {{
         {
-            .acsr_address = 0x29U,
+            .acsr_address = 0x28U,
         }
     }},
 
     .timer8_count = 1U,
     .timers8 = {{
         {
-            .tcnt_address = 0x34U,
+            .tcnt_address = 0x52U,
             .ocra_address = 0x33U,
             .ocrb_address = 0x32U,
             .tccra_address = 0x35U,
@@ -53,6 +53,9 @@ inline constexpr DeviceDescriptor attiny861a {
             .compare_a_vector_index = 14U,
             .compare_b_vector_index = 15U,
             .overflow_vector_index = 6U,
+            .compare_a_enable_mask = 0x10U,
+            .compare_b_enable_mask = 0x08U,
+            .overflow_enable_mask = 0x02U,
             .timer_index = 0U,
         }
     }},
@@ -78,6 +81,9 @@ inline constexpr DeviceDescriptor attiny861a {
             .compare_b_vector_index = 4U,
             .compare_d_vector_index = 17U,
             .overflow_vector_index = 5U,
+            .compare_a_enable_mask = 0x40U,
+            .compare_b_enable_mask = 0x20U,
+            .overflow_enable_mask = 0x04U,
         }
     }},
 

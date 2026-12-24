@@ -42,6 +42,7 @@ inline constexpr DeviceDescriptor attiny26 {
     .timers8 = {{
         {
             .tcnt_address = 0x52U,
+            .overflow_enable_mask = 0x02U,
             .timer_index = 0U,
         }
     }},
@@ -57,6 +58,9 @@ inline constexpr DeviceDescriptor attiny26 {
             .timsk_address = 0x59U,
             .tccra_address = 0x50U,
             .tccrb_address = 0x4FU,
+            .compare_a_enable_mask = 0x40U,
+            .compare_b_enable_mask = 0x20U,
+            .overflow_enable_mask = 0x04U,
         }
     }},
 

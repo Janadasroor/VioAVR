@@ -4,6 +4,22 @@
 #include "vioavr/core/pin_mux.hpp"
 #include "vioavr/core/device.hpp"
 #include "vioavr/core/devices/attiny412.hpp"
+#include "vioavr/core/devices/attiny1626.hpp"
+#include "vioavr/core/devices/attiny424.hpp"
+#include "vioavr/core/devices/attiny1627.hpp"
+#include "vioavr/core/devices/attiny1616.hpp"
+#include "vioavr/core/devices/attiny406.hpp"
+#include "vioavr/core/devices/attiny1634.hpp"
+#include "vioavr/core/devices/attiny167.hpp"
+#include "vioavr/core/devices/attiny10.hpp"
+#include "vioavr/core/devices/attiny40.hpp"
+#include "vioavr/core/devices/attiny861.hpp"
+#include "vioavr/core/devices/attiny828.hpp"
+#include "vioavr/core/devices/attiny20.hpp"
+#include "vioavr/core/devices/attiny15.hpp"
+#include "vioavr/core/devices/attiny841.hpp"
+#include "vioavr/core/devices/attiny85.hpp"
+#include "vioavr/core/devices/attiny13a.hpp"
 
 using namespace vioavr::core;
 
@@ -297,9 +313,9 @@ TEST_CASE("tinyAVR 2-series header fixes: SP, PORT, USART, CCL, and ADC0 STATUS"
 }
 
 TEST_CASE("ATtiny1626 ADC0 tinyAVR 2-series bitfields match ATDF") {
-    auto m = Machine::create("attiny1626");
+    auto m = Machine::create_for_device("ATtiny1626");
     REQUIRE(m != nullptr);
-    auto& bus = m->memory_bus();
+    auto& bus = m->bus();
     m->analog_signal_bank().set_voltage(1, 1.024);
     m->analog_signal_bank().set_voltage(2, 2.274);
 
@@ -378,4 +394,42 @@ TEST_CASE("tinyAVR 0/1-series header fixes: CPU.SPH, PORTMUX CTRLB, and TCA0 WO 
 
     // Confirm vector_index (0xFFU = unset) was preserved on PORTA/B
     CHECK(attiny406.ports[1].vector_index == 255U);
+}
+
+TEST_CASE("classic ATtiny header fixes: vectors, AVR8L ports, ACSRA, UART1, and Timer0/1") {
+    using namespace vioavr::core::devices;
+
+    // 16 KB flash devices use 4-byte interrupt vectors
+    CHECK(attiny1634.interrupt_vector_size == 4U);
+    CHECK(attiny167.interrupt_vector_size == 4U);
+
+    // AVR8L PORTB/PORTA base addresses (no +0x20 bias)
+    CHECK(attiny10.ports[0].pin_address == 0x00U);
+    CHECK(attiny10.ports[0].ddr_address == 0x01U);
+    CHECK(attiny10.ports[0].port_address == 0x02U);
+    CHECK(attiny40.ports[0].pin_address == 0x04U); // PORTB
+    CHECK(attiny40.ports[1].pin_address == 0x1BU); // PORTC
+    CHECK(attiny40.ports[2].pin_address == 0x00U); // PORTA
+
+    // ACSRA addresses
+    CHECK(attiny861.acs[0].acsr_address == 0x28U);
+    CHECK(attiny1634.acs[0].acsr_address == 0x26U);
+    CHECK(attiny828.acs[0].acsr_address == 0x50U);
+    CHECK(attiny20.acs[0].acsr_address == 0x14U);
+    CHECK(attiny15.acs[0].acsr_address == 0x28U);
+
+    // ATtiny441/841 UART1 addresses
+    CHECK(attiny841.uarts[1].udr_address == 0x90U);
+    CHECK(attiny841.uarts[1].ucsra_address == 0x96U);
+    CHECK(attiny841.uarts[1].ucsrb_address == 0x95U);
+    CHECK(attiny841.uarts[1].ucsrc_address == 0x94U);
+
+    // Timer0/1 addresses and TIMSK masks
+    CHECK(attiny85.timers8[0].compare_b_enable_mask == 0x08U);
+    CHECK(attiny861.timers8[0].tcnt_address == 0x52U);
+    CHECK(attiny15.adcs[0].admux_address == 0x27U);
+    CHECK(attiny15.timers16[0].tcnt_address == 0x4FU);
+    CHECK(attiny13a.timers8[0].overflow_enable_mask == 0x02U);
+    CHECK(attiny13a.timers8[0].compare_a_enable_mask == 0x04U);
+    CHECK(attiny13a.timers8[0].compare_b_enable_mask == 0x08U);
 }

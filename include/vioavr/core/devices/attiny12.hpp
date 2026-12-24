@@ -25,15 +25,16 @@ inline constexpr DeviceDescriptor attiny12 {
     .ac_count = 1U,
     .acs = {{
         {
-            .acsr_address = 0x08U,
+            .acsr_address = 0x28U,
         }
     }},
 
     .timer8_count = 1U,
     .timers8 = {{
         {
-            .tcnt_address = 0x32U,
+            .tcnt_address = 0x52U,
             .overflow_vector_index = 3U,
+            .overflow_enable_mask = 0x02U,
             .timer_index = 0U,
         }
     }},

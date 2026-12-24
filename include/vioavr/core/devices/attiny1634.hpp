@@ -10,7 +10,7 @@ inline constexpr DeviceDescriptor attiny1634 {
     .sram_start = 0x0100U,
     .eeprom_bytes = 256U,
     .interrupt_vector_count = 28U,
-    .interrupt_vector_size = 2U,
+    .interrupt_vector_size = 4U,
     .flash_page_size = 0x20U,
     .register_file_range = { 0x0000, 0x001F },
     .io_range = { 0x0020, 0x005F },
@@ -38,7 +38,7 @@ inline constexpr DeviceDescriptor attiny1634 {
     .ac_count = 1U,
     .acs = {{
         {
-            .acsr_address = 0x25U,
+            .acsr_address = 0x26U,
         }
     }},
 
@@ -53,6 +53,8 @@ inline constexpr DeviceDescriptor attiny1634 {
             .compare_a_vector_index = 10U,
             .compare_b_vector_index = 11U,
             .overflow_vector_index = 12U,
+            .compare_a_enable_mask = 0x01U,
+            .overflow_enable_mask = 0x02U,
             .timer_index = 0U,
         }
     }},
@@ -73,6 +75,9 @@ inline constexpr DeviceDescriptor attiny1634 {
             .compare_a_vector_index = 7U,
             .compare_b_vector_index = 8U,
             .overflow_vector_index = 9U,
+            .compare_a_enable_mask = 0x40U,
+            .compare_b_enable_mask = 0x20U,
+            .overflow_enable_mask = 0x80U,
         }
     }},
 

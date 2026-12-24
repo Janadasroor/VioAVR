@@ -95,10 +95,10 @@ inline constexpr DeviceDescriptor attiny441 {
         {
         },
         {
-            .udr_address = 0x80U,
-            .ucsra_address = 0x86U,
-            .ucsrb_address = 0x85U,
-            .ucsrc_address = 0x84U,
+            .udr_address = 0x90U,
+            .ucsra_address = 0x96U,
+            .ucsrb_address = 0x95U,
+            .ucsrc_address = 0x94U,
         }
     }},
 
