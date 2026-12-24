@@ -1,0 +1,16 @@
+# Real-World Co-Simulation Tests (`VioAVR` + `VioMATRIXC`)
+
+End-to-end mixed-signal test circuits pairing real ATmega328P firmware (compiled with `avr-gcc`) with real SPICE analog circuits via `VioMATRIXC`'s `d_cosim` engine and `libavr_cosim.so`:
+
+1. **`pwm_rc_dac`** — Timer0 Fast PWM (62.5 kHz, `PD6`/`OC0A`) into a 1 kΩ / 100 nF RC low-pass DAC; verifies steady-state settling at 25% (~1.25 V) and 75% (~3.75 V) duty cycles (uses `step=1e-7`).
+2. **`bjt_led_driver`** — `PB5` driving a `2N2222` NPN low-side switch, red LED diode model, and 220 Ω resistor on a 5 V rail; verifies `Vce_on < 0.30 V`, `Vce_off > 3.5 V`, and LED current ~12–16 mA.
+3. **`button_debounce_led`** — `PD2` software debounce rejecting a 5 µs contact-bounce glitch and cleanly latching `PB5` on a real button press.
+4. **`dual_mcu_mosfet`** — Two ATmega328P chips in one `d_cosim` instance (Master `PB5` → Slave `PD2` inverter → Slave `PB5` → 12 V N-channel MOSFET switching a 50 Ω load).
+
+## Run
+
+Requires `avr-gcc`, `avr-objcopy`, `gcc`, a built `libavr_cosim.so`, and an extracted `VioMATRIXC` (>= `v1.0.2`) release directory:
+
+```bash
+VMX_DIR=/path/to/viomatrixc-linux-x86_64 bash tests/cosim/real_world/run.sh
+```
