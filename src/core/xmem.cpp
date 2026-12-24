@@ -93,6 +93,18 @@ u16 Xmem::get_address_mask() const noexcept {
     return 0xFFFFU >> xmm_bits;
 }
 
+u8 Xmem::released_portc_mask() const noexcept {
+    if (!enabled()) return 0x00U;
+    u8 xmm_bits = (xmcrb_ & desc_.xmem.xmm_mask);
+    u8 mask_val = desc_.xmem.xmm_mask;
+    if (mask_val > 0) {
+        while (!(mask_val & 1)) { mask_val >>= 1; xmm_bits >>= 1; }
+    }
+    if (xmm_bits == 0) return 0x00U;
+    if (xmm_bits > 7) xmm_bits = 7;
+    return static_cast<u8>((0xFFU << (8U - xmm_bits)) & 0xFFU);
+}
+
 bool Xmem::enabled() const noexcept {
     if ((xmcra_ & desc_.xmem.sre_mask) != 0U) return true;
     if (desc_.xmem.mcucr_address != 0U && (cpu_control_.mcucr() & desc_.xmem.sre_mask) != 0U) return true;
