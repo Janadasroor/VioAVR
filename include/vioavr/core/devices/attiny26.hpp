@@ -17,7 +17,7 @@ inline constexpr DeviceDescriptor attiny26 {
     .extended_io_range = { 0x0060, 0x005F },
 
     .spl_address = 0x5DU,
-    .sph_address = 0x5EU,
+    .sph_address = 0x0U,
     .sreg_address = 0x5FU,
     .sigrd_mask = 0x20U,
     .spmen_mask = 0x01U,

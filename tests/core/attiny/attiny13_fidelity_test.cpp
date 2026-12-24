@@ -47,3 +47,57 @@ TEST_CASE("ATtiny13 — ADC conversion") {
     CHECK((bus.read_data(0x26U) & 0x10U) != 0U);
     CHECK((bus.read_data(0x26U) & 0x40U) == 0U);
 }
+
+TEST_CASE("AVR8L Regression — 1-word LDS/STS, CCP addresses, and ATtiny26 SPH") {
+    auto machine = Machine::create_for_device("ATtiny10");
+    REQUIRE(machine != nullptr);
+    auto& bus = machine->bus();
+    auto& cpu = machine->cpu();
+    const auto& d = bus.device();
+
+    CHECK(d.is_avr8l == true);
+    CHECK(d.ccp_address == 0x3CU);
+
+    // ATtiny10: SRAM starts at 0x40. Program:
+    //   0: 0xA900 -> STS 0x40, r16
+    //   1: 0xA110 -> LDS r17, 0x40
+    //   2: 0xA91F -> STS 0x4F, r17
+    //   3: 0xA12F -> LDS r18, 0x4F
+    //   4: 0xA920 -> STS 0x40, r18 (sanity)
+    //   5: 0xAF0F -> STS 0x7F, r16 (edge of 0x40..0x7F)
+    //   6: 0xA73F -> LDS r19, 0x7F
+    //   7: 0x9408 -> SEI (stop marker)
+    std::vector<u16> prog = {
+        0xA900U, // STS 0x40, r16
+        0xA110U, // LDS r17, 0x40
+        0xA91FU, // STS 0x4F, r17
+        0xA12FU, // LDS r18, 0x4F
+        0xAF0FU, // STS 0x7F, r16
+        0xA73FU, // LDS r19, 0x7F
+    };
+    bus.load_flash(prog);
+    machine->reset();
+    cpu.set_register(16U, 0x5AU);
+
+    for (size_t i = 0; i < prog.size(); ++i) {
+        cpu.step();
+    }
+    CHECK(bus.read_data(0x40U) == 0x5AU);
+    CHECK(cpu.registers()[17] == 0x5AU);
+    CHECK(bus.read_data(0x4FU) == 0x5AU);
+    CHECK(cpu.registers()[18] == 0x5AU);
+    CHECK(bus.read_data(0x7FU) == 0x5AU);
+    CHECK(cpu.registers()[19] == 0x5AU);
+    CHECK(cpu.program_counter() == prog.size());
+    CHECK(cpu.cycles() == prog.size() * 2U);
+
+    // ATtiny1634 CCP address = 0x4F (I/O 0x2F + 0x20)
+    auto m1634 = Machine::create_for_device("ATtiny1634");
+    REQUIRE(m1634 != nullptr);
+    CHECK(m1634->bus().device().ccp_address == 0x4FU);
+
+    // ATtiny26 has 1-byte SP only (no SPH)
+    auto m26 = Machine::create_for_device("ATtiny26");
+    REQUIRE(m26 != nullptr);
+    CHECK(m26->bus().device().sph_address == 0x0U);
+}
