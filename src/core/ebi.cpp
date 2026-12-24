@@ -36,9 +36,8 @@ u16 Ebi::cs_baseaddr_address(const EbiDescriptor& desc, u8 cs_index) noexcept {
 }
 
 Ebi::Ebi(std::string_view name, const EbiDescriptor& desc) noexcept
-    : name_(name), desc_(desc)
+    : name_(name), desc_(desc), memory_(kExternalMemorySize, 0U)
 {
-    memory_.resize(kExternalMemorySize, 0U);
     update_ranges();
 }
 

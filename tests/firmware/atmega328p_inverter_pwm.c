@@ -57,7 +57,7 @@ static void init_timer_led(void)
 
 static volatile uint16_t led_timer_count = 0;
 
-ISR(TIMER0_COMP_A_vect)
+ISR(TIMER0_COMPA_vect)
 {
     if (++led_timer_count >= 122) {
         led_timer_count = 0;
