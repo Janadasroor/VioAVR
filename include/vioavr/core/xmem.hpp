@@ -29,6 +29,9 @@ public:
     // CPU queries this to add wait states
     [[nodiscard]] u8 get_wait_states(u16 address) const noexcept;
     [[nodiscard]] u16 get_address_mask() const noexcept;
+    /// Returns bitmask of high-address Port C pins released to GPIO/Hi-Z
+    /// by XMCRB.XMM[2:0] when XMEM is enabled (ATmega2560 Table 9-4).
+    [[nodiscard]] u8 released_portc_mask() const noexcept;
 
 private:
     const DeviceDescriptor& desc_;

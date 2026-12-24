@@ -110,3 +110,28 @@ TEST_CASE("XMEM: Banking (XMBK)") {
     bus.write_data(devices::atmega2560.xmem.xmcrb_address, 0x00);
     CHECK(bus.read_data(0x4000) == 0x11);
 }
+
+TEST_CASE("XMEM: XMCRB.XMM Port C Released Pin Mask (ATmega2560 Table 9-4)") {
+    MemoryBus bus {devices::atmega2560};
+    AvrCpu cpu {bus};
+    Xmem xmem {devices::atmega2560, cpu.control()};
+    bus.attach_peripheral(xmem);
+    bus.set_xmem(&xmem);
+
+    // Disabled -> no Port C pins claimed/released
+    CHECK(xmem.released_portc_mask() == 0x00U);
+
+    // Enable XMEM (SRE=0x80)
+    bus.write_data(devices::atmega2560.xmem.xmcra_address, 0x80U);
+    bus.write_data(devices::atmega2560.xmem.xmcrb_address, 0x00U);
+    CHECK(xmem.released_portc_mask() == 0x00U); // none
+
+    bus.write_data(devices::atmega2560.xmem.xmcrb_address, 0x01U);
+    CHECK(xmem.released_portc_mask() == 0x80U); // PC7
+
+    bus.write_data(devices::atmega2560.xmem.xmcrb_address, 0x02U);
+    CHECK(xmem.released_portc_mask() == 0xC0U); // PC7..PC6
+
+    bus.write_data(devices::atmega2560.xmem.xmcrb_address, 0x07U);
+    CHECK(xmem.released_portc_mask() == 0xFEU); // PC7..PC1 (PC0 stays A8)
+}
