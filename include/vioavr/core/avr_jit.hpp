@@ -151,6 +151,9 @@ public:
     void* allocate_executable(size_t size);
     void free_executable(void* ptr, size_t size);
 
+    // Configure AVR8L mode so 1-word LDS/STS (0xA000..0xAFFF) falls back to interpreter.
+    void set_avr8l(bool enabled) noexcept { is_avr8l_ = enabled; }
+
     // Get number of cached blocks
     size_t cache_size() const { return cache_.blocks.size(); }
 
@@ -173,6 +176,7 @@ private:
     uint32_t flash_size_{0};
     u16 sreg_address_{0x5F};
     u16 io_base_{0x20};
+    bool is_avr8l_{false};
 
     // Block translation context (set by translate() before calling translate_instruction)
     uint32_t block_start_pc_{0};

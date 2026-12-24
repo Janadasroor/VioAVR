@@ -781,6 +781,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             return 1;
         }
 
+        if (is_avr8l_ && (opcode & 0xF000U) == 0xA000U) {
+            return 0; // AVR8L 1-word LDS/STS fallback to interpreter
+        }
+
         // LDD Y+q: (opcode & 0xD208) == 0x8008
         if ((opcode & 0xD208) == 0x8008) {
             uint8_t dest = static_cast<uint8_t>((opcode >> 4) & 0x1F);
