@@ -59,6 +59,7 @@ void Timer10::reset() noexcept {
     pllcsr_ = 0;
     pll_locked_ = false;
     pll_lock_counter_ = 0;
+    update_interrupt_pending();
 }
 
 void Timer10::tick(u64 elapsed_cycles) noexcept {
@@ -161,8 +162,10 @@ void Timer10::write(u16 address, u8 value) noexcept {
         dt4_ = value;
     } else if (address == desc_.timsk_address) {
         timsk_ = value;
+        update_interrupt_pending();
     } else if (address == desc_.tifr_address) {
         tifr_ &= ~value;
+        update_interrupt_pending();
     } else if (address == desc_.pllcsr_address) {
         pllcsr_ = value;
         pll_enabled_ = (value & 0x04U) != 0; // PCKE: PLL clock to timer
@@ -188,10 +191,10 @@ bool Timer10::pending_interrupt_request(InterruptRequest& request) const noexcep
 }
 
 bool Timer10::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (request.vector_index == desc_.compare_a_vector_index) { tifr_ &= 0xBFU; return true; }
-    if (request.vector_index == desc_.compare_b_vector_index) { tifr_ &= 0xDFU; return true; }
-    if (request.vector_index == desc_.compare_d_vector_index) { tifr_ &= 0x7FU; return true; }
-    if (request.vector_index == desc_.overflow_vector_index) { tifr_ &= 0xFBU; return true; }
+    if (request.vector_index == desc_.compare_a_vector_index && (tifr_ & 0x40U) && (timsk_ & 0x40U)) { tifr_ &= 0xBFU; update_interrupt_pending(); return true; }
+    if (request.vector_index == desc_.compare_b_vector_index && (tifr_ & 0x20U) && (timsk_ & 0x20U)) { tifr_ &= 0xDFU; update_interrupt_pending(); return true; }
+    if (request.vector_index == desc_.compare_d_vector_index && (tifr_ & 0x80U) && (timsk_ & 0x80U)) { tifr_ &= 0x7FU; update_interrupt_pending(); return true; }
+    if (request.vector_index == desc_.overflow_vector_index && (tifr_ & 0x04U) && (timsk_ & 0x04U)) { tifr_ &= 0xFBU; update_interrupt_pending(); return true; }
     return false;
 }
 
@@ -210,6 +213,11 @@ bool Timer10::power_reduction_enabled() const noexcept {
         return (bus_->read_data(desc_.pr_address) & (1U << desc_.pr_bit)) != 0U;
     }
     return false;
+}
+
+void Timer10::update_interrupt_pending() noexcept {
+    InterruptRequest req{};
+    set_interrupt_pending(pending_interrupt_request(req));
 }
 
 void Timer10::perform_tick() noexcept {
@@ -268,6 +276,7 @@ void Timer10::apply_pin_level(std::optional<BoundPin> pin, bool high) noexcept {
 
 void Timer10::handle_compare_match_a() noexcept {
     tifr_ |= 0x40U;
+    update_interrupt_pending();
     if (adc_) adc_->notify_auto_trigger(desc_.compare_a_trigger_source);
     u8 com = (tccra_ >> 6) & 0x03;
     if (com == 2) { // Non-inverting
@@ -299,6 +308,7 @@ void Timer10::handle_compare_match_a() noexcept {
 
 void Timer10::handle_compare_match_b() noexcept {
     tifr_ |= 0x20U;
+    update_interrupt_pending();
     if (adc_) adc_->notify_auto_trigger(desc_.compare_b_trigger_source);
     u8 com = (tccra_ >> 4) & 0x03;
     if (com == 2) {
@@ -330,6 +340,7 @@ void Timer10::handle_compare_match_b() noexcept {
 
 void Timer10::handle_compare_match_d() noexcept {
     tifr_ |= 0x80U;
+    update_interrupt_pending();
     if (adc_) adc_->notify_auto_trigger(desc_.compare_d_trigger_source);
     u8 com = (tccrc_ >> 2) & 0x03U; // COM4D is TCCR4C bits 3:2
     if (com == 2) {
@@ -361,6 +372,7 @@ void Timer10::handle_compare_match_d() noexcept {
 
 void Timer10::handle_overflow() noexcept {
     tifr_ |= 0x04U;
+    update_interrupt_pending();
     if (adc_) adc_->notify_auto_trigger(desc_.overflow_trigger_source);
     
     u8 wgm = tccrd_ & 0x03U;

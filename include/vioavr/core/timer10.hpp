@@ -58,6 +58,7 @@ private:
     void handle_compare_match_b() noexcept;
     void handle_compare_match_d() noexcept;
     void handle_overflow() noexcept;
+    void update_interrupt_pending() noexcept;
 
     const std::string name_;
     Timer10Descriptor desc_;

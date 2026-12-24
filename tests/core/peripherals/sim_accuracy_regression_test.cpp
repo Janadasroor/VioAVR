@@ -2466,3 +2466,51 @@ TEST_CASE("Legacy ATmega / AT90 descriptors & Timer10 PLL lock regression checks
     bus.tick_peripherals(97);     // remaining = 3 (< 5, previously underflowed on read!)
     CHECK((bus.read_data(0x49U) & 0x01U) == 0x01U); // PLOCK set cleanly
 }
+
+TEST_CASE("Timer10 interrupt pending, ATmega32U4 ADC_vect/MUX5, and EVSYS.STROBE -> TCB0") {
+    using vioavr::core::DeviceCatalog;
+    using vioavr::core::InterruptRequest;
+    using vioavr::core::Machine;
+
+    // 1. ATmega32U4 Timer4 (Timer10): TIMER4_OVF (vec 41) must become pending and clear cleanly
+    {
+        Machine m32u4(*DeviceCatalog::find("ATmega32U4"));
+        auto& bus = m32u4.bus();
+        bus.write_data(0xD1U, 0x10U); // OCR4C = 16 (TOP)
+        bus.write_data(0x72U, 0x04U); // TIMSK4 = TOIE4
+        bus.write_data(0xC1U, 0x01U); // TCCR4B = CS40 (clk/1)
+        bus.tick_peripherals(20U);
+        InterruptRequest req{};
+        CHECK(bus.pending_interrupt_request(req));
+        CHECK(req.vector_index == 41U); // TIMER4_OVF
+        CHECK(bus.consume_interrupt_request(req));
+        CHECK((bus.read_data(0x39U) & 0x04U) == 0U);
+    }
+
+    // 2. ATmega32U4 ADC: MUX5=1 selects ADC8 (PB4) and fires ADC_vect (vec 29)
+    {
+        Machine m32u4(*DeviceCatalog::find("ATmega32U4"));
+        auto& bus = m32u4.bus();
+        m32u4.analog_signal_bank().set_voltage(8, 2.5);
+        bus.write_data(0x7CU, 0x40U); // ADMUX: AVCC ref, MUX=0
+        bus.write_data(0x7BU, 0x20U); // ADCSRB: MUX5=1 -> ADC8
+        bus.write_data(0x7AU, 0xDFU); // ADCSRA: ADEN|ADSC|ADIE|DIV128
+        bus.tick_peripherals(4000U);
+        InterruptRequest req{};
+        CHECK(bus.pending_interrupt_request(req));
+        CHECK(req.vector_index == 29U); // ADC_vect
+        CHECK(bus.consume_interrupt_request(req));
+    }
+
+    // 3. ATmega4809 EVSYS.STROBE (0x0180) -> USERTCB0 (0x01B4 per ATDF) -> TCB0.INTFLAGS CAPT
+    {
+        Machine m4809(*DeviceCatalog::find("ATmega4809"));
+        auto& bus = m4809.bus();
+        bus.write_data(0x0A81U, 0x03U); // TCB0.CTRLB = CNTMODE=CAPT (3)
+        bus.write_data(0x0A84U, 0x01U); // TCB0.EVCTRL = CAPTEI=1
+        bus.write_data(0x0A80U, 0x01U); // TCB0.CTRLA = ENABLE=1
+        bus.write_data(0x01B4U, 0x01U); // EVSYS.USERTCB0 = CHANNEL0
+        bus.write_data(0x0180U, 0x01U); // EVSYS.STROBE = CH0
+        CHECK((bus.read_data(0x0A86U) & 0x01U) != 0U);
+    }
+}
