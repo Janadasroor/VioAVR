@@ -253,3 +253,45 @@ TEST_CASE("tinyAVR 2-series ADC0 — 12-bit SAMPLE, 32-bit RESULT accumulation, 
     CHECK(sample_diff >= 1018U);
     CHECK(sample_diff <= 1030U);
 }
+
+TEST_CASE("tinyAVR 2-series header fixes: SP, PORT, USART, CCL, and ADC0 STATUS") {
+    using namespace vioavr::core::devices;
+
+    // ATtiny1626 (20-pin)
+    CHECK(attiny1626.spl_address == 0x3DU);
+    CHECK(attiny1626.sph_address == 0x3EU);
+    CHECK(attiny1626.ports[0].pin_ctrl_base == 0x410U);
+    CHECK(attiny1626.ports[0].vector_index == 6U);
+    CHECK(attiny1626.ports[1].pin_ctrl_base == 0x430U);
+    CHECK(attiny1626.ports[1].vector_index == 7U);
+    CHECK(attiny1626.ports[2].pin_ctrl_base == 0x450U);
+    CHECK(attiny1626.ports[2].vector_index == 24U);
+    CHECK(attiny1626.uarts8x[0].txd_pin_address == 0x424U);
+    CHECK(attiny1626.uarts8x[0].txd_pin_bit == 2U);
+    CHECK(attiny1626.uarts8x[0].rxd_pin_address == 0x424U);
+    CHECK(attiny1626.uarts8x[0].rxd_pin_bit == 3U);
+    CHECK(attiny1626.uarts8x[1].txd_pin_address == 0x404U);
+    CHECK(attiny1626.uarts8x[1].txd_pin_bit == 1U);
+    CHECK(attiny1626.uarts8x[1].rxd_pin_address == 0x404U);
+    CHECK(attiny1626.uarts8x[1].rxd_pin_bit == 2U);
+    CHECK(attiny1626.ccl.luts[0].output_pin_address == 0x404U);
+    CHECK(attiny1626.ccl.luts[0].output_bit_index == 4U);
+    CHECK(attiny1626.ccl.luts[1].output_pin_address == 0x404U);
+    CHECK(attiny1626.ccl.luts[1].output_bit_index == 7U);
+    CHECK(attiny1626.ccl.luts[2].output_pin_address == 0x424U);
+    CHECK(attiny1626.ccl.luts[2].output_bit_index == 3U);
+    CHECK(attiny1626.ccl.luts[3].output_pin_address == 0x404U);
+    CHECK(attiny1626.ccl.luts[3].output_bit_index == 5U);
+    CHECK(attiny1626.adcs8x[0].status_address == 0x606U);
+    CHECK(attiny1626.adcs8x[0].wcomp_vector_index == 21U);
+
+    // ATtiny424 (14-pin): USART1 default stays PA1/PA2, LUT3 stays PA5
+    CHECK(attiny424.uarts8x[0].txd_pin_address == 0x424U);
+    CHECK(attiny424.uarts8x[1].txd_pin_address == 0x404U);
+    CHECK(attiny424.ccl.luts[3].output_pin_address == 0x404U);
+    CHECK(attiny424.ccl.luts[3].output_bit_index == 5U);
+
+    // ATtiny1627 (24-pin): LUT3 defaults to PC4
+    CHECK(attiny1627.ccl.luts[3].output_pin_address == 0x444U);
+    CHECK(attiny1627.ccl.luts[3].output_bit_index == 4U);
+}
