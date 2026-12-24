@@ -99,7 +99,7 @@ TEST_CASE("AVR8X SPI - Interrupt Enable") {
 
     // Interrupt should now be pending
     CHECK(spi_list[0]->pending_interrupt_request(req));
-    CHECK(req.vector_index == 12);
+    CHECK(req.vector_index == 16); // ATmega4809 SPI0.INT per ATDF
 
     // Consume it
     CHECK(spi_list[0]->consume_interrupt_request(req));

@@ -75,7 +75,7 @@ inline constexpr DeviceDescriptor atmega8 {
     .ac_count = 1U,
     .acs = {{ {
                 .acsr_address = 0x28U, .accon_address = 0, .didr_address = 0x0U,
-                .vector_index = 0U,
+                .vector_index = 16U,
                 .aip_pin_address = 0x30U, .aip_pin_bit = 6U, .aim_pin_address = 0x30U, .aim_pin_bit = 7U,
                 .acd_mask = 0x80U, .acbg_mask = 0x40U, .aco_mask = 0x20U,
                 .acif_mask = 0x10U, .acie_mask = 0x8U, .acic_mask = 0x4U, .acis_mask = 0x3U
@@ -256,7 +256,7 @@ inline constexpr DeviceDescriptor atmega8 {
     .eeproms = {{ {
             .eecr_address = 0x3CU, .eedr_address = 0x3DU, .eearl_address = 0x3EU, .eearh_address = 0x3FU,
             .eecr_reset = 0x0U,
-            .vector_index = 0U,
+            .vector_index = 15U,
             .size = 0x200U,
             .mapped_data = { 0x0U, 0x0U }
         } }},

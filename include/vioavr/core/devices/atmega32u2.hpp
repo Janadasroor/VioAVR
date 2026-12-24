@@ -102,7 +102,7 @@ inline constexpr DeviceDescriptor atmega32u2 {
             .timer_index = 1U,
             .capture_vector_index = 14U,
             .compare_a_vector_index = 15U,
-            .compare_b_vector_index = 15U,
+            .compare_b_vector_index = 16U,
             .compare_c_vector_index = 17U,
             .overflow_vector_index = 18U,
             .ocra_pin_address = 0x28U, .ocra_pin_bit = 6U, .ocrb_pin_address = 0x28U, .ocrb_pin_bit = 5U, .ocrc_pin_address = 0x25U, .ocrc_pin_bit = 7U,

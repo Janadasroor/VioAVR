@@ -106,7 +106,7 @@ inline constexpr DeviceDescriptor atmega406 {
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .tccrc_reset = 0x0U,
             .timer_index = 1U,
             .capture_vector_index = 0U,
-            .compare_a_vector_index = 0U,
+            .compare_a_vector_index = 10U,
             .compare_b_vector_index = 0U,
             .compare_c_vector_index = 0U,
             .overflow_vector_index = 11U,
@@ -192,7 +192,7 @@ inline constexpr DeviceDescriptor atmega406 {
     .twi_count = 1U,
     .twis = {{ {
                 .twbr_address = 0xB8U, .twsr_address = 0xB9U, .twar_address = 0xBAU, .twdr_address = 0xBBU, .twcr_address = 0xBCU, .twamr_address = 0xBDU,
-                .vector_index = 15U,
+                .vector_index = 16U,
                 .twint_mask = 0x80U, .twen_mask = 0x4U, .twie_mask = 0x1U, .twsto_mask = 0x10U, .twsta_mask = 0x20U, .twea_mask = 0x40U,
                 .pr_address = 100, .pr_bit = 3
             } }},

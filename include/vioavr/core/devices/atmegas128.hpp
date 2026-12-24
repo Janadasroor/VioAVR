@@ -240,9 +240,9 @@ inline constexpr DeviceDescriptor atmegas128 {
         {
             .udr_address = 0x9CU, .ucsra_address = 0x9BU, .ucsrb_address = 0x9AU, .ucsrc_address = 0x9DU, .ubrrl_address = 0x99U, .ubrrh_address = 0x98U,
             .ucsra_reset = 0x0U, .ucsrb_reset = 0x0U, .ucsrc_reset = 0x0U,
-            .rx_vector_index = 18U,
-            .udre_vector_index = 19U,
-            .tx_vector_index = 20U,
+            .rx_vector_index = 30U,
+            .udre_vector_index = 31U,
+            .tx_vector_index = 32U,
             .u2x_mask = 0x2U, 
             .rxc_mask = 0x80U, 
             .txc_mask = 0x40U, 

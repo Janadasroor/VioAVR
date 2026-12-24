@@ -346,10 +346,14 @@ TEST_CASE("AnalogComparator: interrupt_mode selects correct register") {
 // ============================================================================
 
 TEST_CASE("Adc8x: STATUS register at descriptor address returns ADCBUSY") {
-    const auto& desc = devices::atmega4809.adcs8x[0];
+    // ATmega4809 has no ADC0.STATUS register (offset 0x0D is TEMP)
+    CHECK(devices::atmega4809.adcs8x[0].status_address == 0U);
+    // ATtiny424 has ADC0.STATUS at 0x606
+    const auto* t424 = DeviceCatalog::find("ATtiny424");
+    REQUIRE(t424 != nullptr);
+    const auto& desc = t424->adcs8x[0];
     REQUIRE(desc.status_address != 0);
-    // ATmega4809: STATUS is at CTRLA+13 = 0x60D
-    CHECK(desc.status_address == 0x60DU);
+    CHECK(desc.status_address == 0x606U);
 
     Adc8x adc(desc);
     AnalogSignalBank bank;
@@ -485,4 +489,70 @@ TEST_CASE("AVR Dx/Ex/Lx/Sx ATDF Audit — All 8 Subfamilies") {
     CHECK(sd->ports[0].pin_ctrl_base == 0x410U);
     CHECK(sd->nvm_ctrls[0].vector_index == 47U);
     CHECK(sd->ccl.seqctrl_addresses[1] == 0x1C2U);
+}
+
+TEST_CASE("ATmega / megaAVR-0 / AT90 ATDF Audit — Representative Devices") {
+    using namespace vioavr::core;
+
+    const auto* m4809 = DeviceCatalog::find("ATmega4809");
+    REQUIRE(m4809 != nullptr);
+    CHECK(m4809->spis8x[0].vector_index == 16U);
+    CHECK(m4809->timers_rtc[0].ovf_vector_index == 3U);
+    CHECK(m4809->ccl.vector_index == 5U);
+    CHECK(m4809->nvm_ctrls[0].vector_index == 30U);
+    CHECK(m4809->evsys.evout_user_start == 9U);
+    CHECK(m4809->evsys.evout_user_count == 6U);
+    CHECK(m4809->adcs8x[0].status_address == 0U);
+    CHECK(m4809->interrupt_vector_count == 40U);
+
+    const auto* can128 = DeviceCatalog::find("AT90CAN128");
+    REQUIRE(can128 != nullptr);
+    CHECK(can128->uarts[1].rx_vector_index == 32U);
+    CHECK(can128->uarts[1].udre_vector_index == 33U);
+    CHECK(can128->uarts[1].tx_vector_index == 34U);
+    CHECK(can128->timers8[0].compare_a_vector_index == 16U);
+    CHECK(can128->timers8[1].compare_a_vector_index == 9U);
+
+    const auto* pwm1 = DeviceCatalog::find("AT90PWM1");
+    REQUIRE(pwm1 != nullptr);
+    CHECK(pwm1->timers16[0].capture_vector_index == 11U);
+    CHECK(pwm1->acs[0].vector_index == 7U);
+    CHECK(pwm1->acs[1].vector_index == 9U);
+    CHECK(pwm1->dac_count == 0U);
+
+    const auto* usb82 = DeviceCatalog::find("AT90USB82");
+    REQUIRE(usb82 != nullptr);
+    CHECK(usb82->interrupt_vector_size == 2U);
+    CHECK(usb82->timers16[0].compare_b_vector_index == 16U);
+
+    const auto* m128 = DeviceCatalog::find("ATmega128");
+    REQUIRE(m128 != nullptr);
+    CHECK(m128->timers16[1].timsk_address == 0x7DU);
+    CHECK(m128->timers16[1].tifr_address == 0x7CU);
+    CHECK(m128->timers16[1].capture_enable_mask == 0x20U);
+    CHECK(m128->timers16[1].compare_a_enable_mask == 0x10U);
+    CHECK(m128->timers16[1].compare_b_enable_mask == 0x08U);
+    CHECK(m128->timers16[1].compare_c_enable_mask == 0x02U);
+    CHECK(m128->timers16[1].overflow_enable_mask == 0x04U);
+
+    const auto* m640 = DeviceCatalog::find("ATmega640");
+    REQUIRE(m640 != nullptr);
+    CHECK(m640->uarts[1].rx_vector_index == 36U);
+    CHECK(m640->uarts[2].rx_vector_index == 51U);
+    CHECK(m640->uarts[3].rx_vector_index == 54U);
+
+    const auto* m3290p = DeviceCatalog::find("ATmega3290P");
+    REQUIRE(m3290p != nullptr);
+    CHECK(m3290p->timers8[0].cs_mask == 0x7U);
+    CHECK(m3290p->timers8[0].foca_mask == 0x80U);
+
+    const auto* m32a = DeviceCatalog::find("ATmega32A");
+    REQUIRE(m32a != nullptr);
+    CHECK(m32a->acs[0].vector_index == 18U);
+    CHECK(m32a->wdts[0].wdce_mask == 0x10U);
+
+    const auto* m8u2 = DeviceCatalog::find("ATmega8U2");
+    REQUIRE(m8u2 != nullptr);
+    CHECK(m8u2->interrupt_vector_size == 2U);
+    CHECK(m8u2->timers16[0].compare_b_vector_index == 16U);
 }
