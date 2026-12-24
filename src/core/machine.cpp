@@ -251,7 +251,7 @@ void Machine::initialize_peripherals()
     }
     // XMEGA ClkCtrl (CLK.CTRL/PSCTRL/LOCK/RTCCTRL style at base 0x60)
     if (device_.tc_count > 0U) {
-        auto p = std::make_unique<XmegaClkCtrl>(0x60U, 0x61U, 0x63U, 0x64U);
+        auto p = std::make_unique<XmegaClkCtrl>(0x40U, 0x41U, 0x42U, 0x43U);
         p->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_unlocked(); });
         cpu_->set_xmega_clk_ctrl(p.get());
         bus_->attach_peripheral(*p);

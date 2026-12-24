@@ -20,9 +20,9 @@ public:
     // CLK.CTRL bits
     static constexpr u8 SCLKSEL_MASK = 0x07U;
 
-    // CLK.PSCTRL bits
-    static constexpr u8 PSADIV_MASK  = 0x07U;
-    static constexpr u8 PSBCDIV_MASK = 0x18U;
+    // CLK.PSCTRL bits (ATDF: PSADIV bits 6:2, PSBCDIV bits 1:0)
+    static constexpr u8 PSADIV_MASK  = 0x7CU;
+    static constexpr u8 PSBCDIV_MASK = 0x03U;
 
     enum class ClockSource : u8 {
         rc2mhz  = 0x00,
@@ -36,7 +36,21 @@ public:
     static constexpr u32 SRC_RC32MHZ =  32'000'000U;
     static constexpr u32 SRC_RC32KHZ =      32'768U;
 
-    static constexpr u32 psadiv_table[8] = { 1, 2, 4, 8, 16, 32, 64, 128 };
+    static constexpr u32 psadiv_divisor(u8 psadiv_field) noexcept {
+        switch (psadiv_field) {
+            case 0x00U: return 1U;
+            case 0x01U: return 2U;
+            case 0x03U: return 4U;
+            case 0x05U: return 8U;
+            case 0x07U: return 16U;
+            case 0x09U: return 32U;
+            case 0x0BU: return 64U;
+            case 0x0DU: return 128U;
+            case 0x0FU: return 256U;
+            case 0x11U: return 512U;
+            default:    return 1U;
+        }
+    }
     static constexpr u8 psbcdiv_clkper2[4] = { 1, 2, 4, 2 };
     static constexpr u8 psbcdiv_clkper4[4] = { 1, 1, 1, 2 };
 
@@ -60,7 +74,7 @@ public:
     [[nodiscard]] ClockDomain clock_domain() const noexcept override { return ClockDomain::io; }
 
     void reset() noexcept override {
-        clk_ctrl_  = 0x01U;
+        clk_ctrl_  = 0x00U;
         psctrl_    = 0x00U;
         lock_      = 0x00U;
         rtcctrl_   = 0x00U;
@@ -86,8 +100,8 @@ public:
         } else if (address == psctrl_addr_ && !locked && ccp_ok) {
             psctrl_ = value & (PSADIV_MASK | PSBCDIV_MASK);
             recompute_freq();
-        } else if (address == lock_addr_ && ccp_ok) {
-            lock_ = value & 0x01U;
+        } else if (address == lock_addr_ && !locked && ccp_ok) {
+            lock_ |= (value & 0x01U);
         } else if (address == rtcctrl_addr_) {
             rtcctrl_ = value;
         }
@@ -111,12 +125,12 @@ public:
     }
 
     [[nodiscard]] u32 per2_frequency_hz() const noexcept {
-        u8 idx = (psctrl_ & PSBCDIV_MASK) >> 3U;
+        u8 idx = psctrl_ & PSBCDIV_MASK;
         return effective_freq_hz_ / psbcdiv_clkper2[idx & 3];
     }
 
     [[nodiscard]] u32 per4_frequency_hz() const noexcept {
-        u8 idx = (psctrl_ & PSBCDIV_MASK) >> 3U;
+        u8 idx = psctrl_ & PSBCDIV_MASK;
         return per2_frequency_hz() / psbcdiv_clkper4[idx & 3];
     }
 
@@ -143,8 +157,8 @@ private:
     void recompute_freq() noexcept {
         u32 src = source_frequency_hz();
         u32 old = effective_freq_hz_;
-        u8 psadiv = psctrl_ & PSADIV_MASK;
-        effective_freq_hz_ = src / psadiv_table[psadiv];
+        u8 psadiv = (psctrl_ & PSADIV_MASK) >> 2U;
+        effective_freq_hz_ = src / psadiv_divisor(psadiv);
         if (effective_freq_hz_ != old && on_freq_changed_)
             on_freq_changed_(effective_freq_hz_);
     }
@@ -164,14 +178,14 @@ private:
     std::array<AddressRange, 2> ranges_{};
     u8 range_count_{0};
 
-    u8 clk_ctrl_  {0x01U};
+    u8 clk_ctrl_  {0x00U};
     u8 psctrl_    {0x00U};
     u8 lock_      {0x00U};
     u8 rtcctrl_   {0x00U};
 
     u32 xosc_freq_hz_ {0U};
     u32 pll_freq_hz_  {0U};
-    u32 effective_freq_hz_ {32'000'000U};
+    u32 effective_freq_hz_ {2'000'000U};
 
     FrequencyChangedCallback on_freq_changed_;
     CcpCheckCallback ccp_check_;

@@ -60,6 +60,8 @@ void XmegaAdc::reset() noexcept {
     prescaler_ = 0;
     temp_ = 0;
     sampctrl_ = 0;
+    muxctrl_ = 0;
+    ch_intctrl_ = 0;
     ch0res_ = 0;
     cmp_ = 0;
     ch0res_latch_ = 0;
@@ -103,7 +105,7 @@ void XmegaAdc::complete_conversion() noexcept {
     double vin = 0.0;
     u8 muxpos = 0;
     if (desc_.muxctrl_address) {
-        muxpos = ctrlb_;
+        muxpos = static_cast<u8>((muxctrl_ >> 3) & 0x0FU);
     }
 
     if (signal_bank_) {
@@ -148,9 +150,12 @@ void XmegaAdc::tick(u64 elapsed_cycles) noexcept {
 
 u8 XmegaAdc::read(u16 address) noexcept {
     if (address == desc_.ctrla_address) return ctrla_;
-    if (address == desc_.ctrlb_address || address == desc_.muxctrl_address) return ctrlb_;
-    if (address == desc_.refctrl_address || address == desc_.ch_intctrl_address) return refctrl_;
-    if (address == desc_.intflags_address || address == desc_.evctrl_address) return intflags_;
+    if (address == desc_.ctrlb_address) return ctrlb_;
+    if (address == desc_.muxctrl_address) return muxctrl_;
+    if (address == desc_.refctrl_address) return refctrl_;
+    if (address == desc_.ch_intctrl_address) return ch_intctrl_;
+    if (address == desc_.evctrl_address) return evctrl_;
+    if (address == desc_.intflags_address) return intflags_;
     if (desc_.ctrla_address && address == desc_.ctrla_address + 6) return intflags_;
     if (address == desc_.prescaler_address) return prescaler_;
     if (address == desc_.temp_address) return temp_;
@@ -179,11 +184,15 @@ u8 XmegaAdc::read(u16 address) noexcept {
 void XmegaAdc::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
         ctrla_ = value;
-    } else if (address == desc_.ctrlb_address || address == desc_.muxctrl_address) {
+    } else if (address == desc_.ctrlb_address) {
         ctrlb_ = value;
-    } else if (address == desc_.refctrl_address || address == desc_.ch_intctrl_address) {
+    } else if (address == desc_.muxctrl_address) {
+        muxctrl_ = value;
+    } else if (address == desc_.refctrl_address) {
         refctrl_ = value;
-    } else if (address == desc_.evctrl_address || address == desc_.intflags_address) {
+    } else if (address == desc_.ch_intctrl_address) {
+        ch_intctrl_ = value;
+    } else if (address == desc_.evctrl_address) {
         evctrl_ = value;
     } else if (address == desc_.prescaler_address) {
         prescaler_ = value & 0x07U;

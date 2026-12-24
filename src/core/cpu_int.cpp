@@ -33,7 +33,8 @@ u8 CpuInt::read(u16 address) noexcept {
 
 void CpuInt::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
-        ctrla_ = value & 0x61U; // LVL0RR, CVT, IVSEL
+        const bool is_pmic = (desc_.lvl1vec_address == 0U && desc_.ctrla_address == 0x00A2U);
+        ctrla_ = value & (is_pmic ? 0xC7U : 0x61U); // PMIC: RREN/IVSEL/HILVLEN/MEDLVLEN/LOLVLEN; CPUINT: IVSEL/CVT/LVL0RR
     } else if (address == desc_.status_address) {
         // Read-only or cleared by HW, but mostly read-only executing flags
     } else if (address == desc_.lvl0pri_address) {
