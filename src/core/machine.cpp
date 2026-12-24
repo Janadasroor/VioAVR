@@ -319,10 +319,24 @@ void Machine::initialize_peripherals()
         owned_peripherals_.push_back(std::move(timer));
     }
 
-    // Timer10 (HV devices)
+    // Timer10 (HV devices / ATmega32U4 Timer4)
     for (u8 i = 0; i < device_.timer10_count; ++i) {
-        auto timer = std::make_unique<Timer10>("TIMER10_" + std::to_string(i), device_.timers10[i]);
+        const auto& desc = device_.timers10[i];
+        auto timer = std::make_unique<Timer10>("TIMER10_" + std::to_string(i), desc);
         timer->set_bus(*bus_);
+        auto find_port = [&](u16 port_addr) -> GpioPort* {
+            if (port_addr == 0U) return nullptr;
+            for (auto* port : ports_) {
+                if (port && port->port_address() == port_addr) return port;
+            }
+            return nullptr;
+        };
+        if (auto* p = find_port(desc.ocra_pin_address))     timer->connect_compare_output_a(*p, desc.ocra_pin_bit);
+        if (auto* p = find_port(desc.ocra_neg_pin_address)) timer->connect_compare_output_a_inverted(*p, desc.ocra_neg_pin_bit);
+        if (auto* p = find_port(desc.ocrb_pin_address))     timer->connect_compare_output_b(*p, desc.ocrb_pin_bit);
+        if (auto* p = find_port(desc.ocrb_neg_pin_address)) timer->connect_compare_output_b_inverted(*p, desc.ocrb_neg_pin_bit);
+        if (auto* p = find_port(desc.ocrd_pin_address))     timer->connect_compare_output_d(*p, desc.ocrd_pin_bit);
+        if (auto* p = find_port(desc.ocrd_neg_pin_address)) timer->connect_compare_output_d_inverted(*p, desc.ocrd_neg_pin_bit);
         bus_->attach_peripheral(*timer);
         owned_peripherals_.push_back(std::move(timer));
     }
