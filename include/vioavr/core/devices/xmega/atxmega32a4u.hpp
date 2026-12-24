@@ -5,13 +5,13 @@ namespace vioavr::core::devices {
 
 inline constexpr DeviceDescriptor atxmega32a4u {
     .name = "ATxmega32A4U",
-    .flash_words = 20480U,
+    .flash_words = 18432U,
     .sram_bytes = 4096U,
     .sram_start = 0x2000U,
     .eeprom_bytes = 1024U,
-    .interrupt_vector_count = 126U,
+    .interrupt_vector_count = 127U,
     .interrupt_vector_size = 4U,
-    .flash_page_size = 0x256U,
+    .flash_page_size = 256U,
     .register_file_range = { 0x0000, 0x001F },
     .io_range = { 0x0000, 0x003F },
     .extended_io_range = { 0x0040, 0x0FFF },
@@ -39,8 +39,8 @@ inline constexpr DeviceDescriptor atxmega32a4u {
             .cal_address = 524U,
             .ch0res_address = 528U,
             .cmp_address = 536U,
-            .muxctrl_address = 513U,
-            .ch_intctrl_address = 514U,
+            .muxctrl_address = 545U,
+            .ch_intctrl_address = 546U,
             .vector_index = 71U,
         }}},
 
@@ -250,7 +250,7 @@ inline constexpr DeviceDescriptor atxmega32a4u {
     .evsys = {
         .strobe_address = 400U,
         .channels_address = 384U,
-        .users_address = 392U,
+        .users_address = 0U,
         .channel_count = 8U,
     },
 
@@ -259,7 +259,7 @@ inline constexpr DeviceDescriptor atxmega32a4u {
     },
     .slpctrl = { .ctrla_address = 72U },
     .rstctrl = { .rstfr_address = 120U },
-    .syscfg = { .reves_address = 144U },
+    .syscfg = { .reves_address = 147U },
 
     .uart8x_count = 5U,
     .uarts8x = {{
@@ -362,12 +362,12 @@ inline constexpr DeviceDescriptor atxmega32a4u {
     .twi8x_count = 2U,
     .twis8x = {{
         {
-            .mctrla_address = 1152U,
-            .mctrlb_address = 1153U,
-            .mstatus_address = 1155U,
-            .mbaud_address = 1156U,
-            .maddr_address = 1157U,
-            .mdata_address = 1158U,
+            .mctrla_address = 1153U,
+            .mctrlb_address = 1154U,
+            .mstatus_address = 1156U,
+            .mbaud_address = 1157U,
+            .maddr_address = 1158U,
+            .mdata_address = 1159U,
             .sctrla_address = 1160U,
             .sctrlb_address = 1161U,
             .sstatus_address = 1162U,
@@ -376,12 +376,12 @@ inline constexpr DeviceDescriptor atxmega32a4u {
             .saddrmask_address = 1165U,
         },
         {
-            .mctrla_address = 1184U,
-            .mctrlb_address = 1185U,
-            .mstatus_address = 1187U,
-            .mbaud_address = 1188U,
-            .maddr_address = 1189U,
-            .mdata_address = 1190U,
+            .mctrla_address = 1185U,
+            .mctrlb_address = 1186U,
+            .mstatus_address = 1188U,
+            .mbaud_address = 1189U,
+            .maddr_address = 1190U,
+            .mdata_address = 1191U,
             .sctrla_address = 1192U,
             .sctrlb_address = 1193U,
             .sstatus_address = 1194U,

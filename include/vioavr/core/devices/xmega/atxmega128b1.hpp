@@ -11,7 +11,7 @@ inline constexpr DeviceDescriptor atxmega128b1 {
     .eeprom_bytes = 2048U,
     .interrupt_vector_count = 81U,
     .interrupt_vector_size = 4U,
-    .flash_page_size = 0x256U,
+    .flash_page_size = 256U,
     .register_file_range = { 0x0000, 0x001F },
     .io_range = { 0x0000, 0x003F },
     .extended_io_range = { 0x0040, 0x0FFF },
@@ -26,7 +26,7 @@ inline constexpr DeviceDescriptor atxmega128b1 {
     .ccp_address = 0x34U,
     .cpu_frequency_hz = 32'000'000U,
 
-    .adc_xmega_count = 1U,
+    .adc_xmega_count = 2U,
     .adcs_xmega = {{
         {
             .ctrla_address = 512U,
@@ -40,12 +40,28 @@ inline constexpr DeviceDescriptor atxmega128b1 {
             .cal_address = 524U,
             .ch0res_address = 528U,
             .cmp_address = 536U,
-            .muxctrl_address = 513U,
-            .ch_intctrl_address = 514U,
+            .muxctrl_address = 545U,
+            .ch_intctrl_address = 546U,
             .vector_index = 80U,
+        },
+        {
+            .ctrla_address = 576U,
+            .ctrlb_address = 577U,
+            .refctrl_address = 578U,
+            .evctrl_address = 579U,
+            .prescaler_address = 580U,
+            .intflags_address = 582U,
+            .temp_address = 583U,
+            .sampctrl_address = 584U,
+            .cal_address = 588U,
+            .ch0res_address = 592U,
+            .cmp_address = 600U,
+            .muxctrl_address = 609U,
+            .ch_intctrl_address = 610U,
+            .vector_index = 44U,
         }}},
 
-    .ac_xmega_count = 1U,
+    .ac_xmega_count = 2U,
     .acs_xmega = {{
         {
             .ctrla_address = 900U,
@@ -57,6 +73,17 @@ inline constexpr DeviceDescriptor atxmega128b1 {
             .ac0mux_address = 898U,
             .ac1mux_address = 899U,
             .vector_index = 77U,
+        },
+        {
+            .ctrla_address = 964U,
+            .ctrlb_address = 965U,
+            .winctrl_address = 966U,
+            .status_address = 967U,
+            .ac0ctrl_address = 960U,
+            .ac1ctrl_address = 961U,
+            .ac0mux_address = 962U,
+            .ac1mux_address = 963U,
+            .vector_index = 41U,
         }}},
 
     .tc_count = 3U,
@@ -191,8 +218,8 @@ inline constexpr DeviceDescriptor atxmega128b1 {
     .evsys = {
         .strobe_address = 400U,
         .channels_address = 384U,
-        .users_address = 392U,
-        .channel_count = 8U,
+        .users_address = 0U,
+        .channel_count = 4U,
     },
 
     .clkctrl = {
@@ -200,7 +227,7 @@ inline constexpr DeviceDescriptor atxmega128b1 {
     },
     .slpctrl = { .ctrla_address = 72U },
     .rstctrl = { .rstfr_address = 120U },
-    .syscfg = { .reves_address = 144U },
+    .syscfg = { .reves_address = 147U },
 
     .uart8x_count = 2U,
     .uarts8x = {{
@@ -260,12 +287,12 @@ inline constexpr DeviceDescriptor atxmega128b1 {
     .twi8x_count = 1U,
     .twis8x = {{
         {
-            .mctrla_address = 1152U,
-            .mctrlb_address = 1153U,
-            .mstatus_address = 1155U,
-            .mbaud_address = 1156U,
-            .maddr_address = 1157U,
-            .mdata_address = 1158U,
+            .mctrla_address = 1153U,
+            .mctrlb_address = 1154U,
+            .mstatus_address = 1156U,
+            .mbaud_address = 1157U,
+            .maddr_address = 1158U,
+            .mdata_address = 1159U,
             .sctrla_address = 1160U,
             .sctrlb_address = 1161U,
             .sstatus_address = 1162U,
