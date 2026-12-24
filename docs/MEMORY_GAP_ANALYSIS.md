@@ -16,9 +16,9 @@ datasheets in `docs/datasheets/`.
 | **Flash wait states** | Done | `NVMCTRL.CTRLB` bits 1:0 feed `MemoryBus::set_flash_wait_states()`; a flash access then requests that many stall cycles. |
 | **EEPROM page writing** | Done | The page buffer tracks dirty bytes, clears on command and writes back only what was loaded (Ex `EEPER`, Dx `EEBER`/`EEMBERn`). |
 | **User row access** | Done | `mapped_user_signatures` is backed by a real user row, so the signature bytes read back as the device reports them. |
-| **Boot row** | Open | The DA/DB boot row is not modelled: no `NVMCTRL` boot-row commands, no write protection for it. Only matters for firmware that writes the boot row. |
+| **Boot row** | Done | Verified against `avr-pack/`: DA/DB/DD/EA do **not** have a `BOOTROW` segment. `BOOTROW` exists at `0x1100` on 29 devices (`AVR*DU*`/`AVR*SD*`: 256 B; `AVR*EB*`/`AVR*LA*`: 64 B), now backed in `MemoryBus` and tested on `AVR64DU32`. |
 | **Fuse/lockbit read** | Done | `LPM` with `SIGRD` returns the signature bytes, the `BLBSET` sequence returns the fuse bytes, and the lock bits are enforced for `LPM` across the boot/application boundary. |
-| **Boot row protection** | Open | Classic AVR `BLB0`/`BLB1` SPM write protection is enforced in `MemoryBus` (`src/core/memory_bus.cpp:519-537`); AVR8X `NVMCTRL` `BOOTRST` / boot-section write protection is not yet modelled. |
+| **Boot section write protection** | Done | Classic AVR `BLB0`/`BLB1` enforced in `MemoryBus` (`src/core/memory_bus.cpp:519-537`). AVR8X `MemoryBus::is_flash_byte_write_protected()` enforces `FUSE.BOOTEND`/`APPEND` (256 B blocks) + `CTRLB.APCWP`/`BOOTLOCK` on megaAVR-0/tinyAVR and `FUSE.BOOTSIZE`/`CODESIZE` (512 B blocks) + `CTRLB.APPCODEWP`/`BOOTRP`/`APPDATAWP` on AVR-Dx/Ex. |
 
 ## 2. Legacy SPM / EEPROM (ATmega/ATtiny)
 
@@ -35,7 +35,7 @@ datasheets in `docs/datasheets/`.
 | Feature | Status | Notes |
 | --- | --- | --- |
 | **Wait states (XMCRA/B)** | Done | `MemoryBus::get_wait_states()` asks the XMEM peripheral for the configured wait states. |
-| **Pin multiplexing** | Partial | The address/data pins are claimed through the `PinMux`, but the high-impedance behaviour of the bus pins is not modelled in detail. |
+| **Pin multiplexing** | Partial | `Xmem::released_portc_mask()` exposes the exact `ATmega2560` Table 9-4 `XMCRB.XMM[2:0]` released Port C bitmask (`PC7..PC1`); analog Hi-Z electrical impedance on bus pins is not modelled. |
 
 ## 4. What is verified, and how
 
