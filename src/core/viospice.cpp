@@ -149,13 +149,16 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
+    VRef* vref_ptr = nullptr;
     if (device.vref.ctrla_address != 0U) {
         auto p = std::make_unique<VRef>(device.vref);
+        vref_ptr = p.get();
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
     if (device.bod.ctrla_address != 0U) {
         auto p = std::make_unique<BodCtrl>(device.bod);
+        p->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
@@ -167,13 +170,15 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     }
     // AVR8X ClkCtrl (MCLKCTRLA/MCLKCTRLB style)
     if (device.clkctrl.ctrla_address != 0U && device.tc_count == 0U) {
-        auto p = std::make_unique<ClkCtrl>(device.clkctrl, 20'000'000U);
+        auto p = std::make_unique<ClkCtrl>(device.clkctrl, device.cpu_frequency_hz);
+        p->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
-    // XMEGA ClkCtrl (CLK.CTRL/PSCTRL/LOCK/RTCCTRL style at base 0x60)
+    // XMEGA ClkCtrl (CLK.CTRL/PSCTRL/LOCK/RTCCTRL style at base 0x40)
     if (device.tc_count > 0U) {
         auto p = std::make_unique<XmegaClkCtrl>(0x40U, 0x41U, 0x42U, 0x43U, 0U, 0U, 0x50U, 0x51U);
+        p->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
@@ -316,10 +321,24 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         owned_peripherals_.push_back(std::move(timer));
     }
 
-    // Timer10
+    // Timer10 (HV devices / ATmega32U4 Timer4)
     for (u8 i = 0; i < device.timer10_count; ++i) {
-        auto timer = std::make_unique<Timer10>("TIMER10_" + std::to_string(i), device.timers10[i]);
+        const auto& desc = device.timers10[i];
+        auto timer = std::make_unique<Timer10>("TIMER10_" + std::to_string(i), desc);
         timer->set_bus(bus_);
+        auto find_port = [&](u16 port_addr) -> GpioPort* {
+            if (port_addr == 0U) return nullptr;
+            for (auto* port : ports_) {
+                if (port && port->port_address() == port_addr) return port;
+            }
+            return nullptr;
+        };
+        if (auto* p = find_port(desc.ocra_pin_address))     timer->connect_compare_output_a(*p, desc.ocra_pin_bit);
+        if (auto* p = find_port(desc.ocra_neg_pin_address)) timer->connect_compare_output_a_inverted(*p, desc.ocra_neg_pin_bit);
+        if (auto* p = find_port(desc.ocrb_pin_address))     timer->connect_compare_output_b(*p, desc.ocrb_pin_bit);
+        if (auto* p = find_port(desc.ocrb_neg_pin_address)) timer->connect_compare_output_b_inverted(*p, desc.ocrb_neg_pin_bit);
+        if (auto* p = find_port(desc.ocrd_pin_address))     timer->connect_compare_output_d(*p, desc.ocrd_pin_bit);
+        if (auto* p = find_port(desc.ocrd_neg_pin_address)) timer->connect_compare_output_d_inverted(*p, desc.ocrd_neg_pin_bit);
         bus_.attach_peripheral(*timer);
         owned_peripherals_.push_back(std::move(timer));
     }
@@ -343,6 +362,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         adc->set_event_system(evsys);
         adc->set_analog_signal_bank(&analog_signal_bank_);
         adc->set_vdd(5.0);
+        adc->set_vref_peripheral(vref_ptr);
         bus_.attach_peripheral(*adc);
         owned_peripherals_.push_back(std::move(adc));
     }
@@ -361,6 +381,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         ac->set_event_system(evsys);
         ac->set_analog_signal_bank(&analog_signal_bank_);
         ac->set_vdd(device.operating_voltage_v);
+        ac->set_vref_peripheral(vref_ptr);
         bus_.attach_peripheral(*ac);
         owned_peripherals_.push_back(std::move(ac));
     }
@@ -379,6 +400,8 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         auto dac = std::make_unique<Dac8x>(device.dacs8x[i], i);
         dac->set_analog_signal_bank(&analog_signal_bank_);
         dac->set_vref(device.operating_voltage_v);
+        dac->set_vref_peripheral(vref_ptr);
+        dac->set_pin_mux(&pin_mux_);
         bus_.attach_peripheral(*dac);
         owned_peripherals_.push_back(std::move(dac));
     }
@@ -495,6 +518,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     for (u8 i = 0; i < device.nvm_ctrl_count; ++i) {
         const auto& desc = device.nvm_ctrls[i];
         auto nvm = std::make_unique<NvmCtrl>(desc);
+        nvm->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_spm_unlocked(); });
         nvm->set_bus(bus_);
         if (i == 0) bus_.set_nvm_ctrl(nvm.get());
         bus_.attach_peripheral(*nvm);
@@ -510,8 +534,9 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     }
 
     // 9. External Interrupts
-    if (device.ext_interrupt_count > 0) {
-        auto ext_int = std::make_unique<ExtInterrupt>("EXINT", device.ext_interrupts[0], pin_mux_, 0);
+    for (u8 i = 0; i < device.ext_interrupt_count; ++i) {
+        const std::string exint_name = (i == 0U) ? "EXINT" : ("EXINT" + std::to_string(i));
+        auto ext_int = std::make_unique<ExtInterrupt>(exint_name, device.ext_interrupts[i], pin_mux_, i);
         bus_.attach_peripheral(*ext_int);
         owned_peripherals_.push_back(std::move(ext_int));
     }
@@ -519,7 +544,15 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     // 10. Pin Change Interrupts
     for (u8 i = 0; i < device.pcint_count; ++i) {
         GpioPort* target_port = nullptr;
-        if (i < ports_.size()) target_port = ports_[i];
+        if (device.pcints[i].port_pin_address != 0U) {
+            for (auto* port : ports_) {
+                if (port && port->pin_address() == device.pcints[i].port_pin_address) {
+                    target_port = port;
+                    break;
+                }
+            }
+        }
+        if (!target_port && i < ports_.size()) target_port = ports_[i];
         if (target_port) {
             auto pcint = std::make_unique<PinChangeInterrupt>("PCINT" + std::to_string(i),
                 device.pcints[i], *target_port, pcint_shared_state_, i == 0);
@@ -842,6 +875,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     u16 pll_addr = 0;
     if (device.psc_count > 0) pll_addr = device.pscs[0].pllcsr_address;
     else if (device.usb_count > 0) pll_addr = device.usbs[0].pllcsr_address;
+    else if (device.pllcsr_address != 0U) pll_addr = device.pllcsr_address;
     if (pll_addr != 0) {
         auto pll = std::make_unique<PllController>(pll_addr);
         bus_.attach_peripheral(*pll);

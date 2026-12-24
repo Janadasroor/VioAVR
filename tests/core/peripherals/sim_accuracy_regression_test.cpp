@@ -1433,7 +1433,7 @@ TEST_CASE("Regression: the CPU and the pin-clocked SPI slave work together")
 
     // WCOL (and SPIF) are cleared by reading SPSR with the flag set and
     // then accessing SPDR.
-    spi->read(D.spdr_address);
+    (void)spi->read(D.spdr_address);
     CHECK((spi->read(D.spsr_address) & D.wcol_mask) == 0U);
     CHECK((spi->read(D.spsr_address) & D.spif_mask) == 0U);
 }

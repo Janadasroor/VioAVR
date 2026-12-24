@@ -35,6 +35,11 @@ AvrCpu::AvrCpu(MemoryBus& bus) noexcept
         if (bus_->device().io_range.begin != 0U) {
             bus_->attach_peripheral(*register_file_);
         }
+#ifdef VIOAVR_HAVE_JIT
+        if (jit_) {
+            jit_->set_avr8l(bus_->device().is_avr8l);
+        }
+#endif
 
         // Connect bus to timers that need it for external clocking
         for (auto* peripheral : bus_->peripherals()) {

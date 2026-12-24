@@ -112,7 +112,7 @@ TEST_CASE("AVR8X NVMCTRL - User Row Write") {
     bus.write_data(0x1009, 0x13U);
     
     // 3. Issue URWP (0x10)
-    bus.write_data(0x0034U, 0x9DU); bus.write_data(0x1000, 0x10U); 
+    bus.write_data(0x0034U, 0x9DU); bus.write_data(0x1000, 0x10U);
     
     machine.run(100000);
     

@@ -234,11 +234,11 @@ void BridgeShmServer::handle_command(uint32_t cmd) {
             vcd_writer_ = std::make_unique<VcdWriter>("trace.vcd");
             for (int i = 0; i < 32; i++) {
                 const std::string idx = std::to_string(i);
-        std::string name = "pin_";
-        name += idx;
-        std::string code = "p";
-        code += idx;
-        vcd_writer_->add_signal(name, 1, code);
+                std::string name = "pin_";
+                name += idx;
+                std::string code = "p";
+                code += idx;
+                vcd_writer_->add_signal(name, 1, code);
             }
             vcd_writer_->add_signal("pc", 16, "pc");
             vcd_writer_->write_header();
