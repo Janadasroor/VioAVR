@@ -739,7 +739,8 @@ void Machine::initialize_peripherals()
                 else if (tc_base >= 0x0B00 && tc_base < 0x0C00) port_letter = 'F';
             }
             if (port_letter) {
-                tc->set_wg_mode_in_ctrld(true);
+                // ATxmega TC0/TC1/TC4/TC5 (0x0800..0x0BFF) store WGMODE in CTRLB, not CTRLD.
+                tc->set_wg_mode_in_ctrld(false);
                 for (u8 p = 0; p < device_.port_count; ++p) {
                     auto& pn = device_.ports[p].name;
                     if (pn.size() > 4 && pn[4] == port_letter) {

@@ -35,8 +35,14 @@ public:
         last_ack_vector_ = vector_index;
     }
 
+    [[nodiscard]] bool is_pmic() const noexcept {
+        return desc_.lvl1vec_address == 0U && desc_.ctrla_address == 0x00A2U;
+    }
+
     void on_reti() noexcept {
-        if ((status_ & 0x02U) != 0) {
+        if (is_pmic() && (status_ & 0x04U) != 0) {
+            status_ &= ~0x04U;
+        } else if ((status_ & 0x02U) != 0) {
             status_ &= ~0x02U;
         } else if ((status_ & 0x01U) != 0) {
             status_ &= ~0x01U;
@@ -53,6 +59,11 @@ public:
     }
     void set_executing_lvl1(bool active) noexcept {
         if (active) status_ |= 0x02U; else status_ &= ~0x02U;
+    }
+    void set_executing_pmic_level(u8 level, bool active) noexcept {
+        if (!is_pmic()) return;
+        const u8 mask = (level == 3U) ? 0x04U : (level == 2U) ? 0x02U : (level == 1U) ? 0x01U : 0x00U;
+        if (active) status_ |= mask; else status_ &= ~mask;
     }
 
 private:

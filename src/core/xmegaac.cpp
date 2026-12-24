@@ -17,6 +17,7 @@ void XmegaAc::reset() noexcept {
     comps_[0] = {};
     comps_[1] = {};
     ctrla_ = 0;
+    ctrlb_ = 0;
     winctrl_ = 0;
     status_ = 0;
     prev_comp_out_[0] = false;
@@ -134,7 +135,7 @@ u8 XmegaAc::read(u16 address) noexcept {
     if (address == desc_.ac0mux_address) return comps_[0].mux;
     if (address == desc_.ac1mux_address) return comps_[1].mux;
     if (address == desc_.ctrla_address) return ctrla_;
-    if (address == desc_.ctrlb_address) return 0;
+    if (address == desc_.ctrlb_address) return ctrlb_;
     if (address == desc_.winctrl_address) return winctrl_;
     if (address == desc_.status_address) return status_;
     return 0;
@@ -151,6 +152,8 @@ void XmegaAc::write(u16 address, u8 value) noexcept {
         comps_[1].mux = value;
     } else if (address == desc_.ctrla_address) {
         ctrla_ = value & 0x03U;
+    } else if (address == desc_.ctrlb_address) {
+        ctrlb_ = value & 0x3FU;
     } else if (address == desc_.winctrl_address) {
         winctrl_ = value & 0x33U;
     }
