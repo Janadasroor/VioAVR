@@ -58,9 +58,11 @@ public:
     using CcpCheckCallback = std::function<bool()>;
 
     explicit XmegaClkCtrl(u16 ctrl_addr, u16 psctrl_addr, u16 lock_addr, u16 rtcctrl_addr,
-                          u32 xosc_freq_hz = 0U, u32 pll_freq_hz = 0U) noexcept
+                          u32 xosc_freq_hz = 0U, u32 pll_freq_hz = 0U,
+                          u16 osc_ctrl_addr = 0U, u16 osc_status_addr = 0U) noexcept
         : ctrl_addr_(ctrl_addr), psctrl_addr_(psctrl_addr),
           lock_addr_(lock_addr), rtcctrl_addr_(rtcctrl_addr),
+          osc_ctrl_addr_(osc_ctrl_addr), osc_status_addr_(osc_status_addr),
           xosc_freq_hz_(xosc_freq_hz), pll_freq_hz_(pll_freq_hz)
     {
         build_ranges();
@@ -74,10 +76,12 @@ public:
     [[nodiscard]] ClockDomain clock_domain() const noexcept override { return ClockDomain::io; }
 
     void reset() noexcept override {
-        clk_ctrl_  = 0x00U;
-        psctrl_    = 0x00U;
-        lock_      = 0x00U;
-        rtcctrl_   = 0x00U;
+        clk_ctrl_   = 0x00U;
+        psctrl_     = 0x00U;
+        lock_       = 0x00U;
+        rtcctrl_    = 0x00U;
+        osc_ctrl_   = 0x01U; // RC2M enabled by default on reset
+        osc_status_ = 0x01U; // RC2M ready by default on reset
         recompute_freq();
     }
 
@@ -88,6 +92,8 @@ public:
         if (address == psctrl_addr_)  return psctrl_;
         if (address == lock_addr_)    return lock_;
         if (address == rtcctrl_addr_) return rtcctrl_;
+        if (osc_ctrl_addr_ && address == osc_ctrl_addr_) return osc_ctrl_;
+        if (osc_status_addr_ && address == osc_status_addr_) return osc_status_;
         return 0U;
     }
 
@@ -104,6 +110,9 @@ public:
             lock_ |= (value & 0x01U);
         } else if (address == rtcctrl_addr_) {
             rtcctrl_ = value;
+        } else if (osc_ctrl_addr_ && address == osc_ctrl_addr_) {
+            osc_ctrl_ = value & 0x1FU;
+            osc_status_ = osc_ctrl_; // Mirror enabled oscillator ready bits
         }
     }
 
@@ -164,24 +173,32 @@ private:
     }
 
     void build_ranges() noexcept {
-        // Two non-contiguous ranges: [CTRL..PSCTRL], [LOCK..RTCCTRL]
+        // Non-contiguous ranges: [CTRL..PSCTRL], [LOCK..RTCCTRL], optional [OSC.CTRL..OSC.STATUS]
         ranges_[0] = {ctrl_addr_, psctrl_addr_};
         range_count_ = 1;
         ranges_[1] = {lock_addr_, rtcctrl_addr_};
         range_count_ = 2;
+        if (osc_ctrl_addr_ && osc_status_addr_) {
+            ranges_[2] = {osc_ctrl_addr_, osc_status_addr_};
+            range_count_ = 3;
+        }
     }
 
     const u16 ctrl_addr_;
     const u16 psctrl_addr_;
     const u16 lock_addr_;
     const u16 rtcctrl_addr_;
-    std::array<AddressRange, 2> ranges_{};
+    const u16 osc_ctrl_addr_;
+    const u16 osc_status_addr_;
+    std::array<AddressRange, 3> ranges_{};
     u8 range_count_{0};
 
-    u8 clk_ctrl_  {0x00U};
-    u8 psctrl_    {0x00U};
-    u8 lock_      {0x00U};
-    u8 rtcctrl_   {0x00U};
+    u8 clk_ctrl_   {0x00U};
+    u8 psctrl_     {0x00U};
+    u8 lock_       {0x00U};
+    u8 rtcctrl_    {0x00U};
+    u8 osc_ctrl_   {0x01U};
+    u8 osc_status_ {0x01U};
 
     u32 xosc_freq_hz_ {0U};
     u32 pll_freq_hz_  {0U};

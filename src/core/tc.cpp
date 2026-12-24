@@ -133,8 +133,8 @@ u8 Tc::get_wg_mode() const noexcept {
 }
 
 bool Tc::is_single_slope_pwm() const noexcept {
-    u8 wg = get_wg_mode();
-    return wg_mode_in_ctrld_ ? (wg == 3) : (wg == 1);
+    // ATxmega TC_WGMODE_SS_gc == 3 (1 is FRQ mode)
+    return get_wg_mode() == 3U;
 }
 
 void Tc::tick(u64 elapsed_cycles) noexcept {
@@ -313,6 +313,11 @@ bool Tc::get_wo_level(u8 index) const noexcept {
     if (ctrlc_ & cmp_ov) return (ctrlc_ & cmp_pol) != 0;
 
     if (is_single_slope_pwm()) {
+        if (!wg_mode_in_ctrld_) {
+            // ATxmega single-slope PWM: active high while CNT < CMPx
+            bool active = (cnt_ < cmp_val);
+            return ((ctrlc_ & cmp_pol) != 0) ? !active : active;
+        }
         return wo_states_[index];
     }
 

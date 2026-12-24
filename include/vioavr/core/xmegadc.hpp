@@ -34,6 +34,8 @@ private:
 
     [[nodiscard]] bool is_enabled() const noexcept { return ctrla_ & 0x01U; }
     [[nodiscard]] bool is_free_running() const noexcept { return ctrla_ & 0x02U; }
+    [[nodiscard]] bool ch0_int_enabled() const noexcept { return (ch_intctrl_ & 0x03U) != 0U; }
+    [[nodiscard]] u16 ch0_ctrl_address() const noexcept { return desc_.muxctrl_address ? static_cast<u16>(desc_.muxctrl_address - 1U) : 0U; }
     [[nodiscard]] bool is_12bit() const noexcept;
     [[nodiscard]] u32 conversion_cycles() const noexcept;
     [[nodiscard]] u16 adc_cycle_divider() const noexcept;
@@ -56,6 +58,7 @@ private:
     u8 prescaler_ {};
     u8 temp_ {};
     u8 sampctrl_ {};
+    u8 ch0_ctrl_ {};
     u8 muxctrl_ {};
     u8 ch_intctrl_ {};
     u16 ch0res_ {};

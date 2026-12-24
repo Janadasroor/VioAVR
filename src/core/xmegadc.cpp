@@ -29,6 +29,7 @@ XmegaAdc::XmegaAdc(const XmegaAdcDescriptor& desc) noexcept : desc_(desc) {
     add_if(desc_.ch0res_address + 1);
     add_if(desc_.cmp_address);
     add_if(desc_.cmp_address + 1);
+    add_if(ch0_ctrl_address());
     add_if(desc_.muxctrl_address);
     add_if(desc_.ch_intctrl_address);
 
@@ -60,6 +61,7 @@ void XmegaAdc::reset() noexcept {
     prescaler_ = 0;
     temp_ = 0;
     sampctrl_ = 0;
+    ch0_ctrl_ = 0;
     muxctrl_ = 0;
     ch_intctrl_ = 0;
     ch0res_ = 0;
@@ -151,6 +153,7 @@ void XmegaAdc::tick(u64 elapsed_cycles) noexcept {
 u8 XmegaAdc::read(u16 address) noexcept {
     if (address == desc_.ctrla_address) return ctrla_;
     if (address == desc_.ctrlb_address) return ctrlb_;
+    if (ch0_ctrl_address() && address == ch0_ctrl_address()) return ch0_ctrl_;
     if (address == desc_.muxctrl_address) return muxctrl_;
     if (address == desc_.refctrl_address) return refctrl_;
     if (address == desc_.ch_intctrl_address) return ch_intctrl_;
@@ -186,12 +189,15 @@ void XmegaAdc::write(u16 address, u8 value) noexcept {
         ctrla_ = value;
     } else if (address == desc_.ctrlb_address) {
         ctrlb_ = value;
+    } else if (ch0_ctrl_address() && address == ch0_ctrl_address()) {
+        ch0_ctrl_ = value;
     } else if (address == desc_.muxctrl_address) {
         muxctrl_ = value;
     } else if (address == desc_.refctrl_address) {
         refctrl_ = value;
     } else if (address == desc_.ch_intctrl_address) {
         ch_intctrl_ = value;
+        update_interrupt_state();
     } else if (address == desc_.evctrl_address) {
         evctrl_ = value;
     } else if (address == desc_.prescaler_address) {
@@ -212,18 +218,21 @@ void XmegaAdc::write(u16 address, u8 value) noexcept {
         update_interrupt_state();
     }
 
-    // CTRLA: STCONV bit (bit 6) starts conversion on CH0
-    if (address == desc_.ctrla_address && (value & 0x40U) && is_enabled()) {
+    // CTRLA: CH0START bit (bit 2, 0x04) starts conversion on CH0 (ATxmega silicon)
+    // CH0.CTRL: START bit (bit 7, 0x80) also starts conversion on CH0
+    if (address == desc_.ctrla_address && (value & 0x04U) && is_enabled()) {
+        start_conversion();
+    } else if (ch0_ctrl_address() && address == ch0_ctrl_address() && (value & 0x80U) && is_enabled()) {
         start_conversion();
     }
 }
 
 bool XmegaAdc::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    if (intflags_ & 0x01U) { // CH0IF
+    if ((intflags_ & 0x01U) && ch0_int_enabled()) { // CH0IF gated by CH0.INTCTRL.INTLVL
         request.vector_index = desc_.vector_index;
         return true;
     }
-    if (intflags_ & 0x10U) { // CMPIF
+    if ((intflags_ & 0x10U) && ch0_int_enabled()) { // CMPIF gated by CH0.INTCTRL.INTLVL
         request.vector_index = desc_.vector_index;
         return true;
     }
@@ -233,8 +242,8 @@ bool XmegaAdc::pending_interrupt_request(InterruptRequest& request) const noexce
 bool XmegaAdc::consume_interrupt_request(InterruptRequest& request) noexcept {
     if (pending_interrupt_request(request)) {
         u8 consumed = 0;
-        if (intflags_ & 0x01U) consumed |= 0x01U;
-        if (intflags_ & 0x10U) consumed |= 0x10U;
+        if ((intflags_ & 0x01U) && ch0_int_enabled()) consumed |= 0x01U;
+        if ((intflags_ & 0x10U) && ch0_int_enabled()) consumed |= 0x10U;
         intflags_ &= ~consumed;
         update_interrupt_state();
         return true;
@@ -243,7 +252,8 @@ bool XmegaAdc::consume_interrupt_request(InterruptRequest& request) noexcept {
 }
 
 void XmegaAdc::update_interrupt_state() noexcept {
-    set_interrupt_pending((intflags_ & 0x01U) || (intflags_ & 0x10U));
+    const bool pending = ch0_int_enabled() && (((intflags_ & 0x01U) != 0U) || ((intflags_ & 0x10U) != 0U));
+    set_interrupt_pending(pending);
 }
 
 } // namespace vioavr::core
