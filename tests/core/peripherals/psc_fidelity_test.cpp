@@ -1,3 +1,4 @@
+#include "vioavr/core/devices/at90pwm316.hpp"
 #include "doctest.h"
 #include "vioavr/core/psc.hpp"
 #include "vioavr/core/analog_comparator.hpp"
@@ -176,5 +177,56 @@ TEST_CASE("PSC Fidelity - Burst Flank Modulation (PBFM)") {
 
     // Tick to 100 -> wraps to 0 (after second pulse)
     psc.tick(1);
+    CHECK(psc.read_output_a() == false);
+}
+
+TEST_CASE("PSC OCRn double-buffers while running and respects PLOCK")
+{
+    const auto& desc = devices::at90pwm316.pscs[0];
+    Psc psc("PSC0", desc);
+    psc.reset();
+
+    // Stopped (PRUN=0): writes take effect immediately
+    psc.write(desc.ocrsa_address + 1, 0);
+    psc.write(desc.ocrsa_address, 0);
+    psc.write(desc.ocrra_address + 1, 0);
+    psc.write(desc.ocrra_address, 20);
+    psc.write(desc.ocrrb_address + 1, 0);
+    psc.write(desc.ocrrb_address, 100);
+    psc.write(desc.psoc_address, desc.poena_mask);
+    psc.write(desc.pconf_address, 0x00); // One-Ramp, PLOCK=0
+    psc.write(desc.pctl_address, desc.prun_mask);
+
+    // At counter=10, output A is high (0 <= 10 < 20)
+    psc.tick(10);
+    CHECK(psc.read_output_a() == true);
+
+    // Mid-cycle write to OCR0RA = 60 while running must NOT affect current cycle
+    psc.write(desc.ocrra_address + 1, 0);
+    psc.write(desc.ocrra_address, 60);
+    // Readback still returns the newly buffered value (60)
+    CHECK(psc.read(desc.ocrra_address) == 60);
+
+    // At counter=25, current cycle must STILL use active OCR0RA=20 (output LOW)
+    psc.tick(15);
+    CHECK(psc.read_output_a() == false);
+
+    // Roll over end-of-cycle (100 total ticks -> counter=0), latching OCR0RA=60
+    psc.tick(75);
+    psc.tick(40); // counter=40: active OCR0RA is now 60 -> output HIGH
+    CHECK(psc.read_output_a() == true);
+
+    // With PLOCK (PCNFn bit 5 = 0x20) set, new buffered write holds past rollover
+    psc.write(desc.pconf_address, 0x20);
+    psc.write(desc.ocrra_address + 1, 0);
+    psc.write(desc.ocrra_address, 10);
+    psc.tick(60); // wrap to 0 with PLOCK=1
+    psc.tick(30); // counter=30: still uses OCR0RA=60 -> output HIGH
+    CHECK(psc.read_output_a() == true);
+
+    // Clear PLOCK and roll over -> now OCR0RA=10 latches
+    psc.write(desc.pconf_address, 0x00);
+    psc.tick(70); // wrap to 0
+    psc.tick(30); // counter=30 >= 10 -> output LOW
     CHECK(psc.read_output_a() == false);
 }

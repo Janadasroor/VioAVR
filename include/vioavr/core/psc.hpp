@@ -51,6 +51,12 @@ private:
     u16 ocrra_ {0};
     u16 ocrsb_ {0};
     u16 ocrrb_ {0};
+    // Double-buffered shadow registers latched at end-of-cycle while PRUNn=1 (and PLOCKn=0)
+    u16 ocrsa_buf_ {0};
+    u16 ocrra_buf_ {0};
+    u16 ocrsb_buf_ {0};
+    u16 ocrrb_buf_ {0};
+    bool ocr_buf_dirty_ {false};
     
     u8 pfrc0a_ {0};
     u8 pfrc0b_ {0};
@@ -90,6 +96,7 @@ private:
     bool output_c_ {false};
     bool output_d_ {false};
 
+    void latch_buffered_ocr() noexcept;
     void notify_adc() noexcept;
     void update_outputs() noexcept;
     void evaluate_interrupts() noexcept;
