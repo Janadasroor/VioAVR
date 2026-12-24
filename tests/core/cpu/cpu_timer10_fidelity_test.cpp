@@ -32,15 +32,20 @@ TEST_CASE("Timer10 High-Speed PLL Clock Fidelity")
     timer4.tick(10);
     CHECK(timer4.read(atmega32u4.timers10[0].tcnt_address) == 10);
 
-    // 2. Enable PLL PCKE (PLLCSR = 0x04).
-    //    PCKE (bit 2) enables PLL clock to timer but does NOT set PLOCK
-    //    (PLOCK requires PLLE bit 1 + lock delay).
+    // 2. On ATmega32U4, PLLCSR bit 2 (0x04) is NOT PCKE (that is ATtiny85-only).
     bus.write_data(atmega32u4.timers10[0].pllcsr_address, 0x04);
     CHECK(timer4.read(atmega32u4.timers10[0].pllcsr_address) == 0x04);
     bus.write_data(atmega32u4.timers10[0].tcnt_address, 0);
     bus.write_data(atmega32u4.timers10[0].ocrc_address, 0xFF);
     timer4.tick(10);
-    CHECK(timer4.read(atmega32u4.timers10[0].tcnt_address) == 80);
+    CHECK(timer4.read(atmega32u4.timers10[0].tcnt_address) == 10);
+
+    // 3. Enable Timer4 high-speed PLL clock via PLLFRQ (0x52) PLLTM=10 (64 MHz / 4x).
+    bus.write_data(atmega32u4.timers10[0].pllfrq_address, 0x20);
+    CHECK(timer4.read(atmega32u4.timers10[0].pllfrq_address) == 0x20);
+    bus.write_data(atmega32u4.timers10[0].tcnt_address, 0);
+    timer4.tick(10);
+    CHECK(timer4.read(atmega32u4.timers10[0].tcnt_address) == 40);
 }
 
 TEST_CASE("Timer10 Output PWM Fidelity")

@@ -1382,6 +1382,7 @@ struct Timer10Descriptor {
     u16 dt4_address {};
     u8 cs_mask {0x0FU};
     u16 pllcsr_address {};
+    u16 pllfrq_address {0U};
     u16 timsk_address {};
     u16 tifr_address {};
     u8 tccra_reset {};

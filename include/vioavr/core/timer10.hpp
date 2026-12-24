@@ -62,7 +62,7 @@ private:
 
     const std::string name_;
     Timer10Descriptor desc_;
-    std::array<AddressRange, 16> ranges_ {};
+    std::array<AddressRange, 17> ranges_ {};
     u8 ranges_count_ {0};
     MemoryBus* bus_ {};
     Adc* adc_ {};
@@ -70,6 +70,7 @@ private:
     u64 cycle_accumulator_ {0};
     bool pll_enabled_ {false};
     u8 pllcsr_ {0};
+    u8 pllfrq_ {0};
     bool pll_locked_ {false};
     u64 pll_lock_counter_ {0};
     u32 pck_frequency_ {64000000}; 
