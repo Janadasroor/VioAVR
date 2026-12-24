@@ -18,11 +18,11 @@ inline constexpr DeviceDescriptor attiny104 {
 
     .spl_address = 0x3DU,
     .sph_address = 0x3EU,
-    .ccp_address = 0x3CU,
-    .is_avr8l = true,
     .sreg_address = 0x3FU,
     .sigrd_mask = 0x20U,
     .spmen_mask = 0x01U,
+    .ccp_address = 0x3CU,
+    .is_avr8l = true,
     .cpu_frequency_hz = 16'000'000U,
 
     .adc_count = 1U,

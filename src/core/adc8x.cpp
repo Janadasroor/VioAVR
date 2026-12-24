@@ -321,8 +321,9 @@ bool Adc8x::pending_interrupt_request(InterruptRequest& request) const noexcept 
 bool Adc8x::consume_interrupt_request(InterruptRequest& request) noexcept {
     if (!pending_interrupt_request(request)) return false;
     if (desc_.is_tiny2) {
+        // RESRDY (bit 0) stays latched until software W1C or RESULT read per tinyAVR 0/1/2 datasheet.
         if ((intctrl_ & 0x01U) && (intflags_ & 0x01U)) {
-            intflags_ &= ~0x01U; // RESRDY
+            // Do not auto-clear RESRDY
         } else if ((intctrl_ & 0x02U) && (intflags_ & 0x02U)) {
             intflags_ &= ~0x02U; // SAMPRDY
         } else {
@@ -330,10 +331,10 @@ bool Adc8x::consume_interrupt_request(InterruptRequest& request) noexcept {
             intflags_ &= static_cast<u8>(~err_mask);
         }
     } else {
-        // Clear only the interrupt flag that was actually consumed
-        if (intflags_ & 0x01U) {
-            intflags_ &= ~0x01U;  // RESRDY
-        } else {
+        // RESRDY (bit 0) stays latched until software W1C or RES read per tinyAVR 0/1/2 datasheet.
+        if ((intctrl_ & 0x01U) && (intflags_ & 0x01U)) {
+            // Do not auto-clear RESRDY
+        } else if (intflags_ & 0x02U) {
             intflags_ &= ~0x02U;  // WCOMP
         }
     }

@@ -655,3 +655,41 @@ TEST_CASE("Runtime audit - Sys: CpuInt LVL1VEC, VRef table, BodCtrl thresholds, 
     ac.tick(1);
     CHECK((ac.read(ad.status_address) & 0x01U) == 0U);
 }
+
+TEST_CASE("Adc8x RESRDY stays latched across consume_interrupt_request until W1C") {
+    Adc8xDescriptor desc{};
+    desc.ctrla_address    = 0x0600U;
+    desc.ctrlb_address    = 0x0601U;
+    desc.ctrlc_address    = 0x0602U;
+    desc.ctrld_address    = 0x0603U;
+    desc.ctrle_address    = 0x0604U;
+    desc.sampctrl_address = 0x0605U;
+    desc.muxpos_address   = 0x0606U;
+    desc.command_address  = 0x0608U;
+    desc.evctrl_address   = 0x0609U;
+    desc.intctrl_address  = 0x060AU;
+    desc.intflags_address = 0x060BU;
+    desc.res_address      = 0x0610U;
+    desc.res_ready_vector_index = 22U;
+
+    Adc8x adc(desc);
+    AnalogSignalBank bank;
+    bank.set_voltage(0, 2.5);
+    adc.set_analog_signal_bank(&bank);
+    adc.reset();
+
+    adc.write(desc.ctrla_address, 0x01U);   // ENABLE
+    adc.write(desc.intctrl_address, 0x01U); // RESRDYIE
+    adc.write(desc.command_address, 0x01U); // START
+    for (int i = 0; i < 200; ++i) adc.tick(1);
+
+    REQUIRE((adc.read(desc.intflags_address) & 0x01U) != 0U);
+    InterruptRequest req{};
+    CHECK(adc.consume_interrupt_request(req));
+    CHECK(req.vector_index == 22U);
+    // RESRDY MUST remain latched until software W1C (tinyAVR 0/1/2 datasheet)
+    CHECK((adc.read(desc.intflags_address) & 0x01U) != 0U);
+    // W1C clears RESRDY
+    adc.write(desc.intflags_address, 0x01U);
+    CHECK((adc.read(desc.intflags_address) & 0x01U) == 0U);
+}

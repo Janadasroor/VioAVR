@@ -223,12 +223,14 @@ inline constexpr DeviceDescriptor attiny1626 {
 
     .portmux = {
         .usartroutea_address = 0x5E2U,
-        .tca_wo_pin_bit = {3, 2, 1, 0, 5, 4},
+        .tcaroutea_address = 0x5E4U,
+        .tca_wo_pin_bit = {0, 1, 2, 3, 4, 5},
     },
 
     .vref = {
         .ctrla_address = 0xA0U,
         .ctrlb_address = 0xA1U,
+        .is_tiny2 = true,
     },
 
     .clkctrl = {
@@ -249,6 +251,10 @@ inline constexpr DeviceDescriptor attiny1626 {
     .rstctrl = {
         .rstfr_address = 0x40U,
         .swrr_address = 0x41U,
+    },
+
+    .syscfg = {
+        .reves_address = 0x0F01U,
     },
 
     .bod = {

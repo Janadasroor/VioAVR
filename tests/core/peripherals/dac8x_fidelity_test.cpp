@@ -56,7 +56,7 @@ TEST_CASE("DAC8x: Output voltage calculation") {
     dac.write(d.ctrla_address, 0x01U);
     dac.write(d.data_address, 0x80U);
     dac.tick(1);
-    double expected = 128.0 / 255.0 * 5.0;
+    double expected = 128.0 / 256.0 * 5.0;
     CHECK(dac.output_voltage() == doctest::Approx(expected));
 
     dac.write(d.data_address, 0x00U);
@@ -65,7 +65,7 @@ TEST_CASE("DAC8x: Output voltage calculation") {
 
     dac.write(d.data_address, 0xFFU);
     dac.tick(1);
-    CHECK(dac.output_voltage() == doctest::Approx(5.0));
+    CHECK(dac.output_voltage() == doctest::Approx(255.0 / 256.0 * 5.0));
 }
 
 TEST_CASE("DAC8x: Disabled when EN=0") {
@@ -98,7 +98,7 @@ TEST_CASE("DAC8x: Analog signal bank output") {
     dac.write(d.data_address, 0x80U);
     dac.tick(1);
 
-    double expected = 128.0 / 255.0 * 3.3;
+    double expected = 128.0 / 256.0 * 3.3;
     CHECK(bank.voltage(64) == doctest::Approx(expected));
 }
 

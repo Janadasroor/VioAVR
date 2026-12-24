@@ -316,9 +316,8 @@ TEST_CASE("XMEGA Regression — ADC REFCTRL REFSEL Bitfield [6:4]") {
     d.evctrl_address    = 0x0203U;
     d.prescaler_address = 0x0204U;
     d.intflags_address  = 0x0206U;
-    d.ch0_ctrl_address  = 0x0220U;
     d.muxctrl_address   = 0x0221U;
-    d.ch0_intctrl_address = 0x0222U;
+    d.ch_intctrl_address = 0x0222U;
     d.ch0res_address    = 0x0224U;
 
     XmegaAdc adc(d);

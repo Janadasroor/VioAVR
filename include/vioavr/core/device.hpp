@@ -1232,6 +1232,7 @@ struct LcdDescriptor {
 struct VrefDescriptor {
     u16 ctrla_address {0x0U};
     u16 ctrlb_address {0x0U};
+    bool is_tiny2 {false};  // True for tinyAVR 2-series AC0REFSEL table
 };
 
 struct ClkctrlDescriptor {

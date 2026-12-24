@@ -63,10 +63,16 @@ public:
         return (sel < 8U) ? ref_voltages[sel] : vdd;
     }
 
+    /// AC0 reference select encoding for tinyAVR 2-series ({0,1,2,3,7} -> {1.024, 2.048, 2.5, 4.096, AVDD})
+    static constexpr double tiny2_ac_ref_voltages[8] = {
+        1.024, 2.048, 2.5, 4.096, 5.0/*reserved*/, 5.0/*reserved*/, 5.0/*reserved*/, 5.0/*AVDD*/
+    };
+
     /// Returns the configured AC0 reference voltage in Volts.
     [[nodiscard]] double ac0_reference_voltage(double vdd = 5.0) const noexcept {
         u8 sel = ctrla_ & AC0REFSEL_MASK;
         if (sel == 0x07U) return vdd;  // AVDD
+        if (desc_.is_tiny2) return (sel < 8U) ? tiny2_ac_ref_voltages[sel] : vdd;
         return (sel < 8U) ? ref_voltages[sel] : vdd;
     }
 
