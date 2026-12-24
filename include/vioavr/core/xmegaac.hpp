@@ -46,6 +46,7 @@ private:
 
     CompRegs comps_[2] {};
     u8 ctrla_ {};
+    u8 ctrlb_ {};
     u8 winctrl_ {};
     u8 status_ {};
 

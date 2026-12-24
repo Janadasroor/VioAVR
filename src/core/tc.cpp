@@ -520,7 +520,7 @@ void Tc::write(u16 address, u8 value) noexcept {
         if (!wg_mode_in_ctrld_) {
             u8 new_wg = ctrlb_ & 0x07;
             u8 old_wg = old_ctrlb & 0x07;
-            if (new_wg == 1 && old_wg != 1) {
+            if (new_wg == 3 && old_wg != 3) {
                 wo_states_[0] = (ctrlc_ & 0x10) != 0;
                 wo_states_[1] = (ctrlc_ & 0x20) != 0;
                 wo_states_[2] = (ctrlc_ & 0x40) != 0;

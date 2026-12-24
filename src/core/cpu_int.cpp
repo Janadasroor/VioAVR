@@ -6,15 +6,15 @@ namespace vioavr::core {
 
 CpuInt::CpuInt(const CpuIntDescriptor& desc) : desc_(desc) {
     if (desc_.ctrla_address != 0U) {
-        std::vector<u16> addrs = {
-            desc_.ctrla_address, desc_.status_address,
-            desc_.lvl0pri_address, desc_.lvl1vec_address
-        };
-        std::sort(addrs.begin(), addrs.end());
-        
-        // Compact into single range if contiguous (usually it is for CPUINT)
-        ranges_[0].begin = addrs.front();
-        ranges_[0].end = addrs.back();
+        std::vector<u16> addrs;
+        for (u16 a : {desc_.ctrla_address, desc_.status_address, desc_.lvl0pri_address, desc_.lvl1vec_address}) {
+            if (a != 0U) addrs.push_back(a);
+        }
+        if (!addrs.empty()) {
+            std::sort(addrs.begin(), addrs.end());
+            ranges_[0].begin = addrs.front();
+            ranges_[0].end = addrs.back();
+        }
     }
 }
 
@@ -33,8 +33,7 @@ u8 CpuInt::read(u16 address) noexcept {
 
 void CpuInt::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
-        const bool is_pmic = (desc_.lvl1vec_address == 0U && desc_.ctrla_address == 0x00A2U);
-        ctrla_ = value & (is_pmic ? 0xC7U : 0x61U); // PMIC: RREN/IVSEL/HILVLEN/MEDLVLEN/LOLVLEN; CPUINT: IVSEL/CVT/LVL0RR
+        ctrla_ = value & (is_pmic() ? 0xC7U : 0x61U); // PMIC: RREN/IVSEL/HILVLEN/MEDLVLEN/LOLVLEN; CPUINT: IVSEL/CVT/LVL0RR
     } else if (address == desc_.status_address) {
         // Read-only or cleared by HW, but mostly read-only executing flags
     } else if (address == desc_.lvl0pri_address) {
