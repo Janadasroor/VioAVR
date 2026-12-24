@@ -21,8 +21,8 @@ inline constexpr DeviceDescriptor attiny1624 {
     .mapped_signatures = { 0x1100U, 0x0003U },
     .mapped_user_signatures = { 0x1300U, 0x0020U },
 
-    .spl_address = 0x00U,
-    .sph_address = 0x00U,
+    .spl_address = 0x3DU,
+    .sph_address = 0x3EU,
     .sreg_address = 0x3FU,
     .ccp_address = 0x34U,
     .cpu_frequency_hz = 16'000'000U,
@@ -44,7 +44,9 @@ inline constexpr DeviceDescriptor attiny1624 {
             .res_address = 0x610U,
             .winlt_address = 0x61CU,
             .winht_address = 0x61EU,
+            .status_address = 0x606U,
             .res_ready_vector_index = 22U,
+            .wcomp_vector_index = 21U,
             .user_event_address = 0x1A8U,
             .is_tiny2 = true,
             .ctrlf_address = 0x609U,
@@ -275,10 +277,10 @@ inline constexpr DeviceDescriptor attiny1624 {
             .rx_vector_index = 17U,
             .tx_vector_index = 19U,
             .dre_vector_index = 18U,
-            .txd_pin_address = 0x404U,
-            .txd_pin_bit = 1U,
-            .rxd_pin_address = 0x404U,
-            .rxd_pin_bit = 2U,
+            .txd_pin_address = 0x424U,
+            .txd_pin_bit = 2U,
+            .rxd_pin_address = 0x424U,
+            .rxd_pin_bit = 3U,
             .index = 0U,
         },
         {
@@ -380,15 +382,15 @@ inline constexpr DeviceDescriptor attiny1624 {
     .ports = {{
         { "PORTA", 0x408U, 0x400U, 0x404U,
           0x401U, 0x402U, 0x403U, 0x405U, 0x406U, 0x407U,
-          0x00U, 0x409U, 0x0000U, 255U }
+          0x410U, 0x409U, 0x0000U, 6U }
 ,
         { "PORTB", 0x428U, 0x420U, 0x424U,
           0x421U, 0x422U, 0x423U, 0x425U, 0x426U, 0x427U,
-          0x00U, 0x429U, 0x0004U, 255U }
+          0x430U, 0x429U, 0x0004U, 7U }
 ,
         { "PORTC", 0x448U, 0x440U, 0x444U,
           0x441U, 0x442U, 0x443U, 0x445U, 0x446U, 0x447U,
-          0x00U, 0x449U, 0x0008U, 255U }
+          0x450U, 0x449U, 0x0008U, 24U }
     }}
 };
 
