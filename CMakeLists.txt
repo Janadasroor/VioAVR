@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
     VioAVR
-    VERSION 0.2.8
+    VERSION 0.3.0
     DESCRIPTION "Lightweight AVR ISS for ATmega8/328 co-simulation"
     LANGUAGES C CXX
 )
