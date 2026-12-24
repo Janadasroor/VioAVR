@@ -30,7 +30,7 @@ inline constexpr DeviceDescriptor atmega32u4 {
     .sigrd_mask = 0x20U,
     .blbset_mask = 0x8U,
     .spmen_mask = 0x1U,
-    .prr_address = 0x0U,
+    .prr_address = 0x64U,
     .prr0_address = 0x64U,
     .prr1_address = 0x65U,
     .smcr_address = 0x53U,

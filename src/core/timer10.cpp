@@ -263,6 +263,11 @@ void Timer10::perform_tick() noexcept {
         if (tcnt_ == ocra_) handle_compare_match_a();
         if (tcnt_ == ocrb_) handle_compare_match_b();
         if (tcnt_ == ocrd_) handle_compare_match_d();
+    } else if (!pfc) {
+        // Fast PWM: evaluate OCR4x == 0 immediately after BOTTOM wrap so OC4x does not stick HIGH.
+        if (ocra_ == 0U) handle_compare_match_a();
+        if (ocrb_ == 0U) handle_compare_match_b();
+        if (ocrd_ == 0U) handle_compare_match_d();
     }
 }
 
@@ -405,8 +410,8 @@ void Timer10::handle_overflow() noexcept {
             else dt_b_neg_ = delay;
         }
 
-        // OC4D Logic
-        u8 com_d = (tccrd_ >> 4) & 0x03;
+        // OC4D Logic (COM4D is TCCR4C bits 3:2)
+        u8 com_d = (tccrc_ >> 2) & 0x03U;
         if (com_d == 2) {
             apply_pin_level(pin_d_neg_, false);
             u8 delay = dt4_ & 0x0F;
