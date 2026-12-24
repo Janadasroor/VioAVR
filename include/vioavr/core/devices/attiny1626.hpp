@@ -36,6 +36,7 @@ inline constexpr DeviceDescriptor attiny1626 {
             .ctrld_address = 0x603U,
             .ctrle_address = 0x608U,
             .muxpos_address = 0x60CU,
+            .muxneg_address = 0x60DU,
             .command_address = 0x60AU,
             .intctrl_address = 0x604U,
             .intflags_address = 0x605U,
@@ -45,6 +46,10 @@ inline constexpr DeviceDescriptor attiny1626 {
             .winht_address = 0x61EU,
             .res_ready_vector_index = 22U,
             .user_event_address = 0x1A8U,
+            .is_tiny2 = true,
+            .ctrlf_address = 0x609U,
+            .pgactrl_address = 0x60BU,
+            .sample_address = 0x614U,
         }
     }},
 

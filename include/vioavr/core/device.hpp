@@ -112,6 +112,10 @@ struct Adc8xDescriptor {
     u8 wcomp_vector_index {};
     u16 user_event_address {};
     u8 resrd_generator_id {};
+    bool is_tiny2 {false};
+    u16 ctrlf_address {};
+    u16 pgactrl_address {};
+    u16 sample_address {};
 };
 
 struct Adc10bDescriptor {
