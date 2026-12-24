@@ -9,7 +9,7 @@ inline constexpr DeviceDescriptor atmega324pb {
     .sram_bytes = 2048U,
     .sram_start = 0x100U,
     .eeprom_bytes = 1024U,
-    .interrupt_vector_count = 54U,
+    .interrupt_vector_count = 51U,
     .interrupt_vector_size = 4U,
     .flash_page_size = 128U,
     .io_range = { 0x20U, 0x5FU },

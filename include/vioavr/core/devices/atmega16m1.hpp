@@ -76,28 +76,28 @@ inline constexpr DeviceDescriptor atmega16m1 {
     .ac_count = 4U,
     .acs = {{ {
                     .acsr_address = 0x50U, .accon_address = 0x94U, .didr_address = 0x0U,
-                    .vector_index = 0U,
+                    .vector_index = 1U,
                     .aip_pin_address = 0x0U, .aip_pin_bit = 0U, .aim_pin_address = 0x0U, .aim_pin_bit = 0U,
                     .acd_mask = 0x80U, .acbg_mask = 0x0, .aco_mask = 0x1U,
                     .acif_mask = 0x10U, .acie_mask = 0x40U, .acic_mask = 0x0, .acis_mask = 0x30U
                 },
         {
                     .acsr_address = 0x50U, .accon_address = 0x95U, .didr_address = 0x0U,
-                    .vector_index = 0U,
+                    .vector_index = 2U,
                     .aip_pin_address = 0x0U, .aip_pin_bit = 0U, .aim_pin_address = 0x0U, .aim_pin_bit = 0U,
                     .acd_mask = 0x80U, .acbg_mask = 0x0, .aco_mask = 0x2U,
                     .acif_mask = 0x20U, .acie_mask = 0x40U, .acic_mask = 0x0, .acis_mask = 0x30U
                 },
         {
                     .acsr_address = 0x50U, .accon_address = 0x96U, .didr_address = 0x0U,
-                    .vector_index = 0U,
+                    .vector_index = 3U,
                     .aip_pin_address = 0x0U, .aip_pin_bit = 0U, .aim_pin_address = 0x0U, .aim_pin_bit = 0U,
                     .acd_mask = 0x80U, .acbg_mask = 0x0, .aco_mask = 0x4U,
                     .acif_mask = 0x40U, .acie_mask = 0x40U, .acic_mask = 0x0, .acis_mask = 0x30U
                 },
         {
                     .acsr_address = 0x50U, .accon_address = 0x97U, .didr_address = 0x0U,
-                    .vector_index = 0U,
+                    .vector_index = 4U,
                     .aip_pin_address = 0x0U, .aip_pin_bit = 0U, .aim_pin_address = 0x0U, .aim_pin_bit = 0U,
                     .acd_mask = 0x80U, .acbg_mask = 0x0, .aco_mask = 0x8U,
                     .acif_mask = 0x80U, .acie_mask = 0x40U, .acic_mask = 0x0, .acis_mask = 0x30U

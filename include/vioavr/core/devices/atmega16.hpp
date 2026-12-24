@@ -75,7 +75,7 @@ inline constexpr DeviceDescriptor atmega16 {
     .ac_count = 1U,
     .acs = {{ {
                 .acsr_address = 0x28U, .accon_address = 0, .didr_address = 0x0U,
-                .vector_index = 0U,
+                .vector_index = 16U,
                 .aip_pin_address = 0x36U, .aip_pin_bit = 2U, .aim_pin_address = 0x36U, .aim_pin_bit = 3U,
                 .acd_mask = 0x80U, .acbg_mask = 0x40U, .aco_mask = 0x20U,
                 .acif_mask = 0x10U, .acie_mask = 0x8U, .acic_mask = 0x4U, .acis_mask = 0x3U
