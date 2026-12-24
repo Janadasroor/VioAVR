@@ -101,8 +101,10 @@ TEST_CASE("AVR8X SPI - Interrupt Enable") {
     CHECK(spi_list[0]->pending_interrupt_request(req));
     CHECK(req.vector_index == 16); // ATmega4809 SPI0.INT per ATDF
 
-    // Consume it
+    // Consume it — AVR8X SPI INTFLAGS.IF is NOT auto-cleared on vector entry
     CHECK(spi_list[0]->consume_interrupt_request(req));
+    CHECK(spi_list[0]->pending_interrupt_request(req));
+    bus.write_data(INTFLAGS, 0x80);
     CHECK(!spi_list[0]->pending_interrupt_request(req));
 }
 

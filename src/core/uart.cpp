@@ -140,6 +140,13 @@ void Uart::tick(const u64 elapsed_cycles) noexcept
                     level = false; // start bit
                 } else if (bit_pos <= data_bits) {
                     level = (tx_shift_reg_ >> (bit_pos - 1)) & 1;
+                } else if (parity_bits != 0U && bit_pos == data_bits + 1ULL) {
+                    u8 ones = 0U;
+                    for (u8 i = 0; i < data_bits; ++i) {
+                        ones = static_cast<u8>(ones + ((tx_shift_reg_ >> i) & 1U));
+                    }
+                    const bool odd = (ucsrc_ & 0x30U) == 0x30U; // UPM = 11
+                    level = odd ? ((ones % 2U) == 0U) : ((ones % 2U) != 0U);
                 }
                 pin_mux_->update_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit,
                     PinOwner::uart, true, level);
@@ -202,6 +209,8 @@ void Uart::tick(const u64 elapsed_cycles) noexcept
                 rx_bit_index_ = 0;
                 rx_parity_bits_ = parity_bits;
                 rx_stop_bits_ = stop_bits;
+                rx_frame_error_ = false;
+                rx_parity_error_ = false;
                 // Sample the first data bit at 1.5 bit times.
                 rx_sample_in_ = bit_cycles + (bit_cycles / 2U);
             }
@@ -239,22 +248,27 @@ void Uart::tick(const u64 elapsed_cycles) noexcept
                     const u8 total = static_cast<u8>(ones + (parity_bit ? 1U : 0U));
                     // Even parity: the count must be even; odd: odd.
                     const bool wrong = even ? ((total % 2U) != 0U) : ((total % 2U) == 0U);
-                    if (wrong) ucsra_ |= kUpeMask;
+                    if (wrong) rx_parity_error_ = true;
                     rx_pin_state_ = RxPinState::stop;
                     rx_sample_in_ = bit_cycles;
                 } else { // stop bit(s)
-                    if (!level) ucsra_ |= kFeMask;
+                    if (!level) rx_frame_error_ = true;
                     if (rx_stop_bits_ > 1U) {
                         rx_stop_bits_--;
                         rx_sample_in_ = bit_cycles;
                     } else {
-                        // A second byte while RXC is still set loses data.
+                        // A second byte while RXC is still set sets DOR and drops the new byte/flags.
                         if ((ucsra_ & desc_.rxc_mask) != 0U) {
                             ucsra_ |= kDorMask;
                         } else {
                             udr_rx_ = rx_shift_reg_;
+                            ucsrb_ = static_cast<u8>((ucsrb_ & ~0x02U) | ((rx_shift_reg_ >> 7) & 0x02U));
+                            if (rx_frame_error_) ucsra_ |= kFeMask;
+                            if (rx_parity_error_) ucsra_ |= kUpeMask;
                             ucsra_ |= desc_.rxc_mask;
                         }
+                        rx_frame_error_ = false;
+                        rx_parity_error_ = false;
                         rx_pin_state_ = RxPinState::idle;
                         rx_sample_in_ = 0;
                     }

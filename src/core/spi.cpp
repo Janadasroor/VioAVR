@@ -73,6 +73,14 @@ void Spi::reset() noexcept
     half_bit_cycles_ = 0U;
     interrupt_pending_ = false;
     spsr_read_since_spif_ = false;
+    spsr_read_since_wcol_ = false;
+    slave_release_miso();
+    slave_active_ = false;
+    slave_transfer_started_ = false;
+    slave_sck_last_ = false;
+    slave_miso_ = false;
+    slave_bits_ = 0U;
+    slave_rx_ = 0U;
 }
 
 void Spi::tick(const u64 elapsed_cycles) noexcept
@@ -274,20 +282,21 @@ void Spi::write(const u16 address, const u8 value) noexcept
             // Start transfer — clear SPIF so it can be set again on completion
             spsr_ &= ~desc_.spif_mask;
             interrupt_pending_ = false;
-            u8 data = value;
-            if ((spcr_ & kSpiDord) != 0U) { // DORD
-                data = static_cast<u8>(
-                    ((data & 0x01U) << 7U) | ((data & 0x02U) << 5U) |
-                    ((data & 0x04U) << 3U) | ((data & 0x08U) << 1U) |
-                    ((data & 0x10U) >> 1U) | ((data & 0x20U) >> 3U) |
-                    ((data & 0x40U) >> 5U) | ((data & 0x80U) >> 7U)
-                );
-            }
-            shift_register_ = data;
-
             if (pins_mapped()) {
-                start_stepped_transfer(data);
+                // Stepped master uses wire_pos to select LSB/MSB order directly.
+                shift_register_ = value;
+                start_stepped_transfer(value);
             } else {
+                u8 data = value;
+                if ((spcr_ & kSpiDord) != 0U) { // DORD
+                    data = static_cast<u8>(
+                        ((data & 0x01U) << 7U) | ((data & 0x02U) << 5U) |
+                        ((data & 0x04U) << 3U) | ((data & 0x08U) << 1U) |
+                        ((data & 0x10U) >> 1U) | ((data & 0x20U) >> 3U) |
+                        ((data & 0x40U) >> 5U) | ((data & 0x80U) >> 7U)
+                    );
+                }
+                shift_register_ = data;
                 const u32 divisor = sck_divisor();
                 transfer_cycles_left_ = 8U * divisor;
                 if (bus_) {
@@ -320,6 +329,8 @@ bool Spi::pending_interrupt_request(InterruptRequest& request) const noexcept
 bool Spi::consume_interrupt_request(InterruptRequest& request) noexcept
 {
     if (pending_interrupt_request(request)) {
+        // Classic AVR clears SPIF automatically on interrupt vector execution.
+        spsr_ &= static_cast<u8>(~desc_.spif_mask);
         interrupt_pending_ = false;
         update_interrupt_pending();
         return true;
@@ -443,7 +454,8 @@ void Spi::start_stepped_transfer(u8 data) noexcept
     drive_sck(cpol);       // Idle level.
     if (!cpha) {
         // CPHA=0: first MOSI bit is set up when SS falls.
-        drive_mosi((shift_register_ & 0x80U) != 0U);
+        const bool dord = (spcr_ & kSpiDord) != 0U;
+        drive_mosi(((shift_register_ >> (dord ? 0U : 7U)) & 0x01U) != 0U);
     }
     if (bus_) {
         bus_->scheduler().schedule(half_bit_cycles_, spi_edge_callback, this);
@@ -497,7 +509,7 @@ void Spi::on_edge(u64 cycle) noexcept
         drive_sck(cpol);
         drive_ss(true);  // Release slave.
         spdr_ = rx_byte_;
-        spsr_ = static_cast<u8>((spsr_ & ~desc_.wcol_mask) | desc_.spif_mask);
+        spsr_ |= desc_.spif_mask;
         interrupt_pending_ = true;
         update_interrupt_pending();
         release_transfer_pins();
@@ -543,7 +555,7 @@ void Spi::complete_transfer() noexcept
         );
     }
     spdr_ = received;
-    spsr_ = static_cast<u8>((spsr_ & ~desc_.wcol_mask) | desc_.spif_mask);
+    spsr_ |= desc_.spif_mask;
     interrupt_pending_ = true;
     update_interrupt_pending();
 }

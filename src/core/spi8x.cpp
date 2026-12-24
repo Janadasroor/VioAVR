@@ -68,7 +68,7 @@ void Spi8x::tick(u64 elapsed_cycles) noexcept {
                 
                 // SCK toggle (simplified)
                 bool sck = (transfer_cycles_elapsed_ % bit_duration) < (bit_duration / 2);
-                if (ctrla_ & 0x04) sck = !sck; // CPOL at bit 2
+                if (ctrlb_ & 0x02U) sck = !sck; // CPOL is CTRLB.MODE[1]
                 port_mux_->drive_spi_sck(desc_.index, sck ? PinLevel::high : PinLevel::low);
 
                 // Sample MISO on opposite SCK edge (mid-bit)
@@ -136,7 +136,7 @@ void Spi8x::write(u16 address, u8 value) noexcept {
             } else if (!(old_ctrla & CTRLA_ENABLE)) {
                 bool is_master = (value & CTRLA_MASTER);
                 port_mux_->drive_spi_mosi(desc_.index, PinLevel::high, is_master);
-                port_mux_->drive_spi_sck(desc_.index, (value & 0x04) ? PinLevel::high : PinLevel::low, is_master);
+                port_mux_->drive_spi_sck(desc_.index, (ctrlb_ & 0x02U) ? PinLevel::high : PinLevel::low, is_master);
                 if (is_master) port_mux_->drive_spi_ss(desc_.index, PinLevel::high, true);
             }
         }
@@ -169,18 +169,15 @@ void Spi8x::write(u16 address, u8 value) noexcept {
 
         // Recalculate duration in case it changed
         u32 divisor = 4; // Default is /4
-        u8 presc = (ctrla_ >> 1) & 0x07U;
+        u8 presc = (ctrla_ >> 1) & 0x03U;
         switch(presc) {
             case 0: divisor = 4; break;
             case 1: divisor = 16; break;
             case 2: divisor = 64; break;
             case 3: divisor = 128; break;
-            case 4: divisor = 2; break;
-            case 5: divisor = 8; break;
-            case 6: divisor = 32; break;
             default: divisor = 4; break;
         }
-        if (ctrla_ & 0x80U) divisor /= 2;
+        if (ctrla_ & 0x10U) divisor /= 2; // CLK2X is CTRLA bit 4
         transfer_duration_ = static_cast<u64>(divisor) * 8U;
     }
 }
@@ -194,9 +191,8 @@ bool Spi8x::pending_interrupt_request(InterruptRequest& request) const noexcept 
 }
 
 bool Spi8x::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (!pending_interrupt_request(request)) return false;
-    intflags_ &= ~INTFLAGS_IF;
-    return true;
+    // AVR8X SPI INTFLAGS.IF is cleared by software W1C or reading DATA, not vector entry.
+    return pending_interrupt_request(request);
 }
     
 void Spi8x::set_event_system(EventSystem* evsys) noexcept {
