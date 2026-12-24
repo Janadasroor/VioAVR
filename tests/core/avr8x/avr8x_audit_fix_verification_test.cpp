@@ -418,3 +418,71 @@ TEST_CASE("Adc: resolve_auto_trigger_source handles non-zero-shifted ADTS mask")
     for (int i = 0; i < 300; ++i) bus.tick_peripherals(1);
     CHECK((bus.read_data(adcdesc.adcsra_address) & adcdesc.adsc_mask) != 0);
 }
+
+TEST_CASE("AVR Dx/Ex/Lx/Sx ATDF Audit — All 8 Subfamilies") {
+    using namespace vioavr::core;
+
+    const auto* da = DeviceCatalog::find("AVR128DA64");
+    REQUIRE(da != nullptr);
+    CHECK(da->sph_address == 0x3EU);
+    CHECK(da->rampz_address == 0x3BU);
+    CHECK(da->ports[0].pin_ctrl_base == 0x410U);
+    CHECK(da->ports[0].vector_index != 255U);
+    CHECK(da->acs8x[0].muxctrla_address == 0x682U);
+    CHECK(da->acs8x[0].dacctrla_address == 0x685U);
+    CHECK(da->adcs8x[0].wcomp_vector_index == 25U);
+    CHECK(da->uarts8x[0].txd_pin_bit == 0U);
+    CHECK(da->uarts8x[0].rxd_pin_bit == 1U);
+    CHECK(da->ccl.seqctrl_addresses[1] == 0x1C2U);
+    CHECK(da->ccl.seqctrl_addresses[2] == 0x1C3U);
+    CHECK(da->ccl.luts[0].generator_id == 0x10U);
+    CHECK(da->ccl.luts[5].user_event_b_address == 0x22BU);
+
+    const auto* db = DeviceCatalog::find("AVR128DB64");
+    REQUIRE(db != nullptr);
+    CHECK(db->sph_address == 0x3EU);
+    CHECK(db->adcs8x[0].wcomp_vector_index == 27U);
+    CHECK(db->acs8x[2].dacctrla_address == 0x695U);
+
+    const auto* dd = DeviceCatalog::find("AVR64DD32");
+    REQUIRE(dd != nullptr);
+    CHECK(dd->sph_address == 0x3EU);
+    CHECK(dd->ports[0].pin_ctrl_base == 0x410U);
+    CHECK(dd->ccl.seqctrl_addresses[1] == 0x1C2U);
+    CHECK(dd->ccl.luts[0].generator_id == 16U);
+
+    const auto* du = DeviceCatalog::find("AVR64DU32");
+    REQUIRE(du != nullptr);
+    CHECK(du->sph_address == 0x3EU);
+    CHECK(du->usbs8x[0].gen_vector_index == 7U);
+    CHECK(du->usbs8x[0].bus_vector_index == 8U);
+    CHECK(du->nvm_ctrls[0].vector_index == 25U);
+    CHECK(du->ccl.seqctrl_addresses[1] == 0x1C2U);
+
+    const auto* ea = DeviceCatalog::find("AVR64EA48");
+    REQUIRE(ea != nullptr);
+    CHECK(ea->sph_address == 0x3EU);
+    CHECK(ea->ports[0].pin_ctrl_base == 0x410U);
+    CHECK(ea->ccl.seqctrl_addresses[1] == 0x1C2U);
+
+    const auto* eb = DeviceCatalog::find("AVR32EB32");
+    REQUIRE(eb != nullptr);
+    CHECK(eb->sph_address == 0x3EU);
+    CHECK(eb->ports[0].pin_ctrl_base == 0x410U);
+    CHECK(eb->ccl.seqctrl_addresses[1] == 0x1C2U);
+
+    const auto* la = DeviceCatalog::find("AVR32LA32");
+    REQUIRE(la != nullptr);
+    CHECK(la->sph_address == 0x3EU);
+    CHECK(la->ports[0].pin_ctrl_base == 0x410U);
+    CHECK(la->acs8x[0].vector_index == 22U);
+    CHECK(la->nvm_ctrls[0].vector_index == 28U);
+    CHECK(nvm_family_for_name(la->name) == NvmFamily::Ex);
+
+    const auto* sd = DeviceCatalog::find("AVR32SD32");
+    REQUIRE(sd != nullptr);
+    CHECK(sd->sph_address == 0x3EU);
+    CHECK(sd->ports[0].pin_ctrl_base == 0x410U);
+    CHECK(sd->nvm_ctrls[0].vector_index == 47U);
+    CHECK(sd->ccl.seqctrl_addresses[1] == 0x1C2U);
+}
