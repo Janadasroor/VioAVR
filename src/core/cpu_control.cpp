@@ -154,7 +154,7 @@ void CpuControl::write(const u16 address, const u8 value) noexcept
 {
     const auto& d = cpu_.bus().device();
     if (address == d.mcusr_address) {
-        mcusr_ &= ~value; // Flags are cleared by writing 1 (Accuracy)
+        mcusr_ &= value; // Classic AVR MCUSR flags are cleared by writing 0
     } else if (address == d.mcucr_address) {
         mcucr_ = value;
         if (d.mcucr_pud_mask != 0) {
@@ -216,7 +216,7 @@ void CpuControl::write(const u16 address, const u8 value) noexcept
 }
 
 bool CpuControl::is_ccp_unlocked() const noexcept {
-    return cpu_.cycles() < ccp_expiry_;
+    return ccp_ == 0xD8U && cpu_.cycles() < ccp_expiry_;
 }
 
 bool CpuControl::is_ccp_spm_unlocked() const noexcept {

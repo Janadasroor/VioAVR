@@ -87,28 +87,28 @@ TEST_CASE("BodCtrl — VLM rising edge interrupt (VLMCFG=1)") {
     CHECK_FALSE(bod.pending_interrupt_request(req));
 }
 
-TEST_CASE("BodCtrl — VLMLVL=1 (25% threshold)") {
+TEST_CASE("BodCtrl — VLMLVL=1 (15% threshold per ATDF 15ABOVE)") {
     BodCtrl bod{D};
     bod.reset();
 
-    // VLMLVL=1 → threshold = 5.0 * (1 - 0.25) = 3.75V
+    // VLMLVL=1 → threshold = 5.0 * (1 - 0.15) = 4.25V
     bod.write(D.vlmctrla_address, 0x01U);
     bod.write(D.intctrl_address, 0x01U); // VLMIE=1
 
     InterruptRequest req{};
-    bod.update_vdd(5.0, 5.0); // Above 3.75V
+    bod.update_vdd(5.0, 5.0); // Above 4.25V
     CHECK_FALSE(bod.pending_interrupt_request(req));
 
-    // Drop to 3.5V → below 3.75V → falling edge
-    bod.update_vdd(3.5, 5.0);
+    // Drop to 4.0V → below 4.25V → falling edge
+    bod.update_vdd(4.0, 5.0);
     CHECK(bod.pending_interrupt_request(req));
     CHECK((bod.read(D.status_address) & 0x01U) != 0U); // VLMS=1
 
     bod.consume_interrupt_request(req);
 
-    // Switch to both-edge mode, then rise back
+    // Switch to both-edge mode, then rise back above 4.25V
     bod.write(D.intctrl_address, 0x05U); // VLMCFG=both
-    bod.update_vdd(4.0, 5.0);
+    bod.update_vdd(4.5, 5.0);
     CHECK((bod.read(D.status_address) & 0x01U) == 0U); // VLMS=0
     bod.consume_interrupt_request(req);
 }

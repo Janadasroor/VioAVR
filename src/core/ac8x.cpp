@@ -36,7 +36,7 @@ bool Ac8x::pending_interrupt_request(InterruptRequest& request) const noexcept {
 
 bool Ac8x::consume_interrupt_request(InterruptRequest& request) noexcept {
     if (pending_interrupt_request(request)) {
-        status_ &= ~0x01U; // H7: Clear CMP flag on consume
+        // AVR8X AC.STATUS.CMP is software W1C — do not auto-clear on vector entry
         update_interrupt_state();
         return true;
     }
@@ -72,10 +72,12 @@ void Ac8x::write(u16 address, u8 value) noexcept {
         dacctrla_ = value;
     } else if (address == desc_.intctrl_address) {
         intctrl_ = value;
+        update_interrupt_state();
     } else if (address == desc_.status_address) {
         // Clear CMP flag on write 1
         if (value & 0x01U) {
             status_ &= ~0x01U;
+            update_interrupt_state();
         }
     }
 }
@@ -146,12 +148,15 @@ void Ac8x::tick(u64 elapsed_cycles) noexcept {
     u8 mode = (ctrla_ >> 4) & 0x03U;
     bool trigger = false;
     switch (mode) {
-        case 0: trigger = true; break;                              // toggle (both edges)
-        case 1: trigger = pending_state_ && !old_state; break;      // rising edge
-        case 2: trigger = !pending_state_ && old_state; break;      // falling edge
-        case 3: trigger = true; break;                              // toggle (both edges, same as mode 0)
+        case 0: trigger = true; break;                              // BOTHEDGE
+        case 1: trigger = false; break;                             // reserved
+        case 2: trigger = !pending_state_ && old_state; break;      // NEGEDGE
+        case 3: trigger = pending_state_ && !old_state; break;      // POSEDGE
     }
-    if (trigger) status_ |= 0x01U;
+    if (trigger) {
+        status_ |= 0x01U;
+        update_interrupt_state();
+    }
 
     if (evsys_ && desc_.out_generator_id != 0) {
         evsys_->trigger_event(desc_.out_generator_id, pending_state_);

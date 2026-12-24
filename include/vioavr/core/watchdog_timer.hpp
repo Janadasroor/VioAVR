@@ -18,7 +18,7 @@ public:
 
     void reset() noexcept override;
     void tick(u64 elapsed_cycles) noexcept override;
-    [[nodiscard]] bool wants_tick() const noexcept override { return false; }
+    [[nodiscard]] bool wants_tick() const noexcept override { return timed_sequence_active_ && timed_sequence_cycles_left_ > 0; }
     [[nodiscard]] u8 read(u16 address) noexcept override;
     void write(u16 address, u8 value) noexcept override;
     [[nodiscard]] bool pending_interrupt_request(InterruptRequest& request) const noexcept override;

@@ -95,17 +95,14 @@ void Wdt8x::reset_timer() noexcept {
     }
 
     if (!enabled_) {
-        // WDR when disabled starts the WDT running (per AVR8X datasheet)
+        u8 period = ctrla_ & 0x0FU;
+        if (period == 0U) {
+            // Period 0 means WDT is off; WDR is a no-op.
+            return;
+        }
         enabled_ = true;
         u32 freq = cpu_.cpu_control().cpu_frequency_hz();
-        u8 period = ctrla_ & 0x0FU;
-        if (period != 0) {
-            timeout_cycles_ = static_cast<u64>(freq) * (1ULL << (period - 1)) / 125ULL;
-        } else {
-            // Period 0 means WDT is off — enabling with period=0 would cause
-            // stale timeout_cycles_ to trigger instant reset. Use minimum period.
-            timeout_cycles_ = static_cast<u64>(freq) / 125ULL; // ~8ms
-        }
+        timeout_cycles_ = static_cast<u64>(freq) * (1ULL << (period - 1)) / 125ULL;
     }
     elapsed_cycles_ = 0;
 }
@@ -119,9 +116,8 @@ bool Wdt8x::pending_interrupt_request(InterruptRequest& request) const noexcept 
 }
 
 bool Wdt8x::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (request.vector_index == desc_.vector_index) {
-        // EWIF is usually NOT cleared by hardware vectoring in AVR8X (Manual clear required)
-        // But we return true to acknowledge it.
+    if (pending_interrupt_request(request)) {
+        // EWIF is NOT cleared by hardware vectoring in AVR8X (software W1C required)
         return true;
     }
     return false;

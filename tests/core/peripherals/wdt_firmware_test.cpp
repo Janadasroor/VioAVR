@@ -36,6 +36,6 @@ TEST_CASE("wdt_test firmware - Watchdog timeout triggers CPU reset") {
     uint8_t pb = machine->bus().read_data(PORTB_ADDR);
     CHECK(pb == 0xAA);
 
-    // MCUSR WDRF persists (write-0 doesn't clear write-1-to-clear flags)
-    CHECK(machine->bus().read_data(MCUSR_ADDR) == 0x08);
+    // Classic AVR MCUSR flags are cleared by writing 0 (firmware clears WDRF after reading it)
+    CHECK(machine->bus().read_data(MCUSR_ADDR) == 0x00);
 }

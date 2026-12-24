@@ -48,7 +48,7 @@ void CpuInt::reset() noexcept {
     ctrla_ = 0;
     status_ = 0;
     lvl0pri_ = 0;
-    lvl1vec_ = 0xFF; // Disabled
+    lvl1vec_ = 0x00U; // Disabled
     last_ack_vector_ = 0;
 }
 

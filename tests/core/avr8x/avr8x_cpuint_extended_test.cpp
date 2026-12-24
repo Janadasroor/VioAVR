@@ -20,7 +20,7 @@ TEST_CASE("CPUINT — Reset defaults") {
     CHECK(bus.read_data(CTRLA) == 0x00);
     CHECK(bus.read_data(STATUS) == 0x00);
     CHECK(bus.read_data(LVL0PRI) == 0x00);
-    CHECK(bus.read_data(LVL1VEC) == 0xFF);
+    CHECK(bus.read_data(LVL1VEC) == 0x00);
 }
 
 TEST_CASE("CPUINT — Register round-trips") {
@@ -59,7 +59,7 @@ TEST_CASE("CPUINT — STATUS read-only") {
     CHECK(bus.read_data(STATUS) == 0x00);
 }
 
-TEST_CASE("CPUINT — LVL1VEC = 0xFF disables level 1") {
+TEST_CASE("CPUINT — LVL1VEC = 0x00 disables level 1") {
     DeviceDescriptor dev = atmega4809;
     Machine machine(dev);
     auto& bus = machine.bus();
@@ -67,9 +67,9 @@ TEST_CASE("CPUINT — LVL1VEC = 0xFF disables level 1") {
 
     CpuInt* cpuint = machine.peripherals_of_type<CpuInt>()[0];
 
-    bus.write_data(LVL1VEC, 0xFF);
+    bus.write_data(LVL1VEC, 0x00);
+    CHECK(cpuint->is_lvl1_vector(0x00) == false);
     CHECK(cpuint->is_lvl1_vector(10) == false);
-    CHECK(cpuint->is_lvl1_vector(0xFF) == false);
 }
 
 TEST_CASE("CPUINT — is_lvl1_vector with valid value") {
@@ -83,7 +83,7 @@ TEST_CASE("CPUINT — is_lvl1_vector with valid value") {
     bus.write_data(LVL1VEC, 0x15);
     CHECK(cpuint->is_lvl1_vector(0x15) == true);
     CHECK(cpuint->is_lvl1_vector(0x14) == false);
-    CHECK(cpuint->is_lvl1_vector(0x16) == true);  // all vectors >= LVL1VEC are level 1
+    CHECK(cpuint->is_lvl1_vector(0x16) == false);  // only exact vector == LVL1VEC is level 1
 }
 
 TEST_CASE("CPUINT — highest_priority_vector default") {

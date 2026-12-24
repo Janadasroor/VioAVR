@@ -4,7 +4,7 @@
 namespace vioavr::core {
 
 static double opamp_gain_from_resmux(u8 resmux) noexcept {
-    u8 gain_bits = resmux & 0x07U;
+    u8 gain_bits = (resmux >> 5) & 0x07U;
     switch (gain_bits) {
         case 0: return 1.0;
         case 1: return 2.0;

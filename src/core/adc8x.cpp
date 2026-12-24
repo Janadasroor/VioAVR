@@ -460,8 +460,8 @@ void Adc8x::process_sample_result(u32 raw_accumulated) noexcept {
         result32_ = raw_accumulated;
         result = static_cast<u16>(raw_accumulated & 0xFFFFU);
     } else {
-        u8 sampnum = ctrlb_ & 0x07U;
-        result = static_cast<u16>(raw_accumulated >> sampnum);
+        // 0/1-series hardware stores the raw accumulated sum in ADCn.RES (no right-shift).
+        result = static_cast<u16>(raw_accumulated & 0xFFFFU);
     }
     res_ = result;
     res_latch_valid_ = false;

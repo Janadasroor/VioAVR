@@ -68,12 +68,12 @@ TEST_CASE("Ac8x — STATUS CMP flag clear-by-writing-1") {
     CHECK(f.ac.get_state()); // STATE unaffected by clearing
 }
 
-TEST_CASE("Ac8x — rising edge interrupt (INTMODE=1)") {
+TEST_CASE("Ac8x — rising edge interrupt (INTMODE=3)") {
     Ac8xFixture f;
 
     f.bank.set_voltage(0, 0.0);
     f.bank.set_voltage(4, 1.0);
-    f.ac.write(D.ctrla_address, 0x11U); // ENABLE=1, INTMODE=1 (rising)
+    f.ac.write(D.ctrla_address, 0x31U); // ENABLE=1, INTMODE=3 (POSEDGE per ATDF)
     f.ac.write(D.intctrl_address, 0x01U); // CMPIE=1
     f.ac.tick(1);
 
@@ -114,6 +114,9 @@ TEST_CASE("Ac8x — interrupt pending with CMPIE") {
     CHECK(f.ac.pending_interrupt_request(req));
     CHECK(req.vector_index == D.vector_index);
     CHECK(f.ac.consume_interrupt_request(req));
+    // AVR8X AC.STATUS.CMP is software W1C — still pending until cleared
+    CHECK(f.ac.pending_interrupt_request(req));
+    f.ac.write(D.status_address, 0x01U);
     CHECK_FALSE(f.ac.pending_interrupt_request(req));
 }
 

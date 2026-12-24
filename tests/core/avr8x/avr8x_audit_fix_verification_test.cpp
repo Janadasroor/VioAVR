@@ -9,6 +9,13 @@
 #include "vioavr/core/device.hpp"
 #include "vioavr/core/devices/atmega4809.hpp"
 #include "vioavr/core/devices/atmega328p.hpp"
+#include "vioavr/core/uart8x.hpp"
+#include "vioavr/core/spi8x.hpp"
+#include "vioavr/core/cpu_int.hpp"
+#include "vioavr/core/ac8x.hpp"
+#include "vioavr/core/bodctrl.hpp"
+#include "vioavr/core/vref.hpp"
+#include "vioavr/core/tcb.hpp"
 #include <bit>
 
 using namespace vioavr::core;
@@ -555,4 +562,96 @@ TEST_CASE("ATmega / megaAVR-0 / AT90 ATDF Audit — Representative Devices") {
     REQUIRE(m8u2 != nullptr);
     CHECK(m8u2->interrupt_vector_size == 2U);
     CHECK(m8u2->timers16[0].compare_b_vector_index == 16U);
+}
+
+// ============================================================================
+// Runtime Core Audit Fixes (Comms / Timers / Analog & System)
+// ============================================================================
+
+TEST_CASE("Runtime audit - Comms: Uart8x LBME bit 3 and Spi8x CLK2X bit 4") {
+    // LBME is CTRLA bit 3 (0x08U) per ATDF
+    Machine um(devices::atmega4809);
+    um.reset();
+    auto& ubus = um.bus();
+    const auto& ud = devices::atmega4809.uarts8x[0];
+    ubus.write_data(ud.ctrla_address, 0x08U);
+    ubus.write_data(ud.ctrlb_address, 0x40U);
+    ubus.write_data(ud.baud_address, 100U);
+    ubus.write_data(ud.txdata_address, 0x5CU);
+    ubus.tick_peripherals(500);
+    CHECK(ubus.read_data(ud.rxdata_address) == 0x5CU);
+
+    Machine m(devices::atmega4809);
+    m.reset();
+    auto& bus = m.bus();
+    constexpr u16 SPI0_CTRLA = 0x08C0U;
+    constexpr u16 SPI0_INTCTRL = 0x08C2U;
+    constexpr u16 SPI0_INTFLAGS = 0x08C3U;
+    constexpr u16 SPI0_DATA = 0x08C4U;
+    // MASTER=1 (0x20), CLK2X=1 (0x10), PRESC=0 (/4 -> /2), ENABLE=1 (0x01)
+    bus.write_data(SPI0_CTRLA, 0x31U);
+    bus.write_data(SPI0_INTCTRL, 0x01U);
+    bus.write_data(SPI0_DATA, 0xA5U);
+    bus.tick_peripherals(16);
+    CHECK((bus.read_data(SPI0_INTFLAGS) & 0x80U) != 0U);
+    auto spis = m.peripherals_of_type<Spi8x>();
+    REQUIRE(!spis.empty());
+    InterruptRequest req{};
+    CHECK(spis[0]->consume_interrupt_request(req));
+    // AVR8X IF is software W1C / DATA read, NOT auto-cleared on vector entry
+    CHECK((bus.read_data(SPI0_INTFLAGS) & 0x80U) != 0U);
+}
+
+TEST_CASE("Runtime audit - Timers: TCB Single-Shot clears RUN not ENABLE") {
+    Tcb tcb("TCB0", devices::atmega4809.timers_tcb[0]);
+    tcb.reset();
+    const auto& d = devices::atmega4809.timers_tcb[0];
+    tcb.write(d.ctrlb_address, 0x06U); // Single-Shot
+    tcb.write(d.ccmp_address, 5U);
+    tcb.write(static_cast<u16>(d.ccmp_address + 1U), 0U);
+    tcb.write(d.ctrla_address, 0x01U); // ENABLE=1
+    tcb.tick(6);
+    CHECK((tcb.read(d.ctrla_address) & 0x01U) != 0U);
+    CHECK((tcb.read(d.status_address) & 0x01U) == 0U);
+    CHECK((tcb.read(d.intflags_address) & 0x01U) != 0U);
+}
+
+TEST_CASE("Runtime audit - Sys: CpuInt LVL1VEC, VRef table, BodCtrl thresholds, Ac8x INTMODE") {
+    // CpuInt: reset 0x00 disabled, exact match promotion
+    CpuInt cpuint(devices::atmega4809.cpu_ints[0]);
+    cpuint.reset();
+    CHECK(cpuint.read(devices::atmega4809.cpu_ints[0].lvl1vec_address) == 0x00U);
+    CHECK_FALSE(cpuint.is_lvl1_vector(0x00U));
+    cpuint.write(devices::atmega4809.cpu_ints[0].lvl1vec_address, 0x10U);
+    CHECK(cpuint.is_lvl1_vector(0x10U));
+    CHECK_FALSE(cpuint.is_lvl1_vector(0x11U));
+
+    // VRef ATmega4809 encoding
+    VRef vref(devices::atmega4809.vref);
+    vref.reset();
+    vref.write(devices::atmega4809.vref.ctrla_address, 0x20U);
+    CHECK(vref.adc0_reference_voltage(5.0) == doctest::Approx(2.5));
+    vref.write(devices::atmega4809.vref.ctrla_address, 0x30U);
+    CHECK(vref.adc0_reference_voltage(5.0) == doctest::Approx(4.34));
+    vref.write(devices::atmega4809.vref.ctrla_address, 0x40U);
+    CHECK(vref.adc0_reference_voltage(5.0) == doctest::Approx(1.5));
+
+    // BodCtrl VLM thresholds per ATDF (5%, 15%, 25%)
+    CHECK(BodCtrl::vlm_thresholds[0] == doctest::Approx(0.05));
+    CHECK(BodCtrl::vlm_thresholds[1] == doctest::Approx(0.15));
+    CHECK(BodCtrl::vlm_thresholds[2] == doctest::Approx(0.25));
+
+    // Ac8x: INTMODE=1 is reserved (no trigger), INTMODE=3 is POSEDGE
+    AnalogSignalBank bank;
+    Ac8x ac("AC0", devices::atmega4809.acs8x[0]);
+    ac.set_analog_signal_bank(&bank);
+    ac.reset();
+    const auto& ad = devices::atmega4809.acs8x[0];
+    bank.set_voltage(0, 0.0);
+    bank.set_voltage(4, 1.0);
+    ac.write(ad.ctrla_address, 0x11U); // ENABLE=1, INTMODE=1 (reserved)
+    ac.tick(1);
+    bank.set_voltage(0, 2.0);
+    ac.tick(1);
+    CHECK((ac.read(ad.status_address) & 0x01U) == 0U);
 }

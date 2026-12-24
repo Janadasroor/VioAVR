@@ -2,6 +2,7 @@
 #include "vioavr/core/io_peripheral.hpp"
 #include "vioavr/core/device.hpp"
 #include <array>
+#include <functional>
 
 namespace vioavr::core {
 
@@ -24,7 +25,10 @@ public:
     // VLMCTRLA levels
     static constexpr u8 VLMLVL_MASK = 0x03U;
     /// VLM level threshold voltages (fraction of VDD)
-    static constexpr double vlm_thresholds[4] = { 0.05, 0.25, 0.45, 0.0 };
+    static constexpr double vlm_thresholds[4] = { 0.05, 0.15, 0.25, 0.0 };
+
+    using CcpCheckCallback = std::function<bool()>;
+    void set_ccp_check_callback(CcpCheckCallback cb) noexcept { ccp_check_ = std::move(cb); }
 
     explicit BodCtrl(const BodDescriptor& desc) noexcept : desc_(desc) {
         if (desc_.ctrla_address != 0U) {
@@ -70,9 +74,9 @@ public:
     }
 
     void write(u16 address, u8 value) noexcept override {
-        if (address == desc_.ctrla_address)    { ctrla_ = value; return; }
+        if (address == desc_.ctrla_address)    { if (ccp_check_ && !ccp_check_()) return; ctrla_ = value; return; }
         if (address == desc_.ctrlb_address)    { ctrlb_ = value; return; }
-        if (address == desc_.vlmctrla_address) { vlmctrla_ = value; return; }
+        if (address == desc_.vlmctrla_address) { if (ccp_check_ && !ccp_check_()) return; vlmctrla_ = value; return; }
         if (address == desc_.intctrl_address)  { intctrl_  = value; return; }
         if (address == desc_.intflags_address) {
             // Clear-by-writing-1
@@ -128,6 +132,7 @@ private:
     u8 status_{0x00U};
     bool pending_{false};
     bool prev_below_{false};
+    CcpCheckCallback ccp_check_{};
 };
 
 } // namespace vioavr::core

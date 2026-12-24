@@ -83,7 +83,7 @@ TEST_CASE("Ac8x — STATUS CMP write-1-to-clear") {
     CHECK((bus.read_data(AC_STATUS) & 0x01U) == 0U);
 }
 
-TEST_CASE("Ac8x — rising edge interrupt INTMODE=1") {
+TEST_CASE("Ac8x — rising edge interrupt INTMODE=3 (POSEDGE)") {
     Machine machine(devices::atmega4809);
     auto& bus = machine.bus();
     auto& bank = machine.analog_signal_bank();
@@ -92,7 +92,7 @@ TEST_CASE("Ac8x — rising edge interrupt INTMODE=1") {
 
     bank.set_voltage(0, 0.0);
     bank.set_voltage(4, 1.0);
-    bus.write_data(AC_CTRLA, 0x11U);
+    bus.write_data(AC_CTRLA, 0x31U);
     bus.write_data(AC_INTCTRL, 0x01U);
     bus.tick_peripherals(1);
     CHECK_FALSE(ac->get_state());
@@ -136,14 +136,14 @@ TEST_CASE("Ac8x — falling edge interrupt INTMODE=2") {
     CHECK((bus.read_data(AC_STATUS) & 0x01U) == 0U);
 }
 
-TEST_CASE("Ac8x — toggle interrupt INTMODE=3") {
+TEST_CASE("Ac8x — toggle interrupt INTMODE=0 (BOTHEDGE)") {
     Machine machine(devices::atmega4809);
     auto& bus = machine.bus();
     auto& bank = machine.analog_signal_bank();
 
     bank.set_voltage(0, 1.0);
     bank.set_voltage(4, 0.5);
-    bus.write_data(AC_CTRLA, 0x31U);
+    bus.write_data(AC_CTRLA, 0x01U);
     bus.tick_peripherals(1);
     CHECK((bus.read_data(AC_STATUS) & 0x01U) != 0U);
 
@@ -328,6 +328,10 @@ TEST_CASE("Ac8x — consume interrupt request") {
     CHECK(req.vector_index == 21);
 
     CHECK(ac->consume_interrupt_request(req));
+    // AVR8X AC.STATUS.CMP is software W1C — not auto-cleared on vector entry
+    CHECK(ac->pending_interrupt_request(req));
+    CHECK((bus.read_data(AC_STATUS) & 0x01U) != 0U);
+    bus.write_data(AC_STATUS, 0x01U);
     CHECK_FALSE(ac->pending_interrupt_request(req));
     CHECK((bus.read_data(AC_STATUS) & 0x01U) == 0U);
 }
