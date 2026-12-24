@@ -64,6 +64,7 @@ TEST_CASE("AVR8X ADC - Window Comparator Mode ABOVE") {
     adcs[0]->set_analog_signal_bank(&signal_bank);
 
     // Setup: DIV2, AIN0
+    bus.write_data(0x00A0, 0x10); // VREF.CTRLA: ADC0REFSEL = 1.1 V
     bus.write_data(0x0602, 0x00);
     bus.write_data(0x0606, 0x00);
     bus.write_data(0x0600, 0x01);
@@ -105,6 +106,7 @@ TEST_CASE("AVR8X ADC - Window Comparator Mode INSIDE") {
     REQUIRE(!adcs.empty());
     adcs[0]->set_analog_signal_bank(&signal_bank);
 
+    bus.write_data(0x00A0, 0x10); // VREF.CTRLA: ADC0REFSEL = 1.1 V
     bus.write_data(0x0602, 0x00);
     bus.write_data(0x0606, 0x00);
     bus.write_data(0x0600, 0x01);
@@ -144,6 +146,7 @@ TEST_CASE("AVR8X ADC - Window Comparator Mode BELOW") {
     REQUIRE(!adcs.empty());
     adcs[0]->set_analog_signal_bank(&signal_bank);
 
+    bus.write_data(0x00A0, 0x10); // VREF.CTRLA: ADC0REFSEL = 1.1 V
     bus.write_data(0x0602, 0x00);
     bus.write_data(0x0606, 0x00);
     bus.write_data(0x0600, 0x01);

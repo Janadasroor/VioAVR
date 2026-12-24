@@ -10,6 +10,7 @@ namespace vioavr::core {
 class MemoryBus;
 class EventSystem;
 class AnalogSignalBank;
+class VRef;
 
 class Adc8x final : public IoPeripheral {
 public:
@@ -19,6 +20,7 @@ public:
     void set_event_system(EventSystem* evsys) noexcept override;
     void set_analog_signal_bank(AnalogSignalBank* bank) noexcept { signal_bank_ = bank; }
     void set_vdd(double vdd) noexcept { vdd_ = vdd; }
+    void set_vref_peripheral(const VRef* vref) noexcept { vref_periph_ = vref; }
 
     [[nodiscard]] std::string_view name() const noexcept override { return "ADC"; }
     [[nodiscard]] std::span<const AddressRange> mapped_ranges() const noexcept override { return {ranges_.data(), num_ranges_}; }
@@ -87,6 +89,7 @@ private:
     u16 res_latch_ {};
     bool res_latch_valid_ {false};
     bool converting_ {false};
+    const VRef* vref_periph_ {nullptr};
     double vdd_ {5.0};
 };
 

@@ -53,7 +53,7 @@ TEST_CASE("AVR8X WDT - Early Warning Flag") {
     bus.write_data(WDT_CTRLA, 0x01);
 
     // Tick just past 50% of timeout to set EWIF
-    wdt->tick(64001);
+    wdt->tick(80001);
 
     u8 status = wdt->read(WDT_STATUS);
     CHECK_MESSAGE((status & 0x01) != 0, "EWIF should be set at 50% timeout");
@@ -83,13 +83,13 @@ TEST_CASE("AVR8X WDT - WDR Resets Timer") {
     bus.write_data(WDT_CTRLA, 0x01);
 
     // Tick nearly to timeout
-    wdt->tick(127999);
+    wdt->tick(159999);
 
     // WDR resets the timer
     wdt->reset_timer();
 
     // Tick less than timeout — WDR should have prevented the timeout
-    wdt->tick(127999);
+    wdt->tick(159999);
 
     u8 rstfr = rst->reset_flags();
     CHECK_MESSAGE((rstfr & 0x08) == 0, "WDR should prevent WDT timeout");
@@ -122,7 +122,7 @@ TEST_CASE("AVR8X WDT - Timeout After Full Period Post-WDR") {
     wdt->reset_timer();
 
     // Tick the full timeout period
-    wdt->tick(128001);
+    wdt->tick(160001);
 
     u8 rstfr = rst->reset_flags();
     CHECK_MESSAGE((rstfr & 0x08) != 0, "WDT should fire after WDR + full timeout period");

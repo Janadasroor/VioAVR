@@ -1,4 +1,5 @@
 #include "vioavr/core/adc8x.hpp"
+#include "vioavr/core/vref.hpp"
 #include "vioavr/core/memory_bus.hpp"
 #include "vioavr/core/evsys.hpp"
 #include "vioavr/core/analog_signal_bank.hpp"
@@ -411,7 +412,7 @@ void Adc8x::complete_conversion() noexcept {
     } else {
         u8 vrefsel = (ctrlc_ & 0x30U) >> 4U;
         if (vrefsel == 0x00U) {
-            vref = 1.1;
+            vref = vref_periph_ ? vref_periph_->adc0_reference_voltage(vdd_) : 1.1;
         } else if (vrefsel == 0x01U) {
             vref = vdd_; // VDD
         } else if (vrefsel == 0x02U) {
