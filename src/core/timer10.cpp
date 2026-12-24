@@ -25,6 +25,7 @@ Timer10::Timer10(std::string_view name, const Timer10Descriptor& desc) noexcept
     if (desc.timsk_address) ranges_[count++] = {desc.timsk_address, desc.timsk_address};
     if (desc.tifr_address) ranges_[count++] = {desc.tifr_address, desc.tifr_address};
     if (desc.pllcsr_address) ranges_[count++] = {desc.pllcsr_address, desc.pllcsr_address};
+    if (desc.pllfrq_address) ranges_[count++] = {desc.pllfrq_address, desc.pllfrq_address};
     ranges_count_ = count;
 }
 
@@ -57,6 +58,7 @@ void Timer10::reset() noexcept {
     cycle_accumulator_ = 0;
     pll_enabled_ = false;
     pllcsr_ = 0;
+    pllfrq_ = 0;
     pll_locked_ = false;
     pll_lock_counter_ = 0;
     update_interrupt_pending();
@@ -115,6 +117,7 @@ u8 Timer10::read(u16 address) noexcept {
     if (address == desc_.dt4_address) return dt4_;
     if (address == desc_.timsk_address) return timsk_;
     if (address == desc_.tifr_address) return tifr_;
+    if (desc_.pllfrq_address != 0U && address == desc_.pllfrq_address) return pllfrq_;
     if (address == desc_.pllcsr_address) {
         // Advance PLL lock counter on each read (works in both JIT and interpreter paths)
         if (pll_lock_counter_ > 0 && !pll_locked_) {
@@ -166,10 +169,20 @@ void Timer10::write(u16 address, u8 value) noexcept {
     } else if (address == desc_.tifr_address) {
         tifr_ &= ~value;
         update_interrupt_pending();
+    } else if (desc_.pllfrq_address != 0U && address == desc_.pllfrq_address) {
+        pllfrq_ = value;
+        const u8 plltm = (value >> 4U) & 0x03U;
+        // ATmega32U4 PLLFRQ.PLLTM: 00=off, 01=96MHz(6x), 10=64MHz(4x), 11=48MHz(3x) @ 16MHz
+        static constexpr u8 kRatio[4] = {1U, 6U, 4U, 3U};
+        pll_enabled_ = (plltm != 0U);
+        clock_ratio_ = kRatio[plltm];
     } else if (address == desc_.pllcsr_address) {
         pllcsr_ = value;
-        pll_enabled_ = (value & 0x04U) != 0; // PCKE: PLL clock to timer
-        clock_ratio_ = pll_enabled_ ? 8 : 1;
+        if (desc_.pllfrq_address == 0U) {
+            // ATtiny85/classic Timer10 uses PLLCSR.PCKE (bit 2)
+            pll_enabled_ = (value & 0x04U) != 0;
+            clock_ratio_ = pll_enabled_ ? 8 : 1;
+        }
         if (value & 0x02U) { // PLLE set
             if (!pll_locked_) {
                 // Start lock delay counter; will complete on read() or subsequent tick()
