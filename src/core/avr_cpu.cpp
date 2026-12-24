@@ -196,15 +196,14 @@ void AvrCpu::run(const u64 cycle_budget)
             pending_cycles = 0;
             break;
         }
-        // Handle pending interrupt before fetching next instruction
-        if (__builtin_expect(interrupt_pending_ != 0, 0)) {
+        // Handle pending interrupt before fetching next instruction (match step())
+        if (__builtin_expect(interrupt_delay_ > 0U, 0)) {
+            --interrupt_delay_;
+        } else if (__builtin_expect(interrupt_pending_ != 0, 0)) {
             if (pending_cycles > 0) {
                 advance_cycles(pending_cycles, cached_domains);
                 pending_cycles = 0;
                 cached_domains = active_clock_domains();
-            }
-            if (interrupt_delay_ > 0U) {
-                --interrupt_delay_;
             }
             refresh_interrupt_pending();
             if (interrupt_pending_) {
@@ -709,7 +708,7 @@ void AvrCpu::run(const u64 cycle_budget)
                         if ((spmcsr & 0x40) == 0 || (spmcsr & 0x10) != 0) {
                             bus_->execute_spm(
                                 static_cast<u8>(spmcsr & 0x1FU),
-                                z_pointer(),
+                                (static_cast<u32>(rampz_) << 16U) | z_pointer(),
                                 static_cast<u16>(regs[0] | (static_cast<u16>(regs[1]) << 8)),
                                 pc
                             );
@@ -718,10 +717,14 @@ void AvrCpu::run(const u64 cycle_budget)
                     }
                 }
                 spm_lock_timeout_ = 0;
-                if ((opcode & 0x0001) != 0) {
+                if ((opcode & 0x0010U) != 0U) {
                     const u16 z = static_cast<u16>((static_cast<u16>(regs[31]) << 8) | regs[30]);
-                    regs[30] = static_cast<u8>((z + 2) & 0xFF);
-                    regs[31] = static_cast<u8>(((z + 2) >> 8) & 0xFF);
+                    const u16 nz = static_cast<u16>(z + 2U);
+                    regs[30] = static_cast<u8>(nz & 0xFFU);
+                    regs[31] = static_cast<u8>((nz >> 8U) & 0xFFU);
+                    if (nz < z && bus_->device().flash_words > 65536U) {
+                        ++rampz_;
+                    }
                 }
                 pc += 1U;
                 advance_cycles(1);
@@ -948,8 +951,8 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                         static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
                     const u16 addr = bus_->io_address(io_offset);
-                    if (descriptor_index == 44) regs[reg] = bus_->read_data(addr);
-                    else bus_->write_data(addr, regs[reg]);
+                    if (descriptor_index == 44) regs[reg] = read_data_bus(addr);
+                    else write_data_bus(addr, regs[reg]);
                     program_counter_ += 1U;
                     pending_cycles += 1;
                 }
@@ -1865,7 +1868,7 @@ std::span<const AvrCpu::InstructionDescriptor> AvrCpu::instruction_table() noexc
         {0xFE0FU, 0x9006U, "ELPM Z", &AvrCpu::execute_elpm_z},
         {0xFE0FU, 0x9005U, "LPM Z+", &AvrCpu::execute_lpm_z_postinc},
         {0xFE0FU, 0x9007U, "ELPM Z+", &AvrCpu::execute_elpm_z_postinc},
-        {0xFFFFU, 0x95E8U, "SPM", &AvrCpu::execute_spm},
+        {0xFFEFU, 0x95E8U, "SPM", &AvrCpu::execute_spm},
         {0xFE0FU, 0x9000U, "LDS", &AvrCpu::execute_lds},
         {0xFE0FU, 0x920CU, "ST X", &AvrCpu::execute_st_x},
         {0xFE0FU, 0x920DU, "ST X+", &AvrCpu::execute_st_x_postinc},
@@ -3146,17 +3149,21 @@ void AvrCpu::execute_elpm_z_postinc(const DecodedInstruction& instruction)
         return;
     }
 
-    const u32 addr = (static_cast<u32>(rampz_) << 16U) | z_pointer();
+    const u16 old_z = z_pointer();
+    const u32 addr = (static_cast<u32>(rampz_) << 16U) | old_z;
     const u8 destination = decode_destination_register(instruction.opcode);
     write_register(destination, bus_->read_program_byte(addr, program_counter_));
-    write_register_pair(30U, static_cast<u16>(z_pointer() + 1U));
+    write_register_pair(30U, static_cast<u16>(old_z + 1U));
+    if (old_z == 0xFFFFU) {
+        ++rampz_;
+    }
     program_counter_ = instruction.word_address + 1U;
     advance_cycles(3U);
 }
 
 void AvrCpu::execute_spm(const DecodedInstruction& instruction)
 {
-    (void)instruction;
+    const bool post_inc = (instruction.opcode & 0x0010U) != 0U;
     const u16 spmcsr_addr = bus_->device().spmcsr_address;
     if (spmcsr_addr == 0U) {
         advance_cycles(1U);
@@ -3185,7 +3192,8 @@ void AvrCpu::execute_spm(const DecodedInstruction& instruction)
         return;
     }
 
-    const u32 z = z_pointer();
+    const u16 old_z = z_pointer();
+    const u32 z = (static_cast<u32>(rampz_) << 16U) | old_z;
     const u16 data = static_cast<u16>(gpr_[0] | (static_cast<u16>(gpr_[1]) << 8U));
 
     bus_->execute_spm(spmcsr, z, data, program_counter_);
@@ -3193,6 +3201,14 @@ void AvrCpu::execute_spm(const DecodedInstruction& instruction)
     // Clear all SPMCSR command bits [4:0] after execution (hardware behaviour per datasheet)
     write_data_bus(spmcsr_addr, static_cast<u8>(spmcsr & 0xE0U));
     spm_lock_timeout_ = 0U;
+
+    if (post_inc) {
+        const u16 new_z = static_cast<u16>(old_z + 2U);
+        write_register_pair(30U, new_z);
+        if (new_z < old_z && bus_->device().flash_words > 65536U) {
+            ++rampz_;
+        }
+    }
 
     advance_cycles(1U);
     program_counter_ = instruction.word_address + 1U;
