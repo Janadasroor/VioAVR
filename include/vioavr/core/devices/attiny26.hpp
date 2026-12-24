@@ -61,6 +61,7 @@ inline constexpr DeviceDescriptor attiny26 {
             .compare_a_enable_mask = 0x40U,
             .compare_b_enable_mask = 0x20U,
             .overflow_enable_mask = 0x04U,
+            .is_8bit_timer1 = true,
         }
     }},
 

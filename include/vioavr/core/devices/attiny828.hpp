@@ -32,6 +32,7 @@ inline constexpr DeviceDescriptor attiny828 {
             .admux_address = 0x7CU,
             .vector_index = 20U,
             .didr0_address = 0x7EU,
+            .admuxb_address = 0x7DU,
         }
     }},
 

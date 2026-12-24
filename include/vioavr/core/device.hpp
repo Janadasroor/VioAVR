@@ -85,6 +85,7 @@ struct AdcDescriptor {
     u8 pr_bit {0xFFU};
     u8 mux5_mask {0x20U};
     std::array<AdcMuxEntry, 64> mux_table {};
+    u16 admuxb_address {0U};
 };
 
 struct Adc8xDescriptor {
@@ -1347,6 +1348,7 @@ struct Timer16Descriptor {
     AdcAutoTriggerSource compare_d_trigger_source {AdcAutoTriggerSource::none};
     AdcAutoTriggerSource overflow_trigger_source {AdcAutoTriggerSource::none};
     AdcAutoTriggerSource capture_trigger_source {AdcAutoTriggerSource::none};
+    bool is_8bit_timer1 {false};
 };
 
 struct Timer10Descriptor {

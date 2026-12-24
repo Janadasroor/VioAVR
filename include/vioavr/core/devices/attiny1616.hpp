@@ -47,9 +47,9 @@ inline constexpr DeviceDescriptor attiny1616 {
             .res_address = 0x610U,
             .winlt_address = 0x612U,
             .winht_address = 0x614U,
-            .res_ready_vector_index = 20U,
+            .res_ready_vector_index = 20U,            .wcomp_vector_index = 21U,
+
             .user_event_address = 0x193U,
-            .wcomp_vector_index = 21U,
         },
         {
             .ctrla_address = 0x640U,
@@ -69,9 +69,9 @@ inline constexpr DeviceDescriptor attiny1616 {
             .res_address = 0x650U,
             .winlt_address = 0x652U,
             .winht_address = 0x654U,
-            .res_ready_vector_index = 22U,
+            .res_ready_vector_index = 22U,            .wcomp_vector_index = 23U,
+
             .user_event_address = 0x19EU,
-            .wcomp_vector_index = 23U,
         }
     }},
 

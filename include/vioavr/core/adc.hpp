@@ -58,6 +58,7 @@ public:
 
     [[nodiscard]] constexpr u8 adcsra() const noexcept { return adcsra_; }
     [[nodiscard]] constexpr u8 admux() const noexcept { return admux_; }
+    [[nodiscard]] constexpr u8 admuxb() const noexcept { return admuxb_; }
     [[nodiscard]] constexpr u8 trigger_select_register() const noexcept { return trigger_select_register_; }
     [[nodiscard]] constexpr u16 result() const noexcept { return result_; }
 
@@ -98,6 +99,7 @@ private:
     u16 local_channel_mask_ {};
     u8 adcsra_ {};
     u8 admux_ {};
+    u8 admuxb_ {};
     u8 adcsrb_ {};
     u8 didr0_ {};
     u8 didr2_ {};

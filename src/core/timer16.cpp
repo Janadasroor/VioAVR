@@ -44,7 +44,7 @@ Timer16::Timer16(std::string_view name, const Timer16Descriptor& desc, PinMux* p
     std::vector<u16> addrs;
     auto add_16bit = [&](u16 addr) {
         if (addr == 0) return;
-        if (desc_.tc1h_address != 0) {
+        if (desc_.tc1h_address != 0 || desc_.is_8bit_timer1) {
             addrs.push_back(addr); // single byte — high byte via TC1H register
         } else {
             addrs.push_back(addr);
