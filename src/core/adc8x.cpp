@@ -31,6 +31,18 @@ Adc8x::Adc8x(const Adc8xDescriptor& desc) noexcept : desc_(desc) {
     add_if_valid(desc_.temp_address);
     add_if_valid(desc_.res_address);
     add_if_valid(desc_.res_address + 1);
+    if (desc_.is_tiny2) {
+        add_if_valid(desc_.ctrlf_address);
+        add_if_valid(desc_.pgactrl_address);
+        if (desc_.res_address != 0) {
+            add_if_valid(desc_.res_address + 2);
+            add_if_valid(desc_.res_address + 3);
+        }
+        if (desc_.sample_address != 0) {
+            add_if_valid(desc_.sample_address);
+            add_if_valid(desc_.sample_address + 1);
+        }
+    }
     add_if_valid(desc_.winlt_address);
     add_if_valid(desc_.winlt_address + 1);
     add_if_valid(desc_.winht_address);
@@ -91,7 +103,11 @@ void Adc8x::reset() noexcept {
     intflags_ = 0;
     dbgctrl_ = 0;
     calib_ = 0;
+    ctrlf_ = 0;
+    pgactrl_ = 0;
     res_ = 0;
+    sample_ = 0;
+    result32_ = 0;
     winlt_ = 0;
     winht_ = 0;
     converting_ = false;
@@ -192,7 +208,13 @@ u8 Adc8x::read(u16 address) noexcept {
         intflags_ &= ~0x01U;
         sync_bus_data();
     }
-    else if (address == desc_.res_address + 1) val = static_cast<u8>((res_latch_valid_ ? res_latch_ : res_) >> 8);
+    else if (address == desc_.res_address + 1) val = static_cast<u8>((desc_.is_tiny2 ? result32_ : static_cast<u32>(res_latch_valid_ ? res_latch_ : res_)) >> 8);
+    else if (desc_.is_tiny2 && address == desc_.res_address + 2) val = static_cast<u8>(result32_ >> 16);
+    else if (desc_.is_tiny2 && address == desc_.res_address + 3) val = static_cast<u8>(result32_ >> 24);
+    else if (desc_.is_tiny2 && desc_.ctrlf_address != 0 && address == desc_.ctrlf_address) val = ctrlf_;
+    else if (desc_.is_tiny2 && desc_.pgactrl_address != 0 && address == desc_.pgactrl_address) val = pgactrl_;
+    else if (desc_.is_tiny2 && desc_.sample_address != 0 && address == desc_.sample_address) val = static_cast<u8>(sample_);
+    else if (desc_.is_tiny2 && desc_.sample_address != 0 && address == desc_.sample_address + 1) val = static_cast<u8>(sample_ >> 8);
     else if (address == desc_.winlt_address) val = static_cast<u8>(winlt_);
     else if (address == desc_.winlt_address + 1) val = static_cast<u8>(winlt_ >> 8);
     else if (address == desc_.winht_address) val = static_cast<u8>(winht_);
@@ -223,8 +245,12 @@ void Adc8x::write(u16 address, u8 value) noexcept {
         muxpos_ = value;
     } else if (address == desc_.muxneg_address) {
         muxneg_ = value;
+    } else if (desc_.is_tiny2 && desc_.ctrlf_address != 0 && address == desc_.ctrlf_address) {
+        ctrlf_ = value;
+    } else if (desc_.is_tiny2 && desc_.pgactrl_address != 0 && address == desc_.pgactrl_address) {
+        pgactrl_ = value;
     } else if (address == desc_.command_address) {
-        // debug removed
+        if (desc_.is_tiny2) command_ = value;
         if (value & 0x01U) start_conversion();
     } else if (address == desc_.evctrl_address) {
         evctrl_ = value;
@@ -283,6 +309,11 @@ u16 Adc8x::get_prescaler() const noexcept {
 }
 
 u32 Adc8x::get_sample_count() const noexcept {
+    if (desc_.is_tiny2) {
+        u8 sampnum = ctrlf_ & 0x0FU;
+        if (sampnum > 9U) sampnum = 9U;
+        return 1U << sampnum;
+    }
     u8 sampnum = ctrlb_ & 0x07U;
     return 1U << sampnum;
 }
@@ -301,9 +332,15 @@ void Adc8x::complete_conversion() noexcept {
     // This is called AFTER conversion phase ticks complete
     double input_voltage = 0.0;
     if (signal_bank_) {
-        // Simple mapping: AIN0-AIN15 map to bank channels 0-15
-        if (muxpos_ < AnalogSignalBank::kChannelCount) {
-            input_voltage = signal_bank_->voltage(muxpos_);
+        const u8 pos_ch = desc_.is_tiny2 ? static_cast<u8>(muxpos_ & 0x3FU) : muxpos_;
+        if (pos_ch < AnalogSignalBank::kChannelCount) {
+            input_voltage = signal_bank_->voltage(pos_ch);
+        }
+        if (desc_.is_tiny2 && (command_ & 0x80U)) {
+            const u8 neg_ch = static_cast<u8>(muxneg_ & 0x3FU);
+            if (neg_ch < AnalogSignalBank::kChannelCount) {
+                input_voltage -= signal_bank_->voltage(neg_ch);
+            }
         }
     }
 
@@ -311,20 +348,31 @@ void Adc8x::complete_conversion() noexcept {
     double vref = vdd_; // Default VDD
     u8 vrefsel = (ctrlc_ & 0x30U) >> 4U;
     if (vrefsel == 0x00U) {
-        vref = 1.1; 
+        vref = 1.1;
     } else if (vrefsel == 0x01U) {
         vref = vdd_; // VDD
     } else if (vrefsel == 0x02U) {
         vref = 2.5;
     }
 
-    // Calculate 10-bit result
-    u32 raw_result = static_cast<u32>((input_voltage / vref) * 1024.0);
-    if (raw_result > 1023) raw_result = 1023;
-
-    bool eight_bit = (ctrla_ & 0x04U);
-    if (eight_bit) {
-        raw_result >>= 2U;
+    u32 raw_result = 0;
+    if (desc_.is_tiny2) {
+        double gain = 1.0;
+        if (pgactrl_ & 0x01U) {
+            u8 gsel = (pgactrl_ >> 5) & 0x07U;
+            if (gsel > 4U) gsel = 4U;
+            gain = static_cast<double>(1U << gsel); // 1X, 2X, 4X, 8X, 16X
+        }
+        double scaled = std::clamp((input_voltage * gain) / vref, 0.0, 1.0) * 4096.0;
+        raw_result = static_cast<u32>(scaled);
+        if (raw_result > 4095U) raw_result = 4095U;
+        const u8 mode = (command_ >> 4) & 0x07U;
+        if (mode == 0U) raw_result >>= 4U; // SINGLE_8BIT
+        sample_ = static_cast<u16>(raw_result);
+    } else {
+        raw_result = static_cast<u32>((input_voltage / vref) * 1024.0);
+        if (raw_result > 1023U) raw_result = 1023U;
+        if (ctrla_ & 0x04U) raw_result >>= 2U;
     }
 
     accumulated_res_ += raw_result;
@@ -333,8 +381,14 @@ void Adc8x::complete_conversion() noexcept {
 
 void Adc8x::process_sample_result(u32 raw_accumulated) noexcept {
     // Right-shift by SAMPNUM to undo hardware oversampling
-    u8 sampnum = ctrlb_ & 0x07U;
-    u16 result = static_cast<u16>(raw_accumulated >> sampnum);
+    u16 result = 0;
+    if (desc_.is_tiny2) {
+        result32_ = raw_accumulated;
+        result = static_cast<u16>(raw_accumulated & 0xFFFFU);
+    } else {
+        u8 sampnum = ctrlb_ & 0x07U;
+        result = static_cast<u16>(raw_accumulated >> sampnum);
+    }
     res_ = result;
     res_latch_valid_ = false;
     intflags_ |= 0x01U; // RESRDY

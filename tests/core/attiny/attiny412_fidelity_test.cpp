@@ -115,12 +115,12 @@ TEST_CASE("ATtiny ATDF audit — VPORT base addresses and 2-series ADC0/AC0/CCL 
         bus.write_data(0x602U, 0x10U); // CTRLC: VREFSEL = VDD (5.0 V)
         bus.write_data(0x60CU, 0x01U); // MUXPOS: AIN1
         bus.write_data(0x600U, 0x01U); // CTRLA: ENABLE
-        bus.write_data(0x60AU, 0x01U); // COMMAND: START
+        bus.write_data(0x60AU, 0x11U); // COMMAND: MODE=SINGLE_12BIT | START
         bus.tick_peripherals(2000);
         const u16 adc_res = static_cast<u16>(bus.read_data(0x610U)) |
                             (static_cast<u16>(bus.read_data(0x611U)) << 8U);
-        CHECK(adc_res >= 505U);
-        CHECK(adc_res <= 520U);
+        CHECK(adc_res >= 2035U);
+        CHECK(adc_res <= 2060U);
 
         // CCL.SEQCTRL1 mapped at 0x1C2
         bus.write_data(0x1C2U, 0x05U);
@@ -196,4 +196,60 @@ TEST_CASE("tinyAVR 2-series EVSYS — CHANNEL, SWEVENTA, and AC0 -> EVSYS -> TCA
         bus.write_data(0x1ABU, 0x01U); // USEREVSYSEVOUTC (present on 24-pin)
         CHECK(bus.read_data(0x1ABU) == 0x01U);
     }
+}
+
+TEST_CASE("tinyAVR 2-series ADC0 — 12-bit SAMPLE, 32-bit RESULT accumulation, and PGACTRL gain") {
+    auto m = Machine::create_for_device("ATtiny1626");
+    REQUIRE(m != nullptr);
+    auto& bus = m->bus();
+
+    // Configure VDD = 5.0 V reference, AIN1 positive input, enable ADC0
+    bus.write_data(0x602U, 0x10U); // CTRLC: VREFSEL = VDD (5.0 V)
+    bus.write_data(0x60CU, 0x01U); // MUXPOS: AIN1
+    bus.write_data(0x600U, 0x01U); // CTRLA: ENABLE
+
+    // 1. Single 12-bit conversion: 1.25 V / 5.0 V * 4096 = 1024 in both SAMPLE & RESULT
+    m->analog_signal_bank().set_voltage(1, 1.25);
+    bus.write_data(0x609U, 0x00U); // CTRLF: SAMPNUM = NONE (1 sample)
+    bus.write_data(0x60BU, 0x00U); // PGACTRL: disabled (1x)
+    bus.write_data(0x60AU, 0x11U); // COMMAND: MODE = SINGLE_12BIT | START
+    bus.tick_peripherals(2000);
+    const u16 sample1 = static_cast<u16>(bus.read_data(0x614U)) |
+                        (static_cast<u16>(bus.read_data(0x615U)) << 8U);
+    CHECK(sample1 >= 1018U);
+    CHECK(sample1 <= 1030U);
+
+    // 2. Series accumulation (CTRLF.SAMPNUM = ACC4 = 0x02) into 32-bit RESULT (0x610..0x613)
+    bus.write_data(0x609U, 0x02U); // ACC4 (4 samples)
+    bus.write_data(0x60AU, 0x21U); // COMMAND: MODE = SERIES | START
+    bus.tick_peripherals(8000);
+    const u32 result32 = static_cast<u32>(bus.read_data(0x610U)) |
+                         (static_cast<u32>(bus.read_data(0x611U)) << 8U) |
+                         (static_cast<u32>(bus.read_data(0x612U)) << 16U) |
+                         (static_cast<u32>(bus.read_data(0x613U)) << 24U);
+    CHECK(result32 >= 4080U);
+    CHECK(result32 <= 4112U);
+
+    // 3. PGACTRL 4x gain: 0.5 V * 4 = 2.0 V -> 2.0 / 5.0 * 4096 = 1638
+    m->analog_signal_bank().set_voltage(1, 0.5);
+    bus.write_data(0x609U, 0x00U); // SAMPNUM = NONE
+    bus.write_data(0x60BU, static_cast<u8>((2U << 5U) | 0x01U)); // GAIN=4X (2), PGAEN=1
+    bus.write_data(0x60AU, 0x11U); // MODE = SINGLE_12BIT | START
+    bus.tick_peripherals(2000);
+    const u16 sample_pga = static_cast<u16>(bus.read_data(0x614U)) |
+                           (static_cast<u16>(bus.read_data(0x615U)) << 8U);
+    CHECK(sample_pga >= 1628U);
+    CHECK(sample_pga <= 1648U);
+
+    // 4. Differential mode (COMMAND.DIFF = 0x80): AIN1 (2.0 V) - AIN2 (0.75 V) = 1.25 V -> 1024
+    m->analog_signal_bank().set_voltage(1, 2.0);
+    m->analog_signal_bank().set_voltage(2, 0.75);
+    bus.write_data(0x60BU, 0x00U); // PGA off
+    bus.write_data(0x60DU, 0x02U); // MUXNEG: AIN2
+    bus.write_data(0x60AU, 0x91U); // DIFF (0x80) | SINGLE_12BIT (0x10) | START (0x01)
+    bus.tick_peripherals(2000);
+    const u16 sample_diff = static_cast<u16>(bus.read_data(0x614U)) |
+                            (static_cast<u16>(bus.read_data(0x615U)) << 8U);
+    CHECK(sample_diff >= 1018U);
+    CHECK(sample_diff <= 1030U);
 }

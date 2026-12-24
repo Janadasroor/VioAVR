@@ -71,7 +71,11 @@ private:
     u8 intflags_ {};
     u8 dbgctrl_ {};
     u8 calib_ {};
+    u8 ctrlf_ {};
+    u8 pgactrl_ {};
     u16 res_ {};
+    u16 sample_ {};
+    u32 result32_ {};
     u16 winlt_ {};
     u16 winht_ {};
 
