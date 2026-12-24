@@ -328,14 +328,18 @@ void jit_dec(JitState* state, uint8_t rd) {
 
 void jit_sbi(JitState* state, uint8_t io_offset, uint8_t bit_index) {
     uint16_t addr = state->bus->io_address(io_offset);
+    state->bus->set_in_rmw(true);
     uint8_t val = jit_read_data(state, addr);
+    state->bus->set_in_rmw(false);
     val |= static_cast<uint8_t>(1u << bit_index);
     jit_write_data(state, addr, val);
 }
 
 void jit_cbi(JitState* state, uint8_t io_offset, uint8_t bit_index) {
     uint16_t addr = state->bus->io_address(io_offset);
+    state->bus->set_in_rmw(true);
     uint8_t val = jit_read_data(state, addr);
+    state->bus->set_in_rmw(false);
     val &= static_cast<uint8_t>(~(1u << bit_index));
     jit_write_data(state, addr, val);
 }
@@ -1018,8 +1022,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xFF8F) == 0x9408) {
             uint8_t bit = static_cast<uint8_t>((opcode >> 4) & 0x07);
             buf.or_membase_imm8(Reg64::r14, 38, static_cast<uint8_t>(1 << bit));
-            if (bit == 7) // SEI: set interrupt_delay = 1 (one-instruction delay)
+            if (bit == 7) { // SEI: set interrupt_delay = 1 and exit block so interpreter enforces delay
                 buf.mov_membase_imm8(Reg64::r14, 65, 1);
+                block_ended = true;
+            }
             emit_set_pc(buf, pc + 1);
             return 1;
         }
@@ -1445,8 +1451,8 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
                 } else {
                     buf.patch_jz(exit_label);
                 }
-                // Not taken: 1 cycle for the branch, account for exit-iteration instructions
-                buf.add_membase_imm32(Reg64::r14, 80, 1);
+                // Not taken: body cycles + 1 cycle for the branch, account for exit-iteration instructions
+                buf.add_membase_imm32(Reg64::r14, 80, static_cast<uint32_t>(block_cycles + 1));
                 buf.add_membase_imm32(Reg64::r14, 72, loop_insns);
                 emit_set_pc(buf, pc + 1);
 
@@ -1485,7 +1491,14 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
     // If a skip patch is still pending (block ended early before the skip target),
     // patch it BEFORE cycle/instruction accounting so taken skips don't drop ticks.
     if (has_pending_skip) {
+        auto skip_done = buf.jmp_forward();
         buf.patch_jump(pending_skip_patch);
+        // Taken path at block end never ran the skipped instruction's block_cycles/insn_count:
+        // add its base cycle (+1) and cancel the -1 insn adjustment (+1).
+        buf.add_membase_imm32(Reg64::r14, 80, 1);
+        buf.add_membase_imm32(Reg64::r14, 72, 1);
+        buf.patch_jump(skip_done);
+        has_pending_skip = false;
     }
 
     // Epilogue: add base cycles, sync pending cycles to peripherals, update instructions_executed

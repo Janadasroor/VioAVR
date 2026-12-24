@@ -248,7 +248,7 @@ public:
         if ((opcode & 0xFE0FU) == 0x9200U) return 2U;
         return 1U;
     }
-    [[nodiscard]] static std::string_view lookup_mnemonic(u16 opcode) noexcept;
+    [[nodiscard]] static std::string_view lookup_mnemonic(u16 opcode, bool is_avr8l = false) noexcept;
 
 private:
     using InstructionHandler = void (AvrCpu::*)(const DecodedInstruction&);

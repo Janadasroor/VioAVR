@@ -246,7 +246,7 @@ void AvrCpu::run(const u64 cycle_budget)
 #ifdef VIOAVR_HAVE_JIT
         // JIT execution path: stay in a tight inner loop across consecutive
         // blocks so GPRs/state are copied once instead of on every basic block.
-        if (jit_enabled_ && jit_ && (trace_hook_ == nullptr || !trace_hook_->is_active())) {
+        if (jit_enabled_ && jit_ && interrupt_delay_ == 0U && spm_lock_timeout_ == 0U && (trace_hook_ == nullptr || !trace_hook_->is_active())) {
             if (pending_cycles > 0) {
                 advance_cycles(pending_cycles, cached_domains);
                 pending_cycles = 0;
@@ -275,10 +275,12 @@ void AvrCpu::run(const u64 cycle_budget)
                    !interrupt_pending_ &&
                    !reset_triggered_ &&
                    jit_state.pc < loaded_words &&
+                   jit_state.interrupt_delay == 0U &&
+                   jit_state.spm_lock_timeout == 0U &&
                    !bus_->should_stall_cpu(jit_state.pc)) {
                 jit::JitBlock* block = jit_->lookup_block(jit_state.pc);
                 if (!block) {
-                    if (!jit_->translate(jit_state.pc, flash, static_cast<u32>(loaded_words), sreg_addr, io_base)) {
+                    if (!jit_->translate(jit_state.pc, flash, static_cast<u32>(bus_->device().flash_words), sreg_addr, io_base)) {
                         break;
                     }
                     block = jit_->lookup_block(jit_state.pc);
@@ -726,36 +728,51 @@ void AvrCpu::run(const u64 cycle_budget)
                 break;
             }
             if ((opcode | 0x0010) == 0x95F8) [[unlikely]] { // SPM & SPM Z+
+                if (pending_cycles > 0) {
+                    advance_cycles(pending_cycles, cached_domains);
+                    pending_cycles = 0;
+                    cached_domains = active_clock_domains();
+                }
                 const u16 spmcsr_addr = bus_->device().spmcsr_address;
-                if (spmcsr_addr != 0) {
+                if (spmcsr_addr != 0U) {
                     const u8 spmcsr = bus_->read_data(spmcsr_addr);
-                    if ((spmcsr & 0x01) != 0 && spm_lock_timeout_ > 0) {
-                        if ((spmcsr & 0x40) == 0 || (spmcsr & 0x10) != 0) {
-                            bus_->execute_spm(
-                                static_cast<u8>(spmcsr & 0x1FU),
-                                (static_cast<u32>(rampz_) << 16U) | z_pointer(),
-                                static_cast<u16>(regs[0] | (static_cast<u16>(regs[1]) << 8)),
-                                pc
-                            );
+                    const bool spmen = (spmcsr & 0x01U) != 0U;
+                    if (!spmen || spm_lock_timeout_ == 0U) {
+                        pc += 1U;
+                        advance_cycles(1U, cached_domains);
+                        cached_domains = active_clock_domains();
+                        break;
+                    }
+                    const bool rwwsb = (spmcsr & 0x40U) != 0U;
+                    const bool rwwsre = (spmcsr & 0x10U) != 0U;
+                    if (rwwsb && !rwwsre) {
+                        write_data_bus(spmcsr_addr, static_cast<u8>(spmcsr & 0xE0U));
+                        pc += 1U;
+                        advance_cycles(1U, cached_domains);
+                        cached_domains = active_clock_domains();
+                        break;
+                    }
+                    const u16 old_z = static_cast<u16>((static_cast<u16>(regs[31]) << 8U) | regs[30]);
+                    const u32 z = (static_cast<u32>(rampz_) << 16U) | old_z;
+                    const u16 data = static_cast<u16>(regs[0] | (static_cast<u16>(regs[1]) << 8U));
+                    bus_->execute_spm(spmcsr, z, data, pc);
 #ifdef VIOAVR_HAVE_JIT
-                            if (jit_) jit_->invalidate_all();
+                    if (jit_) jit_->invalidate_all();
 #endif
-                            write_data_bus(spmcsr_addr, static_cast<u8>(spmcsr & 0xE0U));
+                    write_data_bus(spmcsr_addr, static_cast<u8>(spmcsr & 0xE0U));
+                    spm_lock_timeout_ = 0U;
+                    if ((opcode & 0x0010U) != 0U) {
+                        const u16 nz = static_cast<u16>(old_z + 2U);
+                        regs[30] = static_cast<u8>(nz & 0xFFU);
+                        regs[31] = static_cast<u8>((nz >> 8U) & 0xFFU);
+                        if (nz < old_z && bus_->device().flash_words > 65536U) {
+                            ++rampz_;
                         }
                     }
                 }
-                spm_lock_timeout_ = 0;
-                if ((opcode & 0x0010U) != 0U) {
-                    const u16 z = static_cast<u16>((static_cast<u16>(regs[31]) << 8) | regs[30]);
-                    const u16 nz = static_cast<u16>(z + 2U);
-                    regs[30] = static_cast<u8>(nz & 0xFFU);
-                    regs[31] = static_cast<u8>((nz >> 8U) & 0xFFU);
-                    if (nz < z && bus_->device().flash_words > 65536U) {
-                        ++rampz_;
-                    }
-                }
                 pc += 1U;
-                advance_cycles(1);
+                advance_cycles(1U, cached_domains);
+                cached_domains = active_clock_domains();
                 break;
             }
             slow_path_needed = true; break;
@@ -904,14 +921,36 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                 }
                 const auto& desc = instruction_table()[descriptor_index];
                 std::string_view mnemonic = desc.mnemonic;
-                if (mnemonic == "AND" && 
-                    decode_destination_register(opcode) == decode_source_register(opcode)) {
+                if (bus_->device().is_avr8l && (opcode & 0xF000U) == 0xA000U) {
+                    mnemonic = (opcode & 0x0800U) == 0U ? "LDS" : "STS";
+                } else if (mnemonic == "AND" &&
+                           decode_destination_register(opcode) == decode_source_register(opcode)) {
                     mnemonic = "TST";
                 }
                 trace_hook_->on_instruction(program_counter_, opcode, mnemonic);
                 if (state_ == CpuState::paused) {
                     return true;
                 }
+            }
+
+            if (bus_->device().is_avr8l && (opcode & 0xF000U) == 0xA000U) { // AVR8L 1-word LDS/STS
+                if (pending_cycles > 0) {
+                    advance_cycles(pending_cycles);
+                    pending_cycles = 0;
+                }
+                const u8 reg = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
+                const u8 k6  = static_cast<u8>((opcode >> 8U) & 0x01U);
+                const u16 addr = static_cast<u16>((opcode & 0x0FU) |
+                                                  ((opcode >> 5U) & 0x30U) |
+                                                  (k6 ? 0x40U : 0x80U));
+                if ((opcode & 0x0800U) == 0U) {
+                    regs[reg] = read_data_bus(addr);
+                } else {
+                    write_data_bus(addr, regs[reg]);
+                }
+                program_counter_ += 1U;
+                pending_cycles += 2;
+                return false;
             }
 
             switch (descriptor_index) {
@@ -1831,8 +1870,11 @@ DecodedInstruction AvrCpu::fetch() const noexcept
     };
 }
 
-std::string_view AvrCpu::lookup_mnemonic(u16 opcode) noexcept
+std::string_view AvrCpu::lookup_mnemonic(u16 opcode, bool is_avr8l) noexcept
 {
+    if (is_avr8l && (opcode & 0xF000U) == 0xA000U) {
+        return (opcode & 0x0800U) == 0U ? "LDS" : "STS";
+    }
     const auto table = instruction_table();
     for (const auto& desc : table) {
         if ((opcode & desc.mask) == desc.pattern) {
@@ -1972,6 +2014,27 @@ std::span<const AvrCpu::InstructionDescriptor> AvrCpu::instruction_table() noexc
 
 void AvrCpu::decode_and_execute(const DecodedInstruction& instruction)
 {
+    if (bus_ != nullptr && bus_->device().is_avr8l && (instruction.opcode & 0xF000U) == 0xA000U) {
+        const bool is_sts = (instruction.opcode & 0x0800U) != 0U;
+        if (trace_hook_ != nullptr) {
+            trace_hook_->on_instruction(instruction.word_address, instruction.opcode, is_sts ? "STS" : "LDS");
+            if (state_ == CpuState::paused) return;
+        }
+        const u8 reg = static_cast<u8>(16U + ((instruction.opcode >> 4U) & 0x0FU));
+        const u8 k6  = static_cast<u8>((instruction.opcode >> 8U) & 0x01U);
+        const u16 addr = static_cast<u16>((instruction.opcode & 0x0FU) |
+                                          ((instruction.opcode >> 5U) & 0x30U) |
+                                          (k6 ? 0x40U : 0x80U));
+        if (!is_sts) {
+            gpr_[reg] = read_data_bus(addr);
+        } else {
+            write_data_bus(addr, gpr_[reg]);
+        }
+        program_counter_ = instruction.word_address + 1U;
+        advance_cycles(2U);
+        return;
+    }
+
     const u16 descriptor_index = fast_decode_table_[instruction.opcode];
     if (descriptor_index != 0xFFFFU) {
         const auto& descriptor = instruction_table()[descriptor_index];
