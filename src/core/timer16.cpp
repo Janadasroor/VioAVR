@@ -308,7 +308,7 @@ u8 Timer16::read(u16 address) noexcept {
         else { temp_ = static_cast<u8>(tcnt_ >> 8); }
         return static_cast<u8>(tcnt_ & 0xFF);
     }
-    if (!use_tc1h) {
+    if (!use_tc1h && !desc_.is_8bit_timer1) {
         if (address == desc_.tcnt_address + 1) return temp_;
     }
     if (address == desc_.ocra_address) {
@@ -370,7 +370,7 @@ void Timer16::write(u16 address, u8 value) noexcept {
     else if (address == desc_.tccre_address) { tccre_ = value; }
     else if (address == desc_.tc1h_address) { tc1h_ = value; }
     else if (address == desc_.dt1_address) { dt1_ = value; }
-    else if (!use_tc1h && address == desc_.tcnt_address + 1) { temp_ = value; }
+    else if (!use_tc1h && !desc_.is_8bit_timer1 && address == desc_.tcnt_address + 1) { temp_ = value; }
     else if (address == desc_.tcnt_address) {
         if (use_tc1h) tcnt_ = (static_cast<u16>(tc1h_) << 8) | value;
         else tcnt_ = (static_cast<u16>(temp_) << 8) | value;

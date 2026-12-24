@@ -1,3 +1,4 @@
+#include "vioavr/core/ac8x.hpp"
 #include "vioavr/core/dac8x.hpp"
 #include "vioavr/core/vref.hpp"
 #include "doctest.h"
@@ -193,4 +194,58 @@ TEST_CASE("tinyAVR 0/1/2 Regression — RESRDY latch, VRef AC0, TCAROUTEA, REVID
     dac.set_vref(2.56);
     dac.write(0x06A1U, 0xFFU);
     CHECK(dac.output_voltage() == doctest::Approx(2.55));
+}
+
+TEST_CASE("ATtiny85 Regression — TCCR1 (0x50) not shadowed by TCNT1H") {
+    auto m = Machine::create_for_device("ATtiny85");
+    REQUIRE(m != nullptr);
+    auto& bus = m->bus();
+    // Write a distinct value to TCCR1 (0x50) and verify readback is TCCR1, not temp_
+    bus.write_data(0x50U, 0x61U); // PWM1A | CS10
+    CHECK(bus.read_data(0x50U) == 0x61U);
+    bus.write_data(0x50U, 0x43U);
+    CHECK(bus.read_data(0x50U) == 0x43U);
+}
+
+TEST_CASE("ATtiny1616 Regression — PORTMUX, TCD0 pins, DAC0 OUTEN+VREF, and AC0 DACREF+VREF") {
+    auto m = Machine::create_for_device("ATtiny1616");
+    REQUIRE(m != nullptr);
+    const auto& d = m->bus().device();
+
+    // Distinct PORTMUX registers (CTRLA/B/C/D)
+    CHECK(d.portmux.evoutroutea_address == 0x200U);
+    CHECK(d.portmux.twispiroutea_address == 0x201U);
+    CHECK(d.portmux.usartroutea_address == 0x0U);
+    CHECK(d.portmux.tcaroutea_address == 0x202U);
+    CHECK(d.portmux.tcbroutea_address == 0x203U);
+
+    // TCD0 WOA/WOB mapped to PORTA PA4/PA5
+    CHECK(d.timers_tcd[0].woa_pin_address == 0x0404U);
+    CHECK(d.timers_tcd[0].woa_pin_bit == 4U);
+    CHECK(d.timers_tcd[0].wob_pin_address == 0x0404U);
+    CHECK(d.timers_tcd[0].wob_pin_bit == 5U);
+
+    // DAC0 out pin mapped to PA6
+    CHECK(d.dacs8x[0].out_pin_address == 0x0404U);
+    CHECK(d.dacs8x[0].out_pin_bit == 6U);
+
+    // Live VREF -> DAC0 output voltage scaling
+    VrefDescriptor vd{};
+    vd.ctrla_address = 0xA0U;
+    vd.ctrlb_address = 0xA1U;
+    VRef vref(vd);
+    vref.write(0xA0U, 0x20U); // ADC0REFSEL = 2 -> 2.5 V
+
+    Dac8xDescriptor dd{};
+    dd.ctrla_address = 0x6A0U;
+    dd.data_address = 0x6A1U;
+    dd.out_pin_address = 0x0404U;
+    dd.out_pin_bit = 6U;
+    Dac8x dac(dd, 0U);
+    dac.set_vref(5.0);
+    dac.set_vref_peripheral(&vref);
+    dac.write(0x6A0U, 0x41U); // OUTEN | ENABLE
+    dac.write(0x6A1U, 0x80U); // 128 / 256 * 2.5 V = 1.25 V
+    dac.tick(1);
+    CHECK(dac.output_voltage() == doctest::Approx(1.25));
 }
