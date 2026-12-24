@@ -230,3 +230,78 @@ TEST_CASE("PSC OCRn double-buffers while running and respects PLOCK")
     psc.tick(30); // counter=30 >= 10 -> output LOW
     CHECK(psc.read_output_a() == false);
 }
+
+TEST_CASE("PSC Fidelity - One-Ramp Phase-Shifted OUTB Wrap-Around") {
+    const auto& desc = devices::at90pwm316.pscs[1];
+    Psc psc("PSC1", desc);
+    psc.reset();
+
+    const u16 top = 1280;
+    const u16 half = 640;
+    const u16 dt = 10;
+
+    auto write16 = [&](u16 addr, u16 val) {
+        psc.write(addr + 1, static_cast<u8>((val >> 8) & 0xFF));
+        psc.write(addr, static_cast<u8>(val & 0xFF));
+    };
+
+    write16(desc.ocrrb_address, top);
+    psc.write(desc.psoc_address, desc.poena_mask | desc.poenb_mask);
+    psc.write(desc.pconf_address, 0x00); // One-Ramp mode
+
+    // Initial phase shift phi = 200
+    u16 phi = 200;
+    write16(desc.ocrsb_address, phi);
+    write16(desc.ocrsa_address, phi + dt);
+    write16(desc.ocrra_address, phi + half);
+    psc.write(desc.pctl_address, desc.prun_mask);
+
+    auto verify_cycle = [&](u16 expected_phi) {
+        int a_high = 0, b_high = 0, overlap = 0;
+        for (u16 c = 0; c < top; ++c) {
+            bool a = psc.read_output_a();
+            bool b = psc.read_output_b();
+            bool exp_a = (c >= expected_phi + dt && c < expected_phi + half);
+            u32 b_rise = static_cast<u32>(expected_phi) + half + dt;
+            bool exp_b = (c < expected_phi) || (b_rise < top && c >= b_rise);
+            CHECK(a == exp_a);
+            CHECK(b == exp_b);
+            if (a && b) ++overlap;
+            if (a) ++a_high;
+            if (b) ++b_high;
+            psc.tick(1);
+        }
+        CHECK(overlap == 0);
+        CHECK(a_high == half - dt);
+        if (static_cast<u32>(expected_phi) + half + dt <= top) {
+            CHECK(b_high == half - dt);
+        }
+    };
+
+    verify_cycle(200);
+
+    // Dynamic phase shift update while running: phi = 450 (latches at rollover)
+    phi = 450;
+    write16(desc.ocrsb_address, phi);
+    write16(desc.ocrsa_address, phi + dt);
+    write16(desc.ocrra_address, phi + half);
+    // Roll through one cycle of old phi=200 to latch new values at end-of-cycle
+    psc.tick(top);
+    verify_cycle(450);
+
+    // Boundary phi = 0 (non-wrapped)
+    phi = 0;
+    write16(desc.ocrsb_address, phi);
+    write16(desc.ocrsa_address, phi + dt);
+    write16(desc.ocrra_address, phi + half);
+    psc.tick(top);
+    verify_cycle(0);
+
+    // Boundary phi = 640 (180 deg, OCRnRA == OCRnRB)
+    phi = 640;
+    write16(desc.ocrsb_address, phi);
+    write16(desc.ocrsa_address, phi + dt);
+    write16(desc.ocrra_address, phi + half);
+    psc.tick(top);
+    verify_cycle(640);
+}

@@ -469,8 +469,24 @@ void Psc::update_outputs() noexcept {
                 pulse_b = (counter_ >= start_b && counter_ < end_b);
             }
         } else {
-            pulse_a = (counter_ >= ocrsa_ && counter_ < ocrra_);
-            pulse_b = (counter_ >= ocrsb_ && counter_ < ocrrb_);
+            if (ocrsa_ > ocrra_) {
+                pulse_a = (counter_ >= ocrsa_ || counter_ < ocrra_);
+            } else {
+                pulse_a = (counter_ >= ocrsa_ && counter_ < ocrra_);
+            }
+
+            if (ocrsb_ < ocrsa_ && ocrsb_ < ocrra_ && ocrra_ <= ocrrb_) {
+                // Phase-shifted One-Ramp wrap-around: OUTB occupies
+                // [0, OCRnSB) U [OCRnRA + DT, OCRnRB) where DT = OCRnSA - OCRnSB.
+                u16 dt = ocrsa_ - ocrsb_;
+                u32 end_dt = static_cast<u32>(ocrra_) + static_cast<u32>(dt);
+                pulse_b = (counter_ < ocrsb_) ||
+                          (end_dt < ocrrb_ && counter_ >= static_cast<u16>(end_dt) && counter_ < ocrrb_);
+            } else if (ocrsb_ > ocrrb_) {
+                pulse_b = (counter_ >= ocrsb_ || counter_ < ocrrb_);
+            } else {
+                pulse_b = (counter_ >= ocrsb_ && counter_ < ocrrb_);
+            }
         }
         
         bool pop = (pconf_ & 0x04) != 0;
