@@ -77,19 +77,37 @@ void PinMux::update_pin(u8 port_idx, u8 bit_idx, PinOwner requester, bool is_out
     if (port_idx >= ports_.size() || bit_idx >= 8) return;
 
     PinEntry& entry = ports_[port_idx][bit_idx];
-    u32 owner_bit = 1U << static_cast<u32>(requester);
-    
-    if (level) entry.drive_levels |= owner_bit;
-    else entry.drive_levels &= ~owner_bit;
-    
-    if (is_output) entry.output_mask |= owner_bit;
-    else entry.output_mask &= ~owner_bit;
-    
-    if (pullup) entry.pullup_mask |= owner_bit;
-    else entry.pullup_mask &= ~owner_bit;
+    const u32 owner_bit = 1U << static_cast<u32>(requester);
 
-    if (wired_and) entry.wired_and_mask |= owner_bit;
-    else entry.wired_and_mask &= ~owner_bit;
+    const u32 old_drive = entry.drive_levels;
+    const u32 old_output = entry.output_mask;
+    const u32 old_pullup = entry.pullup_mask;
+    const u32 old_wired = entry.wired_and_mask;
+
+    const u32 new_drive = level ? (old_drive | owner_bit) : (old_drive & ~owner_bit);
+    const u32 new_output = is_output ? (old_output | owner_bit) : (old_output & ~owner_bit);
+    const u32 new_pullup = pullup ? (old_pullup | owner_bit) : (old_pullup & ~owner_bit);
+    const u32 new_wired = wired_and ? (old_wired | owner_bit) : (old_wired & ~owner_bit);
+
+    if (new_drive == old_drive && new_output == old_output &&
+        new_pullup == old_pullup && new_wired == old_wired) {
+        return;
+    }
+
+    entry.drive_levels = new_drive;
+    entry.output_mask = new_output;
+    entry.pullup_mask = new_pullup;
+    entry.wired_and_mask = new_wired;
+
+    // Fast path: if owner cache is valid, requester is not the current owner,
+    // and the current owner is not in wired-AND mode, this update cannot alter
+    // the effective pin state.
+    if (entry.active_claims == entry.last_claims_for_owner_ &&
+        static_cast<u8>(requester) != entry.cached_owner_ &&
+        (new_wired & (1U << entry.cached_owner_)) == 0U &&
+        !entry.state.is_wired_and) {
+        return;
+    }
 
     reevaluate_ownership(port_idx, bit_idx);
 }
