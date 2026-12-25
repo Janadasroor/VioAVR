@@ -51,7 +51,17 @@ MemoryBus::MemoryBus(const DeviceDescriptor& device) : device_(device)
             ? device_.eeprom_bytes : device_.mapped_eeprom.size;
         eeprom_storage_.assign(size, 0xFFU);
     }
-    
+    has_unified_map_ = (device_.mapped_flash.size > 0U ||
+                        device_.mapped_fuses.size > 0U ||
+                        device_.mapped_eeprom.size > 0U ||
+                        device_.mapped_signatures.size > 0U ||
+                        !boot_row_.empty() ||
+                        device_.mapped_user_signatures.size > 0U);
+    has_prr_ = (device_.prr_address != 0U ||
+                device_.prr0_address != 0U ||
+                device_.prr1_address != 0U);
+    has_spmcsr_ = (device_.spmcsr_address != 0U);
+
     reset();
 }
 

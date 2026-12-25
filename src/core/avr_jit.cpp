@@ -458,7 +458,80 @@ static void emit_mov8(CodeBuffer& buf, Reg8 dst, Reg8 src) {
 // ---------------------------------------------------------------------------
 AvrJit::AvrJit() {}
 
-AvrJit::~AvrJit() { invalidate_all(); }
+AvrJit::~AvrJit() {
+    executing_ = false;
+    invalidate_all();
+    release_all_slabs();
+}
+
+void AvrJit::release_all_slabs() noexcept {
+#ifndef _WIN32
+    for (auto& slab : code_slabs_) {
+        if (slab.base != nullptr && slab.size > 0) {
+            munmap(slab.base, slab.size);
+        }
+    }
+#endif
+    code_slabs_.clear();
+}
+
+void* AvrJit::emit_to_arena(const uint8_t* data, size_t size, bool& owns_code_out) {
+#ifdef _WIN32
+    owns_code_out = true;
+    void* exec_mem = allocate_executable(size);
+    if (!exec_mem) return nullptr;
+    memcpy(exec_mem, data, size);
+    return exec_mem;
+#else
+    owns_code_out = false;
+    static constexpr size_t kDefaultSlabSize = 256U * 1024U;
+    const size_t page_size = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+    const size_t page_mask = page_size - 1U;
+
+    CodeSlab* slab = code_slabs_.empty() ? nullptr : &code_slabs_.back();
+    size_t offset = 0;
+    if (slab != nullptr) {
+        offset = (slab->used + 15U) & ~size_t(15U);
+        if (offset + size > slab->size) {
+            slab = nullptr;
+        }
+    }
+    if (slab == nullptr) {
+        const size_t slab_size = ((std::max(kDefaultSlabSize, size) + page_mask) & ~page_mask);
+        void* base = mmap(nullptr, slab_size, PROT_READ | PROT_WRITE,
+                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (base == MAP_FAILED) return nullptr;
+        code_slabs_.push_back(CodeSlab{base, slab_size, 0, 0});
+        slab = &code_slabs_.back();
+        offset = 0;
+    }
+
+    auto* base_bytes = static_cast<uint8_t*>(slab->base);
+    const size_t start_page = offset & ~page_mask;
+    const size_t end_page = (offset + size + page_mask) & ~page_mask;
+
+    // Preserve strict W^X: if this block starts on a page already flipped to RX,
+    // briefly flip only the overlapping page(s) back to RW for memcpy, then RX.
+    if (start_page < slab->rx_end) {
+        const size_t rw_end = std::min(slab->rx_end, end_page);
+        if (mprotect(base_bytes + start_page, rw_end - start_page, PROT_READ | PROT_WRITE) != 0) {
+            return nullptr;
+        }
+    }
+
+    memcpy(base_bytes + offset, data, size);
+
+    if (mprotect(base_bytes + start_page, end_page - start_page, PROT_READ | PROT_EXEC) != 0) {
+        return nullptr;
+    }
+
+    slab->used = offset + size;
+    if (end_page > slab->rx_end) {
+        slab->rx_end = end_page;
+    }
+    return base_bytes + offset;
+#endif
+}
 
 void* AvrJit::allocate_executable(size_t size) {
 #ifdef _WIN32
@@ -494,6 +567,24 @@ void AvrJit::invalidate_all() {
         block.release_code();
     cache_.blocks.clear();
     std::fill(blocks_by_pc_.begin(), blocks_by_pc_.end(), nullptr);
+#ifndef _WIN32
+    // Keep the first slab allocated for instant reuse; unmap overflow slabs.
+    while (code_slabs_.size() > 1U) {
+        auto& extra = code_slabs_.back();
+        if (extra.base != nullptr && extra.size > 0) {
+            munmap(extra.base, extra.size);
+        }
+        code_slabs_.pop_back();
+    }
+    if (!code_slabs_.empty()) {
+        auto& first = code_slabs_[0];
+        if (first.rx_end > 0) {
+            mprotect(first.base, first.rx_end, PROT_READ | PROT_WRITE);
+        }
+        first.used = 0;
+        first.rx_end = 0;
+    }
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -1521,21 +1612,11 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
         buf.ret();
     }
 
-    // Allocate executable memory and copy code
+    // Emit into W^X-compliant executable slab arena
     size_t code_size = buf.size();
-    void* exec_mem = allocate_executable(code_size);
+    bool owns_code = false;
+    void* exec_mem = emit_to_arena(buf.data(), code_size, owns_code);
     if (!exec_mem) return false;
-    memcpy(exec_mem, buf.data(), code_size);
-#ifndef _WIN32
-    {
-        long page_size = sysconf(_SC_PAGESIZE);
-        size_t alloc_size = ((code_size + page_size - 1) / page_size) * page_size;
-        if (mprotect(exec_mem, alloc_size, PROT_READ | PROT_EXEC) != 0) {
-            free_executable(exec_mem, code_size);
-            return false;
-        }
-    }
-#endif
 
     JitBlock block;
     block.start_pc = start_pc;
@@ -1543,6 +1624,7 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
     block.total_cycles = block_cycles;
     block.code = exec_mem;
     block.code_size = code_size;
+    block.owns_code = owns_code;
 
     auto& slot = cache_.blocks[start_pc];
     slot = std::move(block);
