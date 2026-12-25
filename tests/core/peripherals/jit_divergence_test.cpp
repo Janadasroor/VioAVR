@@ -18,6 +18,7 @@ static std::string find_hex(const std::string& name) {
         "../../build/tests/" + name + ".hex",
         "../../tests/" + name + ".hex",
     };
+    bool diverged = false;
     for (auto& p : paths) {
         if (std::filesystem::exists(p)) return p;
     }
@@ -59,6 +60,7 @@ TEST_CASE("JIT divergence: integration_stress") {
             ref->cpu().sreg() != jit->cpu().sreg() ||
             ref->cpu().stack_pointer() != jit->cpu().stack_pointer()) {
 
+            diverged = true;
             u64 cycle = ref->cpu().cycles();
             std::printf("\nDIVERGENCE at cycle=%llu\n", (unsigned long long)cycle);
             std::printf("  After run(65): ref PC=0x%04X SREG=0x%02X jit PC=0x%04X SREG=0x%02X\n",
@@ -131,7 +133,7 @@ TEST_CASE("JIT divergence: integration_stress") {
     }
 
     // If we reach here without break, no divergence was detected — pass
-    CHECK(true);
+    CHECK(!diverged);
 }
 #else
 TEST_CASE("JIT divergence: integration_stress") {}

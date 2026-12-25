@@ -144,7 +144,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
-    if (device.syscfg.reves_address != 0U) {
+    if (device.syscfg.revid_address != 0U) {
         auto p = std::make_unique<SysCfg>(device.syscfg);
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));

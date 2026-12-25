@@ -25,8 +25,8 @@ inline constexpr DeviceDescriptor attiny1616 {
     .sph_address = 0x3EU,
     .sreg_address = 0x3FU,
     .ccp_address = 0x34U,
-    .cpu_frequency_hz = 16'000'000U,
 
+    .cpu_frequency_hz = 16'000'000U,
     .adc8x_count = 2U,
     .adcs8x = {{
         {
@@ -271,7 +271,7 @@ inline constexpr DeviceDescriptor attiny1616 {
     },
 
     .syscfg = {
-        .reves_address = 0xF01U,
+        .revid_address = 0xF01U,
     },
 
     .bod = {

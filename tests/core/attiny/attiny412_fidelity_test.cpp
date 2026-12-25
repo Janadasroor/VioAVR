@@ -454,7 +454,7 @@ TEST_CASE("tinyAVR 0/1-series EVSYS split ASYNC/SYNC, DAC0/1/2, SYSCFG.REVID, an
         CHECK(bus.read_data(0x18AU) == 0x05U);
         CHECK(bus.read_data(0x1A2U) == 0x01U);
         CHECK(attiny412.adcs8x[0].user_event_address == 0x193U);
-        CHECK(attiny412.syscfg.reves_address == 0xF01U);
+        CHECK(attiny412.syscfg.revid_address == 0xF01U);
     }
 
     // 2. tinyAVR 1-series DAC0 (ATtiny412) and DAC0/1/2 (ATtiny3217)

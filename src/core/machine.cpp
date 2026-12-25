@@ -226,7 +226,7 @@ void Machine::initialize_peripherals()
         bus_->attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
-    if (device_.syscfg.reves_address != 0U) {
+    if (device_.syscfg.revid_address != 0U) {
         auto p = std::make_unique<SysCfg>(device_.syscfg);
         bus_->attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));

@@ -14,15 +14,15 @@ public:
     explicit SysCfg(const SyscfgDescriptor& desc, u8 revision_id = 0x00U) noexcept
         : desc_(desc), revid_(revision_id)
     {
-        if (desc_.reves_address != 0U) {
+        if (desc_.revid_address != 0U) {
             // REVID (read-only) and EXTBRK (writable) are contiguous
-            ranges_[0] = {desc_.reves_address, static_cast<u16>(desc_.reves_address + 1U)};
+            ranges_[0] = {desc_.revid_address, static_cast<u16>(desc_.revid_address + 1U)};
         }
     }
 
     [[nodiscard]] std::string_view name() const noexcept override { return "SYSCFG"; }
     [[nodiscard]] std::span<const AddressRange> mapped_ranges() const noexcept override {
-        return {ranges_.data(), (desc_.reves_address != 0U) ? 1U : 0U};
+        return {ranges_.data(), (desc_.revid_address != 0U) ? 1U : 0U};
     }
     [[nodiscard]] ClockDomain clock_domain() const noexcept override { return ClockDomain::io; }
 
@@ -30,15 +30,15 @@ public:
     void tick(u64) noexcept override {}
 
     u8 read(u16 address) noexcept override {
-        if (address == desc_.reves_address) return revid_;
-        if (address == desc_.reves_address + 1U) return syscfg_;
+        if (address == desc_.revid_address) return revid_;
+        if (address == desc_.revid_address + 1U) return syscfg_;
         return 0U;
     }
 
     void write(u16 address, u8 value) noexcept override {
-        if (address == desc_.reves_address) {
+        if (address == desc_.revid_address) {
             // REVID is read-only; writes are ignored
-        } else if (address == desc_.reves_address + 1U) {
+        } else if (address == desc_.revid_address + 1U) {
             syscfg_ = value & 0x03U; // Only EXTBRK (bit 0) and bit 1 are writable
         }
     }

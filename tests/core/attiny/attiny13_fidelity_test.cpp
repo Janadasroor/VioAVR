@@ -161,7 +161,7 @@ TEST_CASE("tinyAVR 0/1/2 Regression — RESRDY latch, VRef AC0, TCAROUTEA, REVID
                              "ATtiny3224", "ATtiny3226", "ATtiny3227"}) {
         auto m = Machine::create_for_device(name);
         REQUIRE(m != nullptr);
-        CHECK(m->bus().device().syscfg.reves_address == 0x0F01U);
+        CHECK(m->bus().device().syscfg.revid_address == 0x0F01U);
         CHECK(m->bus().device().vref.is_tiny2 == true);
     }
 

@@ -22,8 +22,8 @@ inline constexpr DeviceDescriptor attiny13a {
     .spmcsr_address = 0x57U,
     .sigrd_mask = 0x20U,
     .spmen_mask = 0x01U,
-    .cpu_frequency_hz = 16'000'000U,
 
+    .cpu_frequency_hz = 16'000'000U,
     .adc_count = 1U,
     .adcs = {{
         {
