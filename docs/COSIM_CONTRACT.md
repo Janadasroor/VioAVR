@@ -47,6 +47,13 @@ This document defines the technical contract between the VioAVR Instruction Set 
   - `vioavr_cosim_bridge_abi_version()` returns `1`.
   - Analog bridges in `viospice.cm` verify both symbols before invoking `vioavr_*` functions and refuse mismatched pairs.
 
+
+### 3.4 Per-Chip Pin Vector Mapping (`d_cosim`)
+- **Backward compatibility (classic MCUs):** Devices whose ports are a subset of `PORTA..PORTD` (e.g., `ATmega328P`) retain the fixed 32-pin layout per chip (`PORTA=0–7`, `PORTB=8–15`, `PORTC=16–23`, `PORTD=24–31`), so `N=1` exposes 32 pins and `N=2` exposes 64 pins.
+- **High-pin-count MCUs (e.g., `ATxmega128A1U`):** Devices with any port beyond `PORTD` are mapped sequentially in `DeviceCatalog` port order (up to 16 ports / 128 pins per chip). For `ATxmega128A1U`, all 11 ports (`PORTA`, `PORTB`, `PORTC`, `PORTD`, `PORTE`, `PORTF`, `PORTH`, `PORTJ`, `PORTK`, `PORTQ`, `PORTR`) are exposed as 88 pins (`0–87`).
+- **Override:** `sim_args` accepts an optional `pins=<N>` flag (clamped to `[32, 128]` and rounded up to a multiple of 8).
+- **Multi-chip layout:** Each chip receives a cumulative `pin_base`, and the `d_cosim` instance exposes `in_count = out_count = sum(chip.pin_count)`.
+
 ## 4. Multi-MCU Analog Bridge Registry
 - `avr_cosim_shim.cpp` registers every instantiated AVR chip handle (across both multi-chip single `d_cosim` devices and multiple `d_cosim` devices) in a process-global slot table (up to 64 chips).
 - Exported lookup functions:

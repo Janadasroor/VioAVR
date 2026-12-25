@@ -358,6 +358,21 @@ if(HAVE_SHM_OPEN)
     list(APPEND NON_DOCTEST_TESTS viospice/bridge_shm_test.cpp)
 endif()
 
+
+# ---- d_cosim dynamic pin-cap & ATxmega regression test ----
+if(TARGET avr_cosim AND NOT WIN32)
+    add_executable(vioavr_cosim_pin_cap_test cosim_pin_cap_test.cpp)
+    target_include_directories(vioavr_cosim_pin_cap_test PRIVATE "${VioMATRIXC_INCLUDE_DIR}")
+    target_link_libraries(vioavr_cosim_pin_cap_test PRIVATE ${CMAKE_DL_LIBS})
+    add_dependencies(vioavr_cosim_pin_cap_test avr_cosim)
+    add_test(NAME vioavr_cosim_pin_cap_test COMMAND vioavr_cosim_pin_cap_test)
+    set_tests_properties(vioavr_cosim_pin_cap_test PROPERTIES
+        TIMEOUT 30
+        ENVIRONMENT "VIOAVR_COSIM_LIB=$<TARGET_FILE:avr_cosim>"
+        SKIP_RETURN_CODE 77
+    )
+endif()
+
 # ---- Utility targets (not registered as CTest tests) ----
 set(UTILITY_SOURCES
     cpu_bench_util.cpp
