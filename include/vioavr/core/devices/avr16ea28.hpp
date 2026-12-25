@@ -304,6 +304,7 @@ inline constexpr DeviceDescriptor avr16ea28 {
         .rstfr_address = 0x40U,
         .swrr_address = 0x41U,
     },
+    .syscfg = { .revid_address = 0x0F01U },
 
     .bod = {
         .ctrla_address = 0xA0U,

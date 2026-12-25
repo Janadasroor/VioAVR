@@ -167,7 +167,7 @@ inline constexpr DeviceDescriptor atmega16u4 {
             .ocra_pin_address = 0x28U, .ocra_pin_bit = 7U, .ocra_neg_pin_address = 0x28U, .ocra_neg_pin_bit = 6U,
             .ocrb_pin_address = 0x25U, .ocrb_pin_bit = 6U, .ocrb_neg_pin_address = 0x25U, .ocrb_neg_pin_bit = 5U,
             .ocrd_pin_address = 0x2BU, .ocrd_pin_bit = 7U, .ocrd_neg_pin_address = 0x2BU, .ocrd_neg_pin_bit = 6U,
-            .tccra_address = 0xC0U, .tccrb_address = 0xC1U, .tccrc_address = 0xC2U, .tccrd_address = 0xC3U, .tccre_address = 0xC4U, .dt4_address = 0xD4U, .pllcsr_address = 0x49U, .timsk_address = 0x72U, .tifr_address = 0x39U,
+            .tccra_address = 0xC0U, .tccrb_address = 0xC1U, .tccrc_address = 0xC2U, .tccrd_address = 0xC3U, .tccre_address = 0xC4U, .dt4_address = 0xD4U, .pllcsr_address = 0x49U, .pllfrq_address = 0x52U, .timsk_address = 0x72U, .tifr_address = 0x39U,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .tccrc_reset = 0x0U, .tccrd_reset = 0x0U, .tccre_reset = 0x0U,
             .compare_a_vector_index = 38U,
             .compare_b_vector_index = 39U,
