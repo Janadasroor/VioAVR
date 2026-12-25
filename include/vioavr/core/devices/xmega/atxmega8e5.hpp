@@ -172,7 +172,7 @@ inline constexpr DeviceDescriptor atxmega8e5 {
     },
     .slpctrl = { .ctrla_address = 72U },
     .rstctrl = { .rstfr_address = 120U },
-    .syscfg = { .reves_address = 144U },
+    .syscfg = { .revid_address = 144U },
 
     .uart8x_count = 2U,
     .uarts8x = {{

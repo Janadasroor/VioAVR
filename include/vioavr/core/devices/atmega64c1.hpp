@@ -57,6 +57,7 @@ inline constexpr DeviceDescriptor atmega64c1 {
     .spl_reset = 0x0U,
     .sph_reset = 0x0U,
     .sreg_reset = 0x0U,
+    .cpu_frequency_hz = 16'000'000U,
     .adc_count = 1U,
     .adcs = {{ {
             .adcl_address = 0x78U, .adch_address = 0x79U, .adcsra_address = 0x7AU, .adcsrb_address = 0x7BU, .admux_address = 0x7CU,

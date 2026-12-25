@@ -132,5 +132,7 @@ TEST_CASE("LIN: Power reduction disables tick") {
     LinUART lin(make_lin_desc());
     lin.write(0x00C8, 0x01);
     lin.tick(100);
-    CHECK(true);
+    InterruptRequest req;
+    CHECK((lin.read(0x00C9) & 0x0F) == 0x00);
+    CHECK(!lin.pending_interrupt_request(req));
 }

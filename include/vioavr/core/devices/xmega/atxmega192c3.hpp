@@ -266,7 +266,7 @@ inline constexpr DeviceDescriptor atxmega192c3 {
     },
     .slpctrl = { .ctrla_address = 72U },
     .rstctrl = { .rstfr_address = 120U },
-    .syscfg = { .reves_address = 147U },
+    .syscfg = { .revid_address = 147U },
 
     .uart8x_count = 3U,
     .uarts8x = {{

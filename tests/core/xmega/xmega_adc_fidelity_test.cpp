@@ -130,7 +130,7 @@ TEST_CASE("XMEGA ATDF Audit — Representative Headers (A1U, B1, E5)") {
     CHECK(a1u->flash_page_size == 512U);
     CHECK(a1u->flash_words == 69632U);
     CHECK(a1u->interrupt_vector_count == 127U);
-    CHECK(a1u->syscfg.reves_address == 0x0093U);
+    CHECK(a1u->syscfg.revid_address == 0x0093U);
     CHECK(a1u->prr_address == 0x0070U);
     CHECK(a1u->adcs_xmega[0].muxctrl_address == 0x0221U);
     CHECK(a1u->adcs_xmega[0].ch_intctrl_address == 0x0222U);

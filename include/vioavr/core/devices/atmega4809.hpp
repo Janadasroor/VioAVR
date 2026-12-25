@@ -265,7 +265,7 @@ inline constexpr DeviceDescriptor atmega4809 {
             .swrr_address = 0x41U
         },
     .syscfg = {
-            .reves_address = 0xF01U
+            .revid_address = 0xF01U
         },
     .bod = {
             .ctrla_address = 0x80U,

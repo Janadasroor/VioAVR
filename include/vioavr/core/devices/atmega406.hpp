@@ -56,6 +56,7 @@ inline constexpr DeviceDescriptor atmega406 {
     .spl_reset = 0x0U,
     .sph_reset = 0x0U,
     .sreg_reset = 0x0U,
+    .cpu_frequency_hz = 16'000'000U,
     .adc_count = 1U,
     .adcs = {{ {
             .adcl_address = 0x0U, .adch_address = 0x0U, .adcsra_address = 0x0U, .adcsrb_address = 0x0U, .admux_address = 0x0U,

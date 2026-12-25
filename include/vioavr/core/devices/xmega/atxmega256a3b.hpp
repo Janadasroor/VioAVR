@@ -343,7 +343,7 @@ inline constexpr DeviceDescriptor atxmega256a3b {
     },
     .slpctrl = { .ctrla_address = 72U },
     .rstctrl = { .rstfr_address = 120U },
-    .syscfg = { .reves_address = 147U },
+    .syscfg = { .revid_address = 147U },
 
     .uart8x_count = 6U,
     .uarts8x = {{

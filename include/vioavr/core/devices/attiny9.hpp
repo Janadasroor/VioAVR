@@ -23,8 +23,8 @@ inline constexpr DeviceDescriptor attiny9 {
     .spmen_mask = 0x01U,
     .ccp_address = 0x3CU,
     .is_avr8l = true,
-    .cpu_frequency_hz = 16'000'000U,
 
+    .cpu_frequency_hz = 16'000'000U,
     .ac_count = 1U,
     .acs = {{
         {

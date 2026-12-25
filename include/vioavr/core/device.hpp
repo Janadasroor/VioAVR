@@ -1275,7 +1275,7 @@ struct RstctrlDescriptor {
 };
 
 struct SyscfgDescriptor {
-    u16 reves_address {0x0U};
+    u16 revid_address {0x0U};
 };
 
 struct BodDescriptor {

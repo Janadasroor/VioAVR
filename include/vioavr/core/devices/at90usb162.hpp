@@ -57,6 +57,7 @@ inline constexpr DeviceDescriptor at90usb162 {
     .spl_reset = 0x0U,
     .sph_reset = 0x0U,
     .sreg_reset = 0x0U,
+    .cpu_frequency_hz = 16'000'000U,
     .adc_count = 0U,
     .adcs = {{  }},
     .adc8x_count = 0U,
