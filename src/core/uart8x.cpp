@@ -93,6 +93,11 @@ void Uart8x::set_event_system(EventSystem* evsys) noexcept {
 }
 
 void Uart8x::tick(u64 elapsed_cycles) noexcept {
+    if (__builtin_expect(!tx_in_progress_ && !tx_data_busy_ && !rx_in_progress_ &&
+                         (ctrlb_ & (CTRLB_TXEN | CTRLB_RXEN)) == 0U, 1)) {
+        return;
+    }
+
     double bit_duration = 16.0;
     if (xmega_mode_) {
         u16 bsel = baud_ & 0x0FFFU;
