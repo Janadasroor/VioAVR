@@ -84,14 +84,17 @@ struct JitBlock {
     uint64_t total_cycles{};
     void* code{nullptr};
     size_t code_size{0};
+    bool owns_code{true};
 
     ~JitBlock() { release_code(); }
     JitBlock() = default;
     JitBlock(JitBlock&& other) noexcept
         : start_pc(other.start_pc), end_pc(other.end_pc),
-          total_cycles(other.total_cycles), code(other.code), code_size(other.code_size) {
+          total_cycles(other.total_cycles), code(other.code),
+          code_size(other.code_size), owns_code(other.owns_code) {
         other.code = nullptr;
         other.code_size = 0;
+        other.owns_code = false;
     }
     JitBlock& operator=(JitBlock&& other) noexcept {
         if (this != &other) {
@@ -101,8 +104,10 @@ struct JitBlock {
             total_cycles = other.total_cycles;
             code = other.code;
             code_size = other.code_size;
+            owns_code = other.owns_code;
             other.code = nullptr;
             other.code_size = 0;
+            other.owns_code = false;
         }
         return *this;
     }
@@ -110,11 +115,12 @@ struct JitBlock {
     JitBlock& operator=(const JitBlock&) = delete;
 
     void release_code() {
-        if (code != nullptr && code_size > 0) {
+        if (code != nullptr && code_size > 0 && owns_code) {
             jit_free_executable(code, code_size);
-            code = nullptr;
-            code_size = 0;
         }
+        code = nullptr;
+        code_size = 0;
+        owns_code = false;
     }
 
     using ExecFunc = void (*)(JitState*);
@@ -195,6 +201,16 @@ private:
     uint32_t translate_instruction(CodeBuffer& buf, u16 opcode,
                                    uint32_t pc, bool& block_ended,
                                    CodeBuffer::Label* skip_patch_out = nullptr);
+
+    struct CodeSlab {
+        void* base{nullptr};
+        size_t size{0};
+        size_t used{0};
+        size_t rx_end{0};
+    };
+    std::vector<CodeSlab> code_slabs_{};
+    void* emit_to_arena(const uint8_t* data, size_t size, bool& owns_code_out);
+    void release_all_slabs() noexcept;
 
     bool executing_{false};
     bool pending_invalidate_{false};

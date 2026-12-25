@@ -322,6 +322,9 @@ private:
     bool analysis_freeze_requested_ {false};
     bool in_rmw_ {false};
     bool interrupts_dirty_ {true};
+    bool has_unified_map_ {false};
+    bool has_prr_ {false};
+    bool has_spmcsr_ {false};
     u8 current_active_domains_ {0xFFU};
     mutable u64 last_catch_up_cycle_ {};
     void catch_up_all_peripherals(u64 target_cycle) const noexcept;
@@ -334,43 +337,45 @@ namespace vioavr::core {
 inline u8 MemoryBus::read_data(const u16 address) noexcept
 {
     // 1. Unified Memory Map aliases (AVR8X)
-    if (device_.mapped_flash.size > 0 && 
-        address >= device_.mapped_flash.data_start && 
-        address < device_.mapped_flash.data_start + device_.mapped_flash.size) {
-        const u32 offset = address - device_.mapped_flash.data_start;
-        const u32 word_addr = offset >> 1;
-        if (word_addr < flash_.size()) {
-            const u16 word = flash_[word_addr];
-            return (offset & 1) ? static_cast<u8>(word >> 8) : static_cast<u8>(word & 0xFF);
+    if (__builtin_expect(has_unified_map_, 0)) {
+        if (device_.mapped_flash.size > 0 && 
+            address >= device_.mapped_flash.data_start && 
+            address < device_.mapped_flash.data_start + device_.mapped_flash.size) {
+            const u32 offset = address - device_.mapped_flash.data_start;
+            const u32 word_addr = offset >> 1;
+            if (word_addr < flash_.size()) {
+                const u16 word = flash_[word_addr];
+                return (offset & 1) ? static_cast<u8>(word >> 8) : static_cast<u8>(word & 0xFF);
+            }
+            return 0xFFU;
+        } else if (device_.mapped_fuses.size > 0 &&
+            address >= device_.mapped_fuses.data_start &&
+            address < device_.mapped_fuses.data_start + device_.mapped_fuses.size) {
+            const u32 offset = address - device_.mapped_fuses.data_start;
+            return (offset < fuses_.size()) ? fuses_[offset] : 0xFFU;
+        } else if (device_.mapped_eeprom.size > 0 &&
+            address >= device_.mapped_eeprom.data_start &&
+            address < device_.mapped_eeprom.data_start + device_.mapped_eeprom.size) {
+            if (eeprom_) {
+                return eeprom_->read(address);
+            }
+            const u32 offset = address - device_.mapped_eeprom.data_start;
+            // AVR-Dx/Ex have no EEPOM register: the bus keeps the array itself.
+            if (offset < eeprom_storage_.size()) return eeprom_storage_[offset];
+            return (offset < eeprom_page_buffer_.size()) ? eeprom_page_buffer_[offset] : 0xFFU;
+        } else if (device_.mapped_signatures.size > 0 &&
+            address >= device_.mapped_signatures.data_start &&
+            address < device_.mapped_signatures.data_start + device_.mapped_signatures.size) {
+            const u32 offset = address - device_.mapped_signatures.data_start;
+            return (offset < device_.signature.size()) ? device_.signature[offset] : 0xFFU;
+        } else if (!boot_row_.empty() && address >= 0x1100U && address < 0x1100U + boot_row_.size()) {
+            return boot_row_[address - 0x1100U];
+        } else if (device_.mapped_user_signatures.size > 0 &&
+            address >= device_.mapped_user_signatures.data_start &&
+            address < device_.mapped_user_signatures.data_start + device_.mapped_user_signatures.size) {
+            const u32 offset = address - device_.mapped_user_signatures.data_start;
+            return (offset < user_row_.size()) ? user_row_[offset] : 0xFFU;
         }
-        return 0xFFU;
-    } else if (device_.mapped_fuses.size > 0 &&
-        address >= device_.mapped_fuses.data_start &&
-        address < device_.mapped_fuses.data_start + device_.mapped_fuses.size) {
-        const u32 offset = address - device_.mapped_fuses.data_start;
-        return (offset < fuses_.size()) ? fuses_[offset] : 0xFFU;
-    } else if (device_.mapped_eeprom.size > 0 &&
-        address >= device_.mapped_eeprom.data_start &&
-        address < device_.mapped_eeprom.data_start + device_.mapped_eeprom.size) {
-        if (eeprom_) {
-            return eeprom_->read(address);
-        }
-        const u32 offset = address - device_.mapped_eeprom.data_start;
-        // AVR-Dx/Ex have no EEPOM register: the bus keeps the array itself.
-        if (offset < eeprom_storage_.size()) return eeprom_storage_[offset];
-        return (offset < eeprom_page_buffer_.size()) ? eeprom_page_buffer_[offset] : 0xFFU;
-    } else if (device_.mapped_signatures.size > 0 &&
-        address >= device_.mapped_signatures.data_start &&
-        address < device_.mapped_signatures.data_start + device_.mapped_signatures.size) {
-        const u32 offset = address - device_.mapped_signatures.data_start;
-        return (offset < device_.signature.size()) ? device_.signature[offset] : 0xFFU;
-    } else if (!boot_row_.empty() && address >= 0x1100U && address < 0x1100U + boot_row_.size()) {
-        return boot_row_[address - 0x1100U];
-    } else if (device_.mapped_user_signatures.size > 0 &&
-        address >= device_.mapped_user_signatures.data_start &&
-        address < device_.mapped_user_signatures.data_start + device_.mapped_user_signatures.size) {
-        const u32 offset = address - device_.mapped_user_signatures.data_start;
-        return (offset < user_row_.size()) ? user_row_[offset] : 0xFFU;
     }
 
     // 2. High-performance path for Registers/Peripherals
@@ -391,7 +396,7 @@ inline u8 MemoryBus::read_data(const u16 address) noexcept
     if (address < data_.size()) {
         u8 value = data_[address];
         // Dynamic bits for SPMCSR (Classic Mega only)
-        if (device_.spmcsr_address != 0U && address == device_.spmcsr_address) {
+        if (__builtin_expect(has_spmcsr_ && address == device_.spmcsr_address, 0)) {
             if (lpm_special_mode_timeout_ > 0U) {
                 value = last_spmcsr_val_;
             }
@@ -421,64 +426,66 @@ inline u8 MemoryBus::read_data(const u16 address) noexcept
 inline void MemoryBus::write_data(const u16 address, const u8 value) noexcept
 {
     // 1. Update Unified Memory Map aliases (Shadow Buffers for NVM commands)
-    if (device_.mapped_flash.size > 0 && 
-        address >= device_.mapped_flash.data_start && 
-        address < device_.mapped_flash.data_start + device_.mapped_flash.size) {
-        const u32 offset = address - device_.mapped_flash.data_start;
-        const u32 word_addr = offset >> 1;
-        const u32 page_offset = word_addr % device_.flash_page_size;
+    if (__builtin_expect(has_unified_map_, 0)) {
+        if (device_.mapped_flash.size > 0 && 
+            address >= device_.mapped_flash.data_start && 
+            address < device_.mapped_flash.data_start + device_.mapped_flash.size) {
+            const u32 offset = address - device_.mapped_flash.data_start;
+            const u32 word_addr = offset >> 1;
+            const u32 page_offset = word_addr % device_.flash_page_size;
         
-        if (page_offset < flash_page_buffer_.size()) {
-            u16 word = flash_page_buffer_[page_offset];
-            if (offset & 1) {
-                word = (word & 0x00FFU) | (static_cast<u16>(value) << 8U);
-            } else {
-                word = (word & 0xFF00U) | static_cast<u16>(value);
+            if (page_offset < flash_page_buffer_.size()) {
+                u16 word = flash_page_buffer_[page_offset];
+                if (offset & 1) {
+                    word = (word & 0x00FFU) | (static_cast<u16>(value) << 8U);
+                } else {
+                    word = (word & 0xFF00U) | static_cast<u16>(value);
+                }
+                flash_page_buffer_[page_offset] = word;
+                if (nvm_ctrl_) nvm_ctrl_->set_address(address);
+                return;
             }
-            flash_page_buffer_[page_offset] = word;
+        }
+
+        if (device_.mapped_eeprom.size > 0 &&
+            address >= device_.mapped_eeprom.data_start &&
+            address < device_.mapped_eeprom.data_start + device_.mapped_eeprom.size) {
+            request_cpu_stall(54400U);
+            const u32 offset = address - device_.mapped_eeprom.data_start;
+            if (offset < eeprom_page_buffer_.size()) {
+                eeprom_page_buffer_[offset] = value;
+                if (offset < eeprom_buffer_dirty_.size()) eeprom_buffer_dirty_[offset] = 1U;
+                if (nvm_ctrl_) nvm_ctrl_->set_address(address);
+            }
+            return;
+        }
+
+        if (!boot_row_.empty() && address >= 0x1100U && address < 0x1100U + boot_row_.size()) {
+            boot_row_[address - 0x1100U] = value;
             if (nvm_ctrl_) nvm_ctrl_->set_address(address);
             return;
         }
-    }
 
-    if (device_.mapped_eeprom.size > 0 &&
-        address >= device_.mapped_eeprom.data_start &&
-        address < device_.mapped_eeprom.data_start + device_.mapped_eeprom.size) {
-        request_cpu_stall(54400U);
-        const u32 offset = address - device_.mapped_eeprom.data_start;
-        if (offset < eeprom_page_buffer_.size()) {
-            eeprom_page_buffer_[offset] = value;
-            if (offset < eeprom_buffer_dirty_.size()) eeprom_buffer_dirty_[offset] = 1U;
-            if (nvm_ctrl_) nvm_ctrl_->set_address(address);
+        if (device_.mapped_user_signatures.size > 0 &&
+            address >= device_.mapped_user_signatures.data_start &&
+            address < device_.mapped_user_signatures.data_start + device_.mapped_user_signatures.size) {
+            const u32 offset = address - device_.mapped_user_signatures.data_start;
+            if (offset < user_row_.size()) {
+                user_row_[offset] = value;
+                if (nvm_ctrl_) nvm_ctrl_->set_address(address);
+                return;
+            }
         }
-        return;
-    }
 
-    if (!boot_row_.empty() && address >= 0x1100U && address < 0x1100U + boot_row_.size()) {
-        boot_row_[address - 0x1100U] = value;
-        if (nvm_ctrl_) nvm_ctrl_->set_address(address);
-        return;
-    }
-
-    if (device_.mapped_user_signatures.size > 0 &&
-        address >= device_.mapped_user_signatures.data_start &&
-        address < device_.mapped_user_signatures.data_start + device_.mapped_user_signatures.size) {
-        const u32 offset = address - device_.mapped_user_signatures.data_start;
-        if (offset < user_row_.size()) {
-            user_row_[offset] = value;
-            if (nvm_ctrl_) nvm_ctrl_->set_address(address);
+        // Mapped fuses are read-only from data space — they can only be modified
+        // through the NVM controller (SPM/NVMCTRL) in real hardware.
+        if (device_.mapped_fuses.size > 0 &&
+            address >= device_.mapped_fuses.data_start &&
+            address < device_.mapped_fuses.data_start + device_.mapped_fuses.size) {
             return;
         }
     }
-
-    // Mapped fuses are read-only from data space — they can only be modified
-    // through the NVM controller (SPM/NVMCTRL) in real hardware.
-    if (device_.mapped_fuses.size > 0 &&
-        address >= device_.mapped_fuses.data_start &&
-        address < device_.mapped_fuses.data_start + device_.mapped_fuses.size) {
-        return;
-    }
-    const bool is_prr_write = ((device_.prr_address != 0U && address == device_.prr_address) ||
+    const bool is_prr_write = __builtin_expect(has_prr_, 0) && ((device_.prr_address != 0U && address == device_.prr_address) ||
                                (device_.prr0_address != 0U && address == device_.prr0_address) ||
                                (device_.prr1_address != 0U && address == device_.prr1_address));
 
