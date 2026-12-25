@@ -127,6 +127,8 @@ void Tcd::reset() noexcept {
     intctrl_ = 0; intflags_ = 0; status_ = 0;
     inputctrla_ = 0; inputctrlb_ = 0;
     faultctrl_ = 0; dlyctrl_ = 0; dlyval_ = 0;
+    cmpaset_buf_ = 0; cmpacl_buf_ = 0; cmpbset_buf_ = 0; cmpbcl_buf_ = 0;
+    cmp_sync_pending_ = false; cmp_buf_dirty_ = false;
     ditctrl_ = 0; ditval_ = 0; dbgctrl_ = 0;
     capturea_ = 0; captureb_ = 0;
     cmpaset_ = 0; cmpacl_ = 0; cmpbset_ = 0; cmpbcl_ = 0;
@@ -216,6 +218,19 @@ void Tcd::write(u16 address, u8 value) noexcept {
     case REG_CTRLD: ctrld_ = value; break;
     case REG_CTRLE:
         ctrle_ = value;
+        if (value & 0x01U) { // SYNCEOC: commit double-buffered CMP registers at end of cycle
+            cmp_sync_pending_ = true;
+        }
+        if (value & 0x02U) { // SYNC: commit double-buffered CMP registers immediately
+            if (cmp_buf_dirty_) {
+                cmpaset_ = cmpaset_buf_;
+                cmpacl_  = cmpacl_buf_;
+                cmpbset_ = cmpbset_buf_;
+                cmpbcl_  = cmpbcl_buf_;
+                cmp_buf_dirty_ = false;
+            }
+            cmp_sync_pending_ = false;
+        }
         if (value & CTRLE_RESTART) {
             counter_ = 0;
             ramp_ = 0;
@@ -243,21 +258,37 @@ void Tcd::write(u16 address, u8 value) noexcept {
     case REG_CAPTUREA: case REG_CAPTUREA + 1: break; // Read-only
     case REG_CAPTUREB: case REG_CAPTUREB + 1: break; // Read-only
     case REG_CMPASET:
-        cmpaset_ = (cmpaset_ & 0xF00) | value; break;
+        cmpaset_buf_ = (cmpaset_buf_ & 0xF00) | value;
+        if (!enabled_ || !cmp_sync_pending_) cmpaset_ = cmpaset_buf_; else cmp_buf_dirty_ = true;
+        break;
     case REG_CMPASET + 1:
-        cmpaset_ = (cmpaset_ & 0x0FF) | ((static_cast<u16>(value & 0x0F)) << 8); break;
+        cmpaset_buf_ = (cmpaset_buf_ & 0x0FF) | ((static_cast<u16>(value & 0x0F)) << 8);
+        if (!enabled_ || !cmp_sync_pending_) cmpaset_ = cmpaset_buf_; else cmp_buf_dirty_ = true;
+        break;
     case REG_CMPACLR:
-        cmpacl_ = (cmpacl_ & 0xF00) | value; break;
+        cmpacl_buf_ = (cmpacl_buf_ & 0xF00) | value;
+        if (!enabled_ || !cmp_sync_pending_) cmpacl_ = cmpacl_buf_; else cmp_buf_dirty_ = true;
+        break;
     case REG_CMPACLR + 1:
-        cmpacl_ = (cmpacl_ & 0x0FF) | ((static_cast<u16>(value & 0x0F)) << 8); break;
+        cmpacl_buf_ = (cmpacl_buf_ & 0x0FF) | ((static_cast<u16>(value & 0x0F)) << 8);
+        if (!enabled_ || !cmp_sync_pending_) cmpacl_ = cmpacl_buf_; else cmp_buf_dirty_ = true;
+        break;
     case REG_CMPBSET:
-        cmpbset_ = (cmpbset_ & 0xF00) | value; break;
+        cmpbset_buf_ = (cmpbset_buf_ & 0xF00) | value;
+        if (!enabled_ || !cmp_sync_pending_) cmpbset_ = cmpbset_buf_; else cmp_buf_dirty_ = true;
+        break;
     case REG_CMPBSET + 1:
-        cmpbset_ = (cmpbset_ & 0x0FF) | ((static_cast<u16>(value & 0x0F)) << 8); break;
+        cmpbset_buf_ = (cmpbset_buf_ & 0x0FF) | ((static_cast<u16>(value & 0x0F)) << 8);
+        if (!enabled_ || !cmp_sync_pending_) cmpbset_ = cmpbset_buf_; else cmp_buf_dirty_ = true;
+        break;
     case REG_CMPBCLR:
-        cmpbcl_ = (cmpbcl_ & 0xF00) | value; break;
+        cmpbcl_buf_ = (cmpbcl_buf_ & 0xF00) | value;
+        if (!enabled_ || !cmp_sync_pending_) cmpbcl_ = cmpbcl_buf_; else cmp_buf_dirty_ = true;
+        break;
     case REG_CMPBCLR + 1:
-        cmpbcl_ = (cmpbcl_ & 0x0FF) | ((static_cast<u16>(value & 0x0F)) << 8); break;
+        cmpbcl_buf_ = (cmpbcl_buf_ & 0x0FF) | ((static_cast<u16>(value & 0x0F)) << 8);
+        if (!enabled_ || !cmp_sync_pending_) cmpbcl_ = cmpbcl_buf_; else cmp_buf_dirty_ = true;
+        break;
     default: break;
     }
 }
@@ -302,7 +333,8 @@ void Tcd::run_counter(u64 cycles) noexcept {
         u8 wgmode = ctrlb_ & 0x03;
         if (wgmode == WGMODE_ONERAMP) {
             counter_++;
-            if (counter_ == cmpaset_) {
+            const u16 dly_cycles = ((dlyctrl_ & 0x03U) != 0U) ? static_cast<u16>(dlyval_) : 0U;
+            if (counter_ == static_cast<u16>(cmpaset_ + dly_cycles)) {
                 intflags_ |= INT_TRIGA;
                 update_interrupt_pending();
             }
@@ -312,6 +344,15 @@ void Tcd::run_counter(u64 cycles) noexcept {
             }
             if (counter_ >= period) {
                 counter_ = 0;
+                if (cmp_sync_pending_ && cmp_buf_dirty_) {
+                    cmpaset_ = cmpaset_buf_;
+                    cmpacl_  = cmpacl_buf_;
+                    cmpbset_ = cmpbset_buf_;
+                    cmpbcl_  = cmpbcl_buf_;
+                    period   = (cmpbcl_ == 0U) ? 0x1000U : cmpbcl_;
+                    cmp_buf_dirty_ = false;
+                    cmp_sync_pending_ = false;
+                }
                 intflags_ |= INT_OVF;
                 update_interrupt_pending();
             }

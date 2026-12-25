@@ -45,8 +45,8 @@ TEST_CASE("Rtc — CMP compare match sets CMP flag") {
     RtcFixture f;
 
     // RTC enabled, DIV1, PER=10, CMP=7
-    f.rtc.write(D.per_address + 1, 0x00U); f.rtc.write(D.per_address, 10);
-    f.rtc.write(D.cmp_address + 1, 0x00U); f.rtc.write(D.cmp_address, 7);
+    f.rtc.write(D.per_address, 10); f.rtc.write(D.per_address + 1, 0x00U);
+    f.rtc.write(D.cmp_address, 7); f.rtc.write(D.cmp_address + 1, 0x00U);
     f.rtc.write(D.ctrla_address, 0x01U); // ENABLE=1, PRESCALER=DIV1
 
     // Run 8 ticks: CMP match at old_cnt=7==cmp_=7
@@ -64,8 +64,8 @@ TEST_CASE("Rtc — CMP == PER edge case (CNT resets but CMP also matches)") {
     RtcFixture f;
 
     // RTC enabled, DIV1, PER=5, CMP=5
-    f.rtc.write(D.per_address + 1, 0x00U); f.rtc.write(D.per_address, 5);
-    f.rtc.write(D.cmp_address + 1, 0x00U); f.rtc.write(D.cmp_address, 5);
+    f.rtc.write(D.per_address, 5); f.rtc.write(D.per_address + 1, 0x00U);
+    f.rtc.write(D.cmp_address, 5); f.rtc.write(D.cmp_address + 1, 0x00U);
     f.rtc.write(D.ctrla_address, 0x01U);
 
     // Run 5 ticks: cnt goes 0→1→2→3→4→5
@@ -100,7 +100,7 @@ TEST_CASE("Rtc — CMP == PER edge case (CNT resets but CMP also matches)") {
 TEST_CASE("Rtc — INTCTRL OVFIE enables OVF interrupt") {
     RtcFixture f;
 
-    f.rtc.write(D.per_address + 1, 0x00U); f.rtc.write(D.per_address, 3);
+    f.rtc.write(D.per_address, 3); f.rtc.write(D.per_address + 1, 0x00U);
     f.rtc.write(D.intctrl_address, 0x01U); // OVFIE=1
     f.rtc.write(D.ctrla_address, 0x01U);
 
@@ -119,8 +119,8 @@ TEST_CASE("Rtc — INTCTRL OVFIE enables OVF interrupt") {
 TEST_CASE("Rtc — INTCTRL CMPIE enables CMP interrupt") {
     RtcFixture f;
 
-    f.rtc.write(D.per_address + 1, 0x00U); f.rtc.write(D.per_address, 10);
-    f.rtc.write(D.cmp_address + 1, 0x00U); f.rtc.write(D.cmp_address, 3);
+    f.rtc.write(D.per_address, 10); f.rtc.write(D.per_address + 1, 0x00U);
+    f.rtc.write(D.cmp_address, 3); f.rtc.write(D.cmp_address + 1, 0x00U);
     f.rtc.write(D.intctrl_address, 0x02U); // CMPIE=1
     f.rtc.write(D.ctrla_address, 0x01U);
 
@@ -134,7 +134,7 @@ TEST_CASE("Rtc — INTCTRL CMPIE enables CMP interrupt") {
 TEST_CASE("Rtc — INTFLAGS clear-by-writing-1") {
     RtcFixture f;
 
-    f.rtc.write(D.per_address + 1, 0x00U); f.rtc.write(D.per_address, 3);
+    f.rtc.write(D.per_address, 3); f.rtc.write(D.per_address + 1, 0x00U);
     f.rtc.write(D.ctrla_address, 0x01U);
     f.rtc.tick(4); // Overflow → OVF set
 
@@ -214,7 +214,7 @@ TEST_CASE("Rtc — prescaler values: DIV2, DIV4, DIV8") {
 
     auto check_prescaler = [&](u8 prescaler_bits, u16 div, int cycles_needed) {
         f.rtc.reset();
-        f.rtc.write(D.per_address + 1, 0x00U); f.rtc.write(D.per_address, 10);
+        f.rtc.write(D.per_address, 10); f.rtc.write(D.per_address + 1, 0x00U);
         f.rtc.write(D.ctrla_address, 0x01U | (prescaler_bits << 3));
         f.rtc.tick(cycles_needed);
         u16 cnt = f.rtc.read(D.cnt_address) | (f.rtc.read(D.cnt_address + 1) << 8);
@@ -257,7 +257,7 @@ TEST_CASE("Rtc — DBGCTRL register round-trip") {
 TEST_CASE("Rtc — disabled RTC does not count") {
     RtcFixture f;
 
-    f.rtc.write(D.per_address + 1, 0x00U); f.rtc.write(D.per_address, 10);
+    f.rtc.write(D.per_address, 10); f.rtc.write(D.per_address + 1, 0x00U);
     // ctrla_ = 0x00 (RTC disabled)
     f.rtc.tick(100);
     u16 cnt = f.rtc.read(D.cnt_address) | (f.rtc.read(D.cnt_address + 1) << 8);
@@ -268,9 +268,9 @@ TEST_CASE("Rtc — disabled RTC does not count") {
 TEST_CASE("Rtc — CMP register 16-bit atomic access") {
     RtcFixture f;
 
-    // Write CMPH then CMPL
-    f.rtc.write(D.cmp_address + 1, 0xABU);
+    // Write CMPL then CMPH (megaAVR-0 / AVR-Dx TEMP order)
     f.rtc.write(D.cmp_address, 0xCDU);
+    f.rtc.write(D.cmp_address + 1, 0xABU);
     u16 cmp = f.rtc.read(D.cmp_address) | (f.rtc.read(D.cmp_address + 1) << 8);
     CHECK(cmp == 0xABCDU);
 }

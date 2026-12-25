@@ -101,24 +101,23 @@ void Rtc::write(u16 address, u8 value) noexcept {
         intflags_ &= ~value;
     } else if (address == desc_.temp_address) {
         temp_ = value;
-    } else if (address == desc_.cnt_address + 1) {
-
-        temp_ = value;
     } else if (address == desc_.cnt_address) {
-        cnt_ = (static_cast<u16>(temp_) << 8U) | value;
+        // megaAVR-0 / AVR-Dx: 16-bit write stores LOW byte in TEMP, commits on HIGH byte.
+        temp_ = value;
+    } else if (address == desc_.cnt_address + 1) {
+        cnt_ = (static_cast<u16>(value) << 8U) | temp_;
         status_ |= 0x10; // CNTBUSY
         sync_busy_cycles_rtc_ = 64;
-    } else if (address == desc_.per_address + 1) {
-        temp_ = value;
     } else if (address == desc_.per_address) {
-        per_ = (static_cast<u16>(temp_) << 8U) | value;
+        temp_ = value;
+    } else if (address == desc_.per_address + 1) {
+        per_ = (static_cast<u16>(value) << 8U) | temp_;
         status_ |= 0x02; // PERBUSY
         sync_busy_cycles_rtc_ = 64;
-
-    } else if (address == desc_.cmp_address + 1) {
-        temp_ = value;
     } else if (address == desc_.cmp_address) {
-        cmp_ = (static_cast<u16>(temp_) << 8U) | value;
+        temp_ = value;
+    } else if (address == desc_.cmp_address + 1) {
+        cmp_ = (static_cast<u16>(value) << 8U) | temp_;
         status_ |= 0x08; // CMPBUSY
         sync_busy_cycles_rtc_ = 64;
 
@@ -175,7 +174,7 @@ void Rtc::tick(u64 elapsed_cycles) noexcept {
 
     if (is_pit_enabled()) {
         u32 period = get_pit_period();
-        for (u64 i = 0; i < elapsed_cycles; ++i) {
+        if (period > 0U) for (u64 i = 0; i < elapsed_cycles; ++i) {
             pit_ticks_++;
             if (pit_ticks_ >= period) {
                 pit_ticks_ = 0;
@@ -232,10 +231,10 @@ u16 Rtc::get_prescaler() const noexcept {
 }
 
 u16 Rtc::get_pit_period() const noexcept {
-    // Validated mapping (PIT timing tests): period = 2^(p+1) RTC clocks,
-    // i.e. p=1 -> 4, p=2 -> 8, p=7 -> 256. Clamp only the u16 overflow edge:
-    // p=15 would give 1U<<16 = 0 after truncation; saturate at p=14 (32768).
+    // megaAVR-0 / AVR-Dx RTC.PITCTRLA.PERIOD: 0x0 = OFF (returns 0),
+    // 0x1..0xE = 2^(p+1) RTC clocks (4..32768). Clamp p=15 to p=14 (32768).
     u8 p = (pitctrla_ >> 3) & 0x0F;
+    if (p == 0U) return 0U;
     if (p > 14U) p = 14U;
     return static_cast<u16>(1U << (p + 1U));
 }

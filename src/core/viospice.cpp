@@ -87,12 +87,15 @@ static u8 compute_pin_mux_port_count_viospice(const DeviceDescriptor& device) no
 }
 
 VioSpice::~VioSpice() {
+    cpu_.set_trace_hook(nullptr);
     // Mirror Machine's teardown: destroy peripherals in reverse creation order
     // so that CCL (and any future peripheral that unregisters from the Event
     // System) is destroyed before the EventSystem it holds a raw pointer to.
     while (!owned_peripherals_.empty()) {
         owned_peripherals_.pop_back();
     }
+    bus_.set_pin_map(nullptr);
+    bus_.set_pin_mux(nullptr);
 }
 
 VioSpice::VioSpice(const DeviceDescriptor& device)

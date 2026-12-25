@@ -59,6 +59,12 @@ private:
     u16 cmpacl_{0};
     u16 cmpbset_{0};
     u16 cmpbcl_{0};
+    u16 cmpaset_buf_{0};
+    u16 cmpacl_buf_{0};
+    u16 cmpbset_buf_{0};
+    u16 cmpbcl_buf_{0};
+    bool cmp_sync_pending_{false};
+    bool cmp_buf_dirty_{false};
 
     u16 counter_{0};
     u64 accumulated_cycles_{0};

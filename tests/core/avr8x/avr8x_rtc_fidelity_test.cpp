@@ -29,8 +29,9 @@ TEST_CASE("AVR8X RTC - Synchronization Fidelity") {
     CHECK(per_default == 0xFFFF);
 
 
-    // 1. Write to PERL
+    // 1. Write to PERL then PERH (megaAVR-0 16-bit write commits on HIGH byte)
     bus.write_data(0x14A, 10);
+    bus.write_data(0x14B, 0);
     
     // 2. CHECK STATUS.PERBUSY (Bit 1)
     u8 status = bus.read_data(0x141);
@@ -93,16 +94,16 @@ TEST_CASE("AVR8X RTC - 16-bit Register Atomicity") {
 
     // 1. Write PERH=0x12, then PERL=0x34. PER should become 0x1234
     // Note: Do NOT read in between as it would clobber TEMP if reading Low byte
-    bus.write_data(0x14B, 0x12); // PERH
-    bus.write_data(0x14A, 0x34); // PERL triggers update
+    bus.write_data(0x14A, 0x34); // PERL -> TEMP
+    bus.write_data(0x14B, 0x12); // PERH triggers update
     u16 per = bus.read_data(0x14A) | (bus.read_data(0x14B) << 8);
     CHECK(per == 0x1234);
 
     // 2. Read CNTL first, it should latch CNTH into TEMP
     // Let's set some value first
     bus.write_data(0x141, 0); // Clear busy bits if any
-    bus.write_data(0x149, 0xAA); // CNTH (via TEMP)
-    bus.write_data(0x148, 0x55); // CNTL triggers update
+    bus.write_data(0x148, 0x55); // CNTL -> TEMP
+    bus.write_data(0x149, 0xAA); // CNTH triggers update
     
     // Now read Low then High
     u8 low = bus.read_data(0x148);
@@ -111,8 +112,8 @@ TEST_CASE("AVR8X RTC - 16-bit Register Atomicity") {
     CHECK(high == 0xAA);
     
     // 3. Indirect access via TEMP register (0x144)
-    bus.write_data(0x144, 0xCC); // Write 0xCC to TEMP
-    bus.write_data(0x14A, 0xDD); // Write 0xDD to PERL. Should use 0xCC as High
+    bus.write_data(0x144, 0xDD); // Write 0xDD (low) to TEMP
+    bus.write_data(0x14B, 0xCC); // Write 0xCC (high) to PERH. Should use 0xDD as Low
     per = bus.read_data(0x14A) | (bus.read_data(0x14B) << 8);
     CHECK(per == 0xCCDD);
 }

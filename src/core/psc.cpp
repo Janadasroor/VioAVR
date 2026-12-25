@@ -537,10 +537,26 @@ void Psc::update_outputs() noexcept {
     bool phys_a = output_a_, phys_b = output_b_;
     bool phys_c = output_c_, phys_d = output_d_;
     if (desc_.psc_index == 2 && (pconf_ & 0x01)) {
-        (void)phys_a; (void)phys_b; (void)phys_c; (void)phys_d;
-        // TODO: implement full ramp-select mux when four-ramp mode is supported.
-        // For single-ramp mode all ramps produce the same signal, so POM routing
-        // is a no-op.  The current code just passes through the default signals.
+        // AT90PWM216/316 POM2: POMV2A (bits 3:0) selects ramp signals for OutA/OutB;
+        // POMV2B (bits 7:4) selects ramp signals for OutC/OutD.
+        const u8 pom_a = pom_ & 0x0FU;
+        const u8 pom_b = static_cast<u8>((pom_ >> 4U) & 0x0FU);
+        if (pom_a != 0U) {
+            const bool a_mix = ((pom_a & 0x01U) && output_a_) ||
+                               ((pom_a & 0x02U) && output_b_) ||
+                               ((pom_a & 0x04U) && output_c_) ||
+                               ((pom_a & 0x08U) && output_d_);
+            phys_a = a_mix;
+            phys_b = !a_mix;
+        }
+        if (pom_b != 0U) {
+            const bool c_mix = ((pom_b & 0x01U) && output_a_) ||
+                               ((pom_b & 0x02U) && output_b_) ||
+                               ((pom_b & 0x04U) && output_c_) ||
+                               ((pom_b & 0x08U) && output_d_);
+            phys_c = c_mix;
+            phys_d = !c_mix;
+        }
     }
 
     // Update physical pins only if enabled in PSOC
