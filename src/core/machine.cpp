@@ -98,6 +98,7 @@ Machine::Machine(const DeviceDescriptor& device)
 }
 
 Machine::~Machine() {
+    if (cpu_) cpu_->set_trace_hook(nullptr);
     // Tear down peripherals in reverse creation order. Peripherals created
     // later (e.g. CCL) may hold raw pointers to earlier ones (e.g. the Event
     // System) and unregister themselves in their destructors; forward-order
@@ -269,12 +270,12 @@ void Machine::initialize_peripherals()
         owned_peripherals_.push_back(std::move(p));
     }
 
-    // Timers
-    Dma* dma = nullptr;
+    // Timers / DMA
+    std::vector<Dma*> dmas;
     if (device_.dma_count > 0) {
         for (u8 i = 0; i < device_.dma_count; ++i) {
             auto d = std::make_unique<Dma>(device_.dmas[i]);
-            dma = d.get();
+            dmas.push_back(d.get());
             d->set_memory_bus(bus_.get());
             bus_->attach_peripheral(*d);
             owned_peripherals_.push_back(std::move(d));
@@ -291,8 +292,10 @@ void Machine::initialize_peripherals()
         owned_peripherals_.push_back(std::move(e));
     }
 
-    if (dma && evsys) {
-        dma->set_event_system(evsys);
+    if (evsys) {
+        for (auto* d : dmas) {
+            d->set_event_system(evsys);
+        }
     }
 
     // Wire EVOUT routing: EVSYS user callbacks drive PortMux pins

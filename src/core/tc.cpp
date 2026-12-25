@@ -242,7 +242,7 @@ void Tc::handle_cmd(u8 cmd) noexcept {
 void Tc::update_prescaler() noexcept {
     static const u64 presc_table[] = {1, 2, 4, 8, 64, 256, 1024};
     u8 clksel = get_clk_sel();
-    prescaler_limit_ = (clksel == 0) ? 0 : presc_table[clksel - 1];
+    prescaler_limit_ = (clksel == 0 || clksel >= 8) ? 0 : presc_table[clksel - 1];
 }
 
 static void drive_wo_pins_direct(PinMux* pm, u8 port_idx, u8 wo_index, bool level, bool enabled) noexcept {

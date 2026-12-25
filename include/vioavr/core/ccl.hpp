@@ -52,8 +52,8 @@ private:
 
     u8 ctrla_ {0x00};
     std::array<u8, 4> seqctrl_ {};
-    std::array<u8, 2> intctrl_ {};
-    std::array<u8, 2> intflags_ {};
+    std::array<u8, 4> intctrl_ {};
+    std::array<u8, 4> intflags_ {};
 
     struct LutState {
         u8 ctrla {0x00};

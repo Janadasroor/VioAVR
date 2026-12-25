@@ -78,6 +78,7 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
     const u8 old_sstatus = sstatus_;
 
     for (u64 c = 0; c < elapsed_cycles; ++c) {
+        if (!port_mux_) return;
         PinLevel sda = port_mux_->get_twi_sda_level(desc_.index);
         PinLevel scl = port_mux_->get_twi_scl_level(desc_.index);
         
@@ -260,8 +261,10 @@ void Twi8x::tick_master_core() noexcept {
         }
     }
     
-    port_mux_->drive_twi_scl(desc_.index, scl_high ? PinLevel::high : PinLevel::low);
-    port_mux_->drive_twi_sda(desc_.index, sda_level, sda_enabled);
+    if (port_mux_) {
+        port_mux_->drive_twi_scl(desc_.index, scl_high ? PinLevel::high : PinLevel::low);
+        port_mux_->drive_twi_sda(desc_.index, sda_level, sda_enabled);
+    }
 
     if (cycle_counter_ >= bit_duration_) {
         cycle_counter_ = 0;

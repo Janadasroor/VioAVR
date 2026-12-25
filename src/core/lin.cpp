@@ -36,14 +36,14 @@ void LinUART::reset() noexcept {
     rx_current_byte_ = 0;
     rx_data_valid_ = false;
     int_pending_ = false;
-    if (tx_pin_address_)
+    if (tx_pin_address_ && pin_mux_)
         pin_mux_->release_pin_by_address(tx_pin_address_, tx_pin_bit_, PinOwner::uart);
 }
 
 void LinUART::tick(u64 elapsed_cycles) noexcept {
     if (power_reduction_enabled()) return;
     u64 baud = 9600;
-    if (linbtr_ > 0) baud = 16'000'000 / (linbtr_ & 0x7F);
+    if ((linbtr_ & 0x7FU) > 0U) baud = 16'000'000 / (linbtr_ & 0x7FU);
     u64 bit_duration = 16'000'000 / baud;
     if (bit_duration < 8) bit_duration = 8;
 
@@ -57,7 +57,7 @@ void LinUART::tick(u64 elapsed_cycles) noexcept {
             } else if (tx_bit_pos_ == 9) {
                 bit_val = true;
             }
-            if (tx_pin_address_)
+            if (tx_pin_address_ && pin_mux_)
                 pin_mux_->update_pin_by_address(tx_pin_address_, tx_pin_bit_,
                     PinOwner::uart, true, !bit_val);
             tx_bit_pos_++;

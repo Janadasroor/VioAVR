@@ -119,6 +119,7 @@ void EventSystem::write(u16 address, u8 value) noexcept {
     } else if (desc_.sync_channels_address != 0 && address >= desc_.sync_channels_address &&
                address < desc_.sync_channels_address + desc_.sync_channel_count) {
         sync_channels_[address - desc_.sync_channels_address] = value;
+        rebuild_cache();
     } else if (address >= desc_.users_address && address < desc_.users_address + desc_.user_count) {
         users_[address - desc_.users_address] = value;
         Logger::debug("EVSYS: User set to channel " + std::to_string(value));
@@ -126,6 +127,7 @@ void EventSystem::write(u16 address, u8 value) noexcept {
     } else if (desc_.sync_users_address != 0 && address >= desc_.sync_users_address &&
                address < desc_.sync_users_address + desc_.sync_user_count) {
         sync_users_[address - desc_.sync_users_address] = value;
+        rebuild_cache();
     }
 }
 
