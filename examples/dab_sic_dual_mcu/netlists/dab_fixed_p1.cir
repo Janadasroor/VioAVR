@@ -1,0 +1,94 @@
+* Phase 1 DAB (d=0.0306, Vc1=400V, 0-2ms) FIXED SiC + Active Miller Clamp
+.options method=gear maxord=2 reltol=2e-3 abstol=1e-5 vntol=1e-3 gmin=1e-9 rshunt=1e8 cshunt=5e-12
+
+.model D_gate_fast D(Is=1e-9 Rs=0.2 N=1.2 Cjo=10e-12 TT=1e-9)
+.model SW_MC sw(Vt=1.0 Vh=0.5 Ron=0.4 Roff=1e6)
+
+* Primary (60 V bus): Infineon IPT015N10N5 (100 V, 1.5 mOhm OptiMOS 5) - Datasheet-extracted VDMOS
+.model M_IPT015N10N5 vdmos(
++   Vto=3.0 Kp=180 Rd=0.8e-3 Rs=0.5e-3 Rg=0.5
++   Cgs=9.8e-9 Cgdmax=2.8e-9 Cgdmin=50e-12 A=0.5
++   Cjo=4.2e-9 M=0.5 VJ=0.8
++   Is=1e-10 N=1.05 Rb=1.5e-3 TT=65e-9 BV=100 IBV=1e-3
++   ksubthres=0.1)
+
+.subckt IPT015N10N5_ASYM d g s
+Rg_on  g gi 4.7
+Rg_off gi goff 1.5
+D_off  goff g D_gate_fast
+M1 d gi s M_IPT015N10N5
+.ends
+
+* Secondary & Inverter (400 V bus): Wolfspeed C3M0065090D (900 V, 65 mOhm SiC MOSFET) - Datasheet-extracted VDMOS
+* Active Miller clamp (S_mc) shorts gi -> g (-4 V rail) whenever gate drive is OFF (V(s,g) > 1 V)
+.model M_C3M0065090D vdmos(
++   Vto=2.8 Kp=14.5 Rd=45e-3 Rs=12e-3 Rg=2.5
++   Cgs=660e-12 Cgdmax=120e-12 Cgdmin=3.0e-12 A=0.5
++   Cjo=220e-12 M=0.5 VJ=1.2
++   Is=1e-12 N=1.9 Rb=35e-3 TT=15e-9 BV=900 IBV=1e-3
++   ksubthres=0.1)
+
+.subckt C3M0065090D_ASYM d g s
+Rg_on  g gi 10.0
+Rg_off gi goff 2.2
+D_off  goff g D_gate_fast
+S_mc   gi g s g SW_MC
+M1 d gi s M_C3M0065090D
+.ends
+
+
+Vdc vin_src 0 DC 60
+L2 vin_src vin_l 5e-6 ic=0
+R2 vin_l vp 0.01
+C2 vp 0 6000e-6 ic=60
+
+Vg0 l0 0 PULSE(0 1 0.000000000000e+00 1.5e-08 1.5e-08 2.448500000000e-05 5.000000000000e-05)
+Vg1 l1 0 PULSE(0 1 2.500000000000e-05 1.5e-08 1.5e-08 2.448500000000e-05 5.000000000000e-05)
+Vg2 l2 0 PULSE(0 1 2.500000000000e-05 1.5e-08 1.5e-08 2.448500000000e-05 5.000000000000e-05)
+Vg3 l3 0 PULSE(0 1 0.000000000000e+00 1.5e-08 1.5e-08 2.448500000000e-05 5.000000000000e-05)
+
+Bg0 g0 va V = -2 + 14 * v(l0)
+Bg1 g1 0  V = -2 + 14 * v(l1)
+Bg2 g2 vb V = -2 + 14 * v(l2)
+Bg3 g3 0  V = -2 + 14 * v(l3)
+
+X_fetd  vp g0 va IPT015N10N5_ASYM
+X_fetd1 va g1 0  IPT015N10N5_ASYM
+X_fetd2 vp g2 vb IPT015N10N5_ASYM
+X_fetd3 vb g3 0  IPT015N10N5_ASYM
+
+L1 va n_l1 1.2e-6 ic=0
+V_am2 n_l1 n_m2p 0
+Lp n_m2p n_r3 250e-6 ic=0
+R3 n_r3 vb 0.01
+
+Ls n_c3s vd 11.1111e-3 ic=0
+C3 vc n_c3r 2.2e-6 ic=0
+R_c3 n_c3r n_c3s 1e-3
+K_m2 Lp Ls 0.998760
+
+Vg4 l4 0 PULSE(0 1 1.530000000000e-06 1.5e-08 1.5e-08 2.448500000000e-05 5.000000000000e-05)
+Vg5 l5 0 PULSE(0 1 2.653000000000e-05 1.5e-08 1.5e-08 2.448500000000e-05 5.000000000000e-05)
+Vg6 l6 0 PULSE(0 1 2.653000000000e-05 1.5e-08 1.5e-08 2.448500000000e-05 5.000000000000e-05)
+Vg7 l7 0 PULSE(0 1 1.530000000000e-06 1.5e-08 1.5e-08 2.448500000000e-05 5.000000000000e-05)
+
+Bg4 g4 vc   V = -4 + 19 * v(l4)
+Bg5 g5 gnd2 V = -4 + 19 * v(l5)
+Bg6 g6 vd   V = -4 + 19 * v(l6)
+Bg7 g7 gnd2 V = -4 + 19 * v(l7)
+
+X_fetd4 vout g4 vc   C3M0065090D_ASYM
+X_fetd5 vc   g5 gnd2 C3M0065090D_ASYM
+X_fetd6 vout g6 vd   C3M0065090D_ASYM
+X_fetd7 vd   g7 gnd2 C3M0065090D_ASYM
+
+Rgnd gnd2 0 1e6
+C1 vout gnd2 4700e-6 ic=400
+Rload vout gnd2 40
+
+.control
+tran 50n 2m 0 50n uic
+wrdata ./dab_fixed_p1.dat v(va,vb) v(vc,vd) i(V_am2) v(vout,gnd2) v(vp) i(Vdc)
+quit
+.endc
+.end

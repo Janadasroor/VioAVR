@@ -1,0 +1,51 @@
+* Downstream Single-Phase Unipolar SPWM Inverter (from DAB_Discharge.plecs)
+* Fed from regulated 400 V DC-link bus (C1 = 4700 uF) — 2 full 50 Hz cycles (40 ms)
+* Exact PLECS parameters: FETD8..11 Ron=10m, L3=0.8mH, C4=10uF, R4||R7=13.2 ohm
+* Carrier: 20 kHz symmetric triangle [-1, +1] | Ref: 50 Hz sine, m = 0.813 (Constant5)
+
+.options method=trap reltol=2e-3 abstol=1e-5 vntol=1e-3 gmin=1e-9 rshunt=1e8 cshunt=1e-11
+
+* Regulated 400 V DC-link bus
+Vdc_link vbus 0 DC 400
+C1 vbus 0 4700e-6 ic=400
+
+* Switch & body diode models matching PLECS FETD8..FETD11 (Ron = 10 mOhm)
+.model SW_INV sw (vt=2.5 vh=0.2 ron=10e-3 roff=1e5)
+.model D_INV  d  (is=1e-6 n=1.0 rs=10e-3 cjo=200p)
+
+* Unipolar SPWM carrier (20 kHz symmetric triangle [-1, +1])
+Vtri tri 0 PULSE(-1 1 0 25u 25u 1n 50u)
+
+* Modulating sine reference (50 Hz, m = 0.813 from Constant5)
+B_ref  refp 0 V = 0.813 * sin(2 * 3.141592653589793 * 50 * time)
+B_refn refn 0 V = -v(refp)
+
+* Complementary gate signals (RelationalOperator4/5 + NOT LogicalOperator1/2)
+B_g8  g8  0 V = (v(refp) >= v(tri)) ? 5 : 0
+B_g9  g9  0 V = (v(refp) <  v(tri)) ? 5 : 0
+B_g10 g10 0 V = (v(refn) >= v(tri)) ? 5 : 0
+B_g11 g11 0 V = (v(refn) <  v(tri)) ? 5 : 0
+
+* Single-Phase H-Bridge (FETD8..FETD11)
+S_fetd8  vbus va g8  0 SW_INV
+D_fetd8  va vbus D_INV
+S_fetd9  va 0  g9  0 SW_INV
+D_fetd9  0  va D_INV
+S_fetd10 vbus vb g10 0 SW_INV
+D_fetd10 vb vbus D_INV
+S_fetd11 vb 0  g11 0 SW_INV
+D_fetd11 0  vb D_INV
+
+* LC Output Filter (L3 = 0.8 mH, C4 = 10 uF) + Parallel Load (R4 = 26.4 || R7 = 26.4 = 13.2 ohm)
+L3 va v_ac 0.8e-3 ic=0
+C4 v_ac vb 10e-6 ic=0
+R4 v_ac vb 26.4
+R7 v_ac vb 26.4
+
+* Output measurement is Vm4 = v(v_ac, vb)
+.control
+tran 500n 40m 0 500n uic
+wrdata ./dab_full_ac_viomatrixc.dat v(v_ac,vb) v(va,vb)
+quit
+.endc
+.end
