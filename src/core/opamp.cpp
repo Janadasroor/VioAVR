@@ -11,9 +11,9 @@ static double opamp_gain_from_resmux(u8 resmux) noexcept {
         case 1: return 8.0 / 7.0;   // WIP1: R1=14R, R2=2R
         case 2: return 4.0 / 3.0;   // WIP2: R1=12R, R2=4R
         case 3: return 2.0;         // WIP3: R1=8R,  R2=8R
-        case 4: return 4.0;         // WIP4: R1=4R,  R2=12R
-        case 5: return 8.0;         // WIP5: R1=2R,  R2=14R
-        case 6: return 16.0;        // WIP6: R1=1R,  R2=15R
+        case 4: return 8.0 / 3.0;   // WIP4: R1=6R,  R2=10R
+        case 5: return 4.0;         // WIP5: R1=4R,  R2=12R
+        case 6: return 8.0;         // WIP6: R1=2R,  R2=14R
         case 7: return 16.0;        // WIP7: R1=1R,  R2=15R (max tap)
         default: return 1.0;
     }

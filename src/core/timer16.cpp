@@ -685,7 +685,9 @@ void Timer16::update_interrupt_state() noexcept {
     if ((tifr_ & ic_mask) && (timsk_ & ic_mask)) pending = true;
     else if ((tifr_ & oa_mask) && (timsk_ & oa_mask)) pending = true;
     else if ((tifr_ & ob_mask) && (timsk_ & ob_mask)) pending = true;
-    else if ((tifr_ & oc_mask) && (timsk_ & oc_mask)) pending = true;
+    else if (desc_.etifr_address != 0U && desc_.etifr_ocfc_mask != 0U &&
+             (etifr_ & desc_.etifr_ocfc_mask) && (etimsk_ & desc_.etifr_ocfc_mask)) pending = true;
+    else if (desc_.etifr_address == 0U && (tifr_ & oc_mask) && (timsk_ & oc_mask)) pending = true;
     else if ((tifr_ & kOcf1d) && (timsk_ & kOcie1d) && desc_.compare_d_vector_index != 0) pending = true;
     else if ((tifr_ & ov_mask) && (timsk_ & ov_mask)) pending = true;
     set_interrupt_pending(pending);

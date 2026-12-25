@@ -24,14 +24,10 @@ Dma::Dma(const DmaDescriptor& desc) : desc_(desc) {
         add_if_valid(c.ctrla_address);
         add_if_valid(c.ctrlb_address);
         add_if_valid(c.addrctrl_address);
-        add_if_valid(c.srcaddr_address);
-        add_if_valid(c.srcaddr_address + 1);
-        add_if_valid(c.dstaddr_address);
-        add_if_valid(c.dstaddr_address + 1);
-        add_if_valid(c.cnt_address);
-        add_if_valid(c.cnt_address + 1);
-        add_if_valid(c.descaddr_address);
-        add_if_valid(c.descaddr_address + 1);
+        if (c.srcaddr_address != 0U) { add_if_valid(c.srcaddr_address); add_if_valid(c.srcaddr_address + 1U); }
+        if (c.dstaddr_address != 0U) { add_if_valid(c.dstaddr_address); add_if_valid(c.dstaddr_address + 1U); }
+        if (c.cnt_address != 0U) { add_if_valid(c.cnt_address); add_if_valid(c.cnt_address + 1U); }
+        if (c.descaddr_address != 0U) { add_if_valid(c.descaddr_address); add_if_valid(c.descaddr_address + 1U); }
         add_if_valid(c.trigsrc_address);
         add_if_valid(c.intctrl_address);
         add_if_valid(c.intflags_address);

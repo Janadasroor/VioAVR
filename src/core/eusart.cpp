@@ -70,8 +70,8 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
     
     bool enabled = (eucsrb_ & desc_.eus_en_mask);
     if (!enabled) {
-        if (desc_.txd_pin_address) bus_->pin_mux()->release_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart);
-        if (desc_.rxd_pin_address) bus_->pin_mux()->release_pin_by_address(desc_.rxd_pin_address, desc_.rxd_pin_bit, PinOwner::uart);
+        if (desc_.txd_pin_address && bus_ && bus_->pin_mux()) bus_->pin_mux()->release_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart);
+        if (desc_.rxd_pin_address && bus_ && bus_->pin_mux()) bus_->pin_mux()->release_pin_by_address(desc_.rxd_pin_address, desc_.rxd_pin_bit, PinOwner::uart);
         tx_active_ = false;
         return;
     }
@@ -83,7 +83,7 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
 
     auto update_pin = [&]() {
         if (desc_.txd_pin_address && tx_active_) {
-            bus_->pin_mux()->claim_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart);
+            if (bus_ && bus_->pin_mux()) bus_->pin_mux()->claim_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart);
             
             bool current_bit_val;
             if (eucsrb_ & desc_.bodr_mask) { // BODR: MSB first
@@ -103,10 +103,10 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
                 output_level = current_bit_val;
             }
             
-            bus_->pin_mux()->update_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart, true, output_level);
+            if (bus_ && bus_->pin_mux()) bus_->pin_mux()->update_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart, true, output_level);
         } else if (desc_.txd_pin_address && !tx_active_) {
              // Idle level for UART/Manchester is usually HIGH
-             bus_->pin_mux()->update_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart, true, true);
+             if (bus_ && bus_->pin_mux()) bus_->pin_mux()->update_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart, true, true);
         }
     };
 
@@ -190,7 +190,7 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
 
     // --- RX Logic ---
     if (eucsrb_ & desc_.eus_en_mask) {
-        bool current_rx = bus_->pin_mux()->get_state_by_address(desc_.rxd_pin_address, desc_.rxd_pin_bit).drive_level;
+        bool current_rx = (bus_ && bus_->pin_mux()) ? bus_->pin_mux()->get_state_by_address(desc_.rxd_pin_address, desc_.rxd_pin_bit).drive_level : true;
         
         if (manchester) {
             // Manchester RX path
@@ -490,7 +490,7 @@ void Eusart::write(u16 address, u8 value) noexcept {
     } else if (address == desc_.eucsrb_address) {
         eucsrb_ = value;
         if ((eucsrb_ & desc_.eus_en_mask) && bus_ && bus_->pin_mux()) {
-            bus_->pin_mux()->claim_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart);
+            if (bus_ && bus_->pin_mux()) bus_->pin_mux()->claim_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart);
             bus_->pin_mux()->claim_pin_by_address(desc_.rxd_pin_address, desc_.rxd_pin_bit, PinOwner::uart);
         } else if (bus_ && bus_->pin_mux()) {
             bus_->pin_mux()->release_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart);

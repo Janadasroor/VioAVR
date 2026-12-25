@@ -334,7 +334,7 @@ void Tcd::run_counter(u64 cycles) noexcept {
         if (wgmode == WGMODE_ONERAMP) {
             counter_++;
             const u16 dly_cycles = ((dlyctrl_ & 0x03U) != 0U) ? static_cast<u16>(dlyval_) : 0U;
-            if (counter_ == static_cast<u16>(cmpaset_ + dly_cycles)) {
+            if (counter_ == static_cast<u16>((static_cast<u32>(cmpaset_) + dly_cycles) % period)) {
                 intflags_ |= INT_TRIGA;
                 update_interrupt_pending();
             }

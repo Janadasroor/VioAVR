@@ -502,8 +502,9 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
 
     for (u8 i = 0; i < device.eusart_count; ++i) {
         auto eusart = std::make_unique<Eusart>("EUSART", device.eusarts[i]);
-        if (uart0_) {
+        if (uart0_ && i == 0U) {
             eusart->set_shared_usart(uart0_);
+            uart0_->set_mode_partner(eusart.get());
         }
         bus_.attach_peripheral(*eusart);
         owned_peripherals_.push_back(std::move(eusart));

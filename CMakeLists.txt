@@ -133,8 +133,11 @@ endif()
 
 # Guard -march=native with VIOAVR_USE_NATIVE_ARCH (disable in CI for consistent caching)
 if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
-    if(VIOAVR_USE_NATIVE_ARCH AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang"))
-        add_compile_options(-O3 -march=native)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
+        add_compile_options(-O3)
+        if(VIOAVR_USE_NATIVE_ARCH)
+            add_compile_options(-march=native)
+        endif()
     endif()
 endif()
 

@@ -67,10 +67,11 @@ void XmegaAc::evaluate(u8 comp_index) noexcept {
         new_out = (vp > vn);
     }
 
+    const u8 state_bit = static_cast<u8>(0x10U << comp_index);
     if (new_out)
-        status_ |= (0x01U << comp_index);
+        status_ |= state_bit;
     else
-        status_ &= ~(0x01U << comp_index);
+        status_ &= static_cast<u8>(~state_bit);
 
     prev_comp_out_[comp_index] = new_out;
 
@@ -87,6 +88,7 @@ void XmegaAc::evaluate(u8 comp_index) noexcept {
 
     u8 intsel = (regs.ctrl >> 3) & 0x03U;
     if (trigger && intsel != 0) {
+        status_ |= static_cast<u8>(0x01U << comp_index);
         pending_int_ = true;
     }
 }

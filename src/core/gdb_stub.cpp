@@ -360,6 +360,7 @@ void GdbStub::handle_memory_write(const std::string& cmd) {
     // M<addr>,<len>:<data_hex>
     size_t comma = cmd.find(',');
     size_t colon = cmd.find(':');
+    if (comma == std::string::npos || colon == std::string::npos || colon <= comma + 1) { send_packet("E01"); return; }
     if (comma == std::string::npos || colon == std::string::npos) {
         send_packet("E01");
         return;
@@ -511,9 +512,17 @@ void GdbStub::handle_register_write_single(const std::string& cmd) {
 void GdbStub::handle_breakpoint_set(const std::string& cmd) {
     // Z0,addr,kind
     size_t comma1 = cmd.find(',');
+    if (comma1 == std::string::npos) { send_packet("E01"); return; }
     size_t comma2 = cmd.find(',', comma1 + 1);
-    uint32_t addr = std::stoul(cmd.substr(comma1 + 1, comma2 - comma1 - 1), nullptr, 16);
-    
+    if (comma2 == std::string::npos) { send_packet("E01"); return; }
+    uint32_t addr = 0;
+    try {
+        addr = static_cast<uint32_t>(std::stoul(cmd.substr(comma1 + 1, comma2 - comma1 - 1), nullptr, 16));
+    } catch (...) {
+        send_packet("E01");
+        return;
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
     breakpoints_.insert(addr);
     send_packet("OK");
@@ -522,9 +531,17 @@ void GdbStub::handle_breakpoint_set(const std::string& cmd) {
 void GdbStub::handle_breakpoint_remove(const std::string& cmd) {
     // z0,addr,kind
     size_t comma1 = cmd.find(',');
+    if (comma1 == std::string::npos) { send_packet("E01"); return; }
     size_t comma2 = cmd.find(',', comma1 + 1);
-    uint32_t addr = std::stoul(cmd.substr(comma1 + 1, comma2 - comma1 - 1), nullptr, 16);
-    
+    if (comma2 == std::string::npos) { send_packet("E01"); return; }
+    uint32_t addr = 0;
+    try {
+        addr = static_cast<uint32_t>(std::stoul(cmd.substr(comma1 + 1, comma2 - comma1 - 1), nullptr, 16));
+    } catch (...) {
+        send_packet("E01");
+        return;
+    }
+
     std::lock_guard<std::mutex> lock(mutex_);
     breakpoints_.erase(addr);
     send_packet("OK");
