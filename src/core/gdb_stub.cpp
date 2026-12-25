@@ -123,8 +123,10 @@ void GdbStub::client_loop() {
 }
 
 std::string GdbStub::receive_packet() {
-    char ch;
+    static constexpr size_t kMaxPacketSize = 65536U;
+    char ch = 0;
     std::string packet;
+    bool saw_start = false;
 
     // Wait for '$'
 #ifdef _WIN32
@@ -132,30 +134,39 @@ std::string GdbStub::receive_packet() {
 #else
     while (read(client_fd_, &ch, 1) == 1) {
 #endif
-        if (ch == '$') break;
+        if (ch == '$') { saw_start = true; break; }
         if (ch == 0x03) { // Ctrl-C
             cpu_.halt();
             send_packet("S05"); // Signal 5 = TRAP
         }
     }
+    if (!saw_start) return "";
 
-    // Read until '#'
+    // Read until '#' (bounded to prevent unbounded memory growth / DoS)
+    bool saw_end = false;
 #ifdef _WIN32
     while (recv(client_fd_, &ch, 1, 0) == 1) {
 #else
     while (read(client_fd_, &ch, 1) == 1) {
 #endif
-        if (ch == '#') break;
+        if (ch == '#') { saw_end = true; break; }
+        if (packet.size() >= kMaxPacketSize) return "";
         packet += ch;
     }
+    if (!saw_end) return "";
 
-    // Read checksum (2 bytes)
-    char sum[2];
+    // Read checksum (2 bytes, handling short reads)
+    char sum[2] = {0, 0};
+    size_t got = 0;
+    while (got < 2) {
 #ifdef _WIN32
-    if (recv(client_fd_, sum, 2, 0) != 2) return "";
+        const int n = recv(client_fd_, sum + got, static_cast<int>(2 - got), 0);
 #else
-    if (read(client_fd_, sum, 2) != 2) return "";
+        const ssize_t n = read(client_fd_, sum + got, 2 - got);
 #endif
+        if (n <= 0) return "";
+        got += static_cast<size_t>(n);
+    }
 
     auto hex_val = [](char c) -> int {
         if (c >= '0' && c <= '9') return c - '0';
