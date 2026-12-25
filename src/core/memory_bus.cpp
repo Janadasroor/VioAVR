@@ -269,13 +269,19 @@ void MemoryBus::tick_peripherals(u64 elapsed_cycles, u8 active_domains) noexcept
     cpu_cycles_ += elapsed_cycles;
     const u64 target = scheduler_.current_cycle() + elapsed_cycles;
 
-    for (auto* peripheral : active_ticking_peripherals_) {
-        const u64 start = peripheral->last_update_cycle_;
-        if (__builtin_expect(start < target, 1)) {
-            peripheral->last_update_cycle_ = target;
-            if (__builtin_expect(active_domains == 0xFFU, 1)) {
+    if (__builtin_expect(active_domains == 0xFFU, 1)) {
+        for (auto* peripheral : active_ticking_peripherals_) {
+            const u64 start = peripheral->last_update_cycle_;
+            if (__builtin_expect(start < target, 1)) {
+                peripheral->last_update_cycle_ = target;
                 peripheral->tick(target - start);
-            } else {
+            }
+        }
+    } else {
+        for (auto* peripheral : active_ticking_peripherals_) {
+            const u64 start = peripheral->last_update_cycle_;
+            if (__builtin_expect(start < target, 1)) {
+                peripheral->last_update_cycle_ = target;
                 const u8 domain_bit = static_cast<u8>(peripheral->clock_domain());
                 if (domain_bit == 0U || (active_domains & domain_bit) != 0U) {
                     peripheral->tick(target - start);
