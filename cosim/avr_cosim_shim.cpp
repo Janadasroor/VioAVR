@@ -9,14 +9,15 @@
  *     state reflects the PORT register (pull-up config), strength is high-Z
  *     so external drivers and pull-ups define the bus voltage freely.
  *
- * Netlist port vector size = NUM_CHIPS * 32.
- *   Single-chip: 32 d_in + 32 d_out (sim_args=["mcu"] or ["mcu","hex"])
- *   Dual-chip:   64 d_in + 64 d_out (sim_args=["m1","h1","m2","h2"])
- *   N-chip:     N*32 d_in + N*32 d_out (sim_args=["m1","h1",...,"mN","hN"])
- *
- * Pin mapping per chip (local ID 0-31):
- *   PORTA=0-7, PORTB=8-15, PORTC=16-23, PORTD=24-31
- * Global pin ID = chip_index * 32 + local_id.
+ * Netlist port vector size = sum(chip.pin_count) across all chips.
+ *   Classic <=4-port MCUs (e.g. ATmega328P): 32 pins/chip (backward compatible)
+ *     Single-chip: 32 d_in + 32 d_out (PORTA=0-7, PORTB=8-15, PORTC=16-23, PORTD=24-31)
+ *     Dual-chip:   64 d_in + 64 d_out (sim_args=["m1","h1","m2","h2"])
+ *   High-pin-count MCUs (e.g. ATxmega128A1U with ports beyond PORTD):
+ *     Sequential 8-bit port mapping from DeviceCatalog (up to 16 ports / 128 pins/chip),
+ *     e.g. ATxmega128A1U = 11 ports / 88 pins (PORTA=0-7 ... PORTR=80-87).
+ *   Optional sim_arg `pins=<N>` overrides pin count per chip (32..128, rounded up to /8).
+ * Global pin ID = chip.pin_base + local_id.
  *
  * XSPICE initialises all digital outputs to {ZERO, STRONG} at time 0.
  * We match this in prev_out so the first pin-change callback always
@@ -29,6 +30,7 @@ extern "C" {
 }
 #include "avr_cosim_abi.h"
 #include "vioavr/core/viospice_c.h"
+#include "vioavr/core/device_catalog.hpp"
 
 #include <stdlib.h>
 #include <stdio.h>
@@ -40,20 +42,43 @@ extern "C" {
 #include <termios.h>
 #endif
 
-#define MAX_CHIPS            8
-#define MAX_REGISTERED_CHIPS 64
-#define PINS_PER_CHIP        32
-#define MAX_PINS             (MAX_CHIPS * PINS_PER_CHIP)
-#define MAX_TIMED_INJECTS    16
+#define MAX_CHIPS             8
+#define MAX_REGISTERED_CHIPS  64
+#define DEFAULT_PINS_PER_CHIP 32
+#define MAX_PORTS_PER_CHIP    16
+#define MAX_PINS_PER_CHIP     (MAX_PORTS_PER_CHIP * 8)
+#define MAX_PINS              (MAX_CHIPS * MAX_PINS_PER_CHIP)
+#define MAX_TIMED_INJECTS     16
 
-static const char* PORT_NAMES[4] = {"PORTA", "PORTB", "PORTC", "PORTD"};
+static const char* LEGACY_PORT_NAMES[4] = {"PORTA", "PORTB", "PORTC", "PORTD"};
+
+static bool is_legacy_port_name(const char* name)
+{
+    if (!name) return false;
+    for (int i = 0; i < 4; i++) {
+        if (strcmp(name, LEGACY_PORT_NAMES[i]) == 0) return true;
+    }
+    return false;
+}
+
+static int normalize_pins_override(int raw_pins)
+{
+    if (raw_pins <= 0) return 0;
+    if (raw_pins < DEFAULT_PINS_PER_CHIP) return DEFAULT_PINS_PER_CHIP;
+    if (raw_pins > MAX_PINS_PER_CHIP) return MAX_PINS_PER_CHIP;
+    return ((raw_pins + 7) / 8) * 8;
+}
 
 struct ChipState {
     VioSpiceHandle avr;
     double         last_vtime;
     double         accumulated_time;
-    Digital_t      prev_out[PINS_PER_CHIP];
-    unsigned char  prev_is_output[PINS_PER_CHIP];
+    int            pin_base;
+    int            pin_count;
+    int            port_count;
+    char           port_names[MAX_PORTS_PER_CHIP][16];
+    Digital_t      prev_out[MAX_PINS_PER_CHIP];
+    unsigned char  prev_is_output[MAX_PINS_PER_CHIP];
 };
 
 /* Converts a hex nibble char to its value (0-15). Returns -1 on error. */
@@ -84,6 +109,7 @@ struct MultiCosimInst {
     struct ChipState chips[MAX_CHIPS];
     int              registry_slots[MAX_CHIPS];
     int              num_chips;
+    int              total_pins;
     /* Timed HC-05 data injections (from inject_at= sim_args) */
     double   inject_vtime[MAX_TIMED_INJECTS];
     uint8_t  inject_data[MAX_TIMED_INJECTS][256];
@@ -163,11 +189,12 @@ static void shim_step(struct co_info* info)
     if (!multi->pins_initialized) {
         multi->pins_initialized = 1;
         for (int c = 0; c < multi->num_chips; c++) {
-            int base = c * PINS_PER_CHIP;
-            for (int i = 0; i < PINS_PER_CHIP; i++) {
+            struct ChipState* chip = &multi->chips[c];
+            int base = chip->pin_base;
+            for (int i = 0; i < chip->pin_count; i++) {
                 Digital_t hiz = {ZERO, HI_IMPEDANCE};
-                multi->chips[c].prev_out[i] = hiz;
-                multi->chips[c].prev_is_output[i] = 0;
+                chip->prev_out[i] = hiz;
+                chip->prev_is_output[i] = 0;
                 (*info->out_fn)(info, (unsigned int)(base + i), &hiz);
             }
         }
@@ -216,12 +243,12 @@ static void shim_step(struct co_info* info)
                     }
                 }
 
-                int base_id = c * PINS_PER_CHIP;
-                VioAvrPinChange changes[PINS_PER_CHIP * 2];
-                int n = vioavr_consume_pin_changes(chip->avr, changes, PINS_PER_CHIP * 2);
+                int base_id = chip->pin_base;
+                VioAvrPinChange changes[MAX_PINS_PER_CHIP * 2];
+                int n = vioavr_consume_pin_changes(chip->avr, changes, MAX_PINS_PER_CHIP * 2);
                 for (int i = 0; i < n; i++) {
                     unsigned int id = changes[i].external_id;
-                    if (id >= (unsigned int)PINS_PER_CHIP) continue;
+                    if (id >= (unsigned int)chip->pin_count) continue;
 
                     Digital_t val;
                     bool was_output = chip->prev_is_output[id];
@@ -269,12 +296,16 @@ static void shim_input(struct co_info* info, unsigned int bit, Digital_t* value)
                            ? VIOAVR_LEVEL_HIGH
                            : VIOAVR_LEVEL_LOW;
 
-    int total_pins = multi->num_chips * PINS_PER_CHIP;
-    if (bit >= (unsigned int)total_pins) return;
+    if (bit >= (unsigned int)multi->total_pins) return;
 
-    int chip_idx = (int)bit / PINS_PER_CHIP;
-    int local_id = (int)bit % PINS_PER_CHIP;
-    vioavr_set_external_pin(multi->chips[chip_idx].avr, (unsigned int)local_id, level);
+    for (int c = 0; c < multi->num_chips; c++) {
+        struct ChipState* chip = &multi->chips[c];
+        if ((int)bit >= chip->pin_base && (int)bit < chip->pin_base + chip->pin_count) {
+            unsigned int local_id = bit - (unsigned int)chip->pin_base;
+            vioavr_set_external_pin(chip->avr, local_id, level);
+            return;
+        }
+    }
 }
 
 static void shim_cleanup(struct co_info* info)
@@ -322,6 +353,7 @@ struct SimConfig {
     double      adc_voltage;
     double      frequency;
     double      min_step;
+    int         pins_override;
     int         num_chips;
     const char* data_hex;  /* hex-encoded Bluetooth data to inject, or NULL */
     const char* pty_path;  /* PTY device path for live injection, or NULL */
@@ -345,6 +377,7 @@ static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
     cfg->adc_voltage = -1.0;
     cfg->frequency = 16000000.0;
     cfg->min_step = 1.0e-6;
+    cfg->pins_override = 0;
     cfg->num_chips = 0;
     cfg->data_hex = NULL;
     cfg->pty_path = NULL;
@@ -378,6 +411,7 @@ static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
             if (strncmp(a, "pty_", 4) == 0) { flags++; continue; }
             if (strncmp(a, "freq=", 5) == 0) { flags++; continue; }
             if (strncmp(a, "step=", 5) == 0) { flags++; continue; }
+            if (strncmp(a, "pins=", 5) == 0) { flags++; continue; }
             break;
         }
         int possible = (argc - flags) / 2;
@@ -414,6 +448,9 @@ static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
                     } else if (strncmp(a, "step=", 5) == 0) {
                         double st = atof(a + 5);
                         if (st >= 1.0e-9 && st <= 1.0e-2) cfg->min_step = st;
+                    } else if (strncmp(a, "pins=", 5) == 0) {
+                        int pv = atoi(a + 5);
+                        if (pv > 0) cfg->pins_override = normalize_pins_override(pv);
                     } else {
                         double v = atof(a);
                         if (v >= 0.0 && v <= 5.0) cfg->adc_voltage = v;
@@ -466,16 +503,74 @@ static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
 }
 
 static int setup_chip(struct ChipState* chip, const char* mcu,
-                      const char* hex, bool jit, int chip_index)
+                      const char* hex, bool jit, int chip_index, int pins_override)
 {
+    (void)chip_index;
     chip->avr = vioavr_create(mcu);
     if (!chip->avr) return 0;
 
     vioavr_enable_jit(chip->avr, jit);
 
-    for (int p = 0; p < 4; p++)
-        for (int b = 0; b < 8; b++)
-            vioavr_add_pin_mapping(chip->avr, PORT_NAMES[p], b, p * 8 + b);
+    const vioavr::core::DeviceDescriptor* desc = vioavr::core::DeviceCatalog::find(mcu);
+    bool use_legacy_map = true;
+    if (desc && desc->port_count > 0) {
+        for (uint8_t p = 0; p < desc->port_count && p < MAX_PORTS_PER_CHIP; p++) {
+            std::string_view pname = desc->ports[p].name;
+            if (pname.empty()) continue;
+            char buf[16];
+            size_t len = pname.size();
+            if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+            memcpy(buf, pname.data(), len);
+            buf[len] = '\0';
+            if (!is_legacy_port_name(buf)) {
+                use_legacy_map = false;
+                break;
+            }
+        }
+    }
+
+    chip->port_count = 0;
+    if (use_legacy_map) {
+        chip->pin_count = (pins_override > 0) ? normalize_pins_override(pins_override)
+                                              : DEFAULT_PINS_PER_CHIP;
+        for (int p = 0; p < 4; p++) {
+            strncpy(chip->port_names[p], LEGACY_PORT_NAMES[p], sizeof(chip->port_names[p]) - 1);
+            chip->port_names[p][sizeof(chip->port_names[p]) - 1] = '\0';
+            chip->port_count++;
+            for (int b = 0; b < 8; b++) {
+                int local_id = p * 8 + b;
+                if (local_id < chip->pin_count)
+                    vioavr_add_pin_mapping(chip->avr, LEGACY_PORT_NAMES[p], b, local_id);
+            }
+        }
+    } else {
+        int mapped_ports = 0;
+        for (uint8_t p = 0; p < desc->port_count && mapped_ports < MAX_PORTS_PER_CHIP; p++) {
+            std::string_view pname = desc->ports[p].name;
+            if (pname.empty()) continue;
+            char buf[16];
+            size_t len = pname.size();
+            if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+            memcpy(buf, pname.data(), len);
+            buf[len] = '\0';
+            strncpy(chip->port_names[mapped_ports], buf, sizeof(chip->port_names[mapped_ports]) - 1);
+            chip->port_names[mapped_ports][sizeof(chip->port_names[mapped_ports]) - 1] = '\0';
+            mapped_ports++;
+        }
+        chip->port_count = mapped_ports;
+        int natural_pins = mapped_ports * 8;
+        if (natural_pins < DEFAULT_PINS_PER_CHIP) natural_pins = DEFAULT_PINS_PER_CHIP;
+        if (natural_pins > MAX_PINS_PER_CHIP) natural_pins = MAX_PINS_PER_CHIP;
+        chip->pin_count = (pins_override > 0) ? normalize_pins_override(pins_override)
+                                              : natural_pins;
+        for (int p = 0; p < chip->port_count; p++) {
+            for (int b = 0; b < 8; b++) {
+                int local_id = p * 8 + b;
+                if (local_id < chip->pin_count)
+                    vioavr_add_pin_mapping(chip->avr, chip->port_names[p], b, local_id);
+            }
+        }
+    }
 
     if (vioavr_load_hex(chip->avr, hex) != VIOAVR_OK) {
         vioavr_destroy(chip->avr);
@@ -490,8 +585,8 @@ static int setup_chip(struct ChipState* chip, const char* mcu,
 
     vioavr_reset(chip->avr);
 
-    VioAvrPinChange drain[64];
-    while (vioavr_consume_pin_changes(chip->avr, drain, 64) > 0) {}
+    VioAvrPinChange drain[MAX_PINS_PER_CHIP * 2];
+    while (vioavr_consume_pin_changes(chip->avr, drain, MAX_PINS_PER_CHIP * 2) > 0) {}
 
     return 1;
 }
@@ -519,12 +614,13 @@ VIOAVR_COSIM_EXPORT void Cosim_setup(struct co_info* info)
     if (!multi) return;
 
     multi->num_chips = 0;
+    multi->total_pins = 0;
     multi->min_step = cfg.min_step;
     for (int c = 0; c < MAX_CHIPS; c++) multi->registry_slots[c] = -1;
 
     for (int c = 0; c < n; c++) {
         if (!setup_chip(&multi->chips[c], cfg.mcu[c], cfg.hex[c],
-                        cfg.jit_enabled, c)) {
+                        cfg.jit_enabled, c, cfg.pins_override)) {
             for (int i = 0; i < c; i++) {
                 if (multi->chips[i].avr) vioavr_destroy(multi->chips[i].avr);
             }
@@ -649,7 +745,12 @@ VIOAVR_COSIM_EXPORT void Cosim_setup(struct co_info* info)
         }
     }
 
-    int total_pins = multi->num_chips * PINS_PER_CHIP;
+    int total_pins = 0;
+    for (int c = 0; c < multi->num_chips; c++) {
+        multi->chips[c].pin_base = total_pins;
+        total_pins += multi->chips[c].pin_count;
+    }
+    multi->total_pins = total_pins;
 
     info->handle      = multi;
     info->in_count    = (unsigned int)total_pins;
