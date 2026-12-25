@@ -20,6 +20,8 @@
 
 namespace vioavr::core {
 
+static constexpr bool is_avr8l_unsupported_opcode(const u16 op) noexcept;
+
 AvrCpu::AvrCpu(MemoryBus& bus) noexcept 
     : bus_(&bus), 
       control_regs_(std::make_unique<CpuControl>(*this, bus.device())),
@@ -596,7 +598,18 @@ void AvrCpu::run(const u64 cycle_budget)
         case 36: case 37: case 38: case 39:
         case 40: case 41: case 42: case 43:
         case 44: case 45: case 46: case 47: // 0x8000-0xBFFF: LDD, STD, IN, OUT
-            if (is_avr8l && (opcode & 0xF000U) == 0xA000U) { // AVR8L 1-word LDS/STS
+            if (is_avr8l && is_avr8l_unsupported_opcode(opcode)) {
+                pc += 1U;
+                advance_cycles(1U, cached_domains);
+                cached_domains = active_clock_domains();
+                continue;
+            }
+            if (is_avr8l && is_avr8l_unsupported_opcode(opcode)) {
+            program_counter_ = pc + 1U;
+            advance_cycles(1U, active_clock_domains());
+            return;
+        }
+        if (is_avr8l && (opcode & 0xF000U) == 0xA000U) { // AVR8L 1-word LDS/STS
                 if (pending_cycles > 0) {
                     advance_cycles(pending_cycles);
                     pending_cycles = 0;
@@ -2042,7 +2055,7 @@ static constexpr bool is_avr8l_unsupported_opcode(const u16 op) noexcept
     if ((op & 0xFF00U) == 0x0100U) return true; // MOVW
     if ((op & 0xD000U) == 0x8000U && (op & 0x2C07U) != 0U) return true; // LDD/STD q!=0
     if ((op & 0xFE0CU) == 0x9204U) return true; // XCH/LAS/LAC/LAT
-    if ((op & 0xFC0FU) == 0x9000U) return true; // 2-word LDS/STS (AVR8L uses 16-bit 0xA000..0xAFFF)
+    if ((op & 0xFE0FU) == 0x9000U || (op & 0xFE0FU) == 0x9200U) return true; // 2-word LDS/STS (valid 16-bit 0xA000..0xAFFF allowed)
     return false;
 }
 
@@ -3355,7 +3368,9 @@ void AvrCpu::execute_spm(const DecodedInstruction& instruction)
         const u16 new_z = static_cast<u16>(old_z + 2U);
         write_register_pair(30U, new_z);
         if (new_z < old_z && bus_->device().flash_words > 65536U) {
-            ++rampz_;
+            const u32 flash_bytes = bus_->device().flash_words * 2U;
+            const u32 max_rampz = (flash_bytes > 0x10000U) ? ((flash_bytes - 1U) >> 16U) : 0U;
+            rampz_ = (static_cast<u32>(rampz_) + 1U > max_rampz) ? 0U : static_cast<u8>(rampz_ + 1U);
         }
     }
 

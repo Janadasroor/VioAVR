@@ -100,15 +100,14 @@ void XmegaAc::update_window() noexcept {
     bool ac1_out = prev_comp_out_[1];
     u8 wstate = (ac1_out ? 2U : 0U) | (ac0_out ? 1U : 0U);
 
-    if (wstate >= 2)
-        status_ |= 0x10U;
-    else
-        status_ &= ~0x10U;
-
-    if (wstate == 0)
-        status_ |= 0x20U;
-    else
-        status_ &= ~0x20U;
+    // ATxmega AU Manual §29.8.6: WSTATE[1:0] lives in bits 7:6 (0xC0),
+    // separate from AC0STATE (0x10) and AC1STATE (0x20).
+    status_ &= static_cast<u8>(~0xC0U);
+    if (wstate == 0U)
+        status_ |= 0x80U; // BELOW
+    else if (wstate == 1U)
+        status_ |= 0x40U; // INSIDE
+    // wstate >= 2: ABOVE (0x00U)
 
     if (wstate == prev_wstate_) return;
     prev_wstate_ = wstate;
@@ -124,6 +123,7 @@ void XmegaAc::update_window() noexcept {
     }
 
     if (trigger) {
+        status_ |= 0x04U; // WIF
         pending_int_ = true;
     }
 }

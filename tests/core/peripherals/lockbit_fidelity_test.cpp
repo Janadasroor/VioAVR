@@ -34,9 +34,8 @@ TEST_CASE("Lockbit Fidelity: Section Protection (Classic Mega)")
     }
 
     SUBCASE("LPM from Boot to App (Blocked by BLB0)") {
-        // Set BLB0 Mode 2 (0x04 cleared)
-        // lb: x x BLB12 BLB11 BLB02 BLB01 LB2 LB1
-        // Mode 2 for BLB0: 0x04 cleared. 0x3B
+        // Set BLB0 Mode 3/4 (BLB02 / 0x08 cleared) to block LPM Boot->App
+        // lb: x x BLB12 BLB11 BLB02 BLB01 LB2 LB1 -> 0x37
         bus.set_lockbit(0x37); // BLB02 (0x08) cleared blocks LPM Boot->App 
         
         // Code at 0x7000 (Boot section)

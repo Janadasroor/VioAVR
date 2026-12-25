@@ -178,18 +178,18 @@ TEST_CASE("XMEGA AC — Window mode") {
     bank.set_voltage(1, 2.0);
     ac.write(d.winctrl_address, 0x01U); // WINEN
     ac.tick(1);
-    // WSTATE=00, WSTATE1(below)=1, WSTATE0(above)=0
-    CHECK((ac.read(d.status_address) & 0x30U) == 0x20U);
+    // ATxmega AU Manual §29.8.6: WSTATE[1:0] in bits 7:6 (0x80=BELOW, 0x40=INSIDE, 0x00=ABOVE)
+    CHECK((ac.read(d.status_address) & 0xC0U) == 0x80U);
 
     // Signal = 4V → inside window (AC0=1, AC1=0)
     bank.set_voltage(0, 4.0);
     bank.set_voltage(1, 4.0);
     ac.tick(1);
-    CHECK((ac.read(d.status_address) & 0x30U) == 0x00U);
+    CHECK((ac.read(d.status_address) & 0xC0U) == 0x40U);
 
     // Signal = 6V → above window (both: 1)
     bank.set_voltage(0, 6.0);
     bank.set_voltage(1, 6.0);
     ac.tick(1);
-    CHECK((ac.read(d.status_address) & 0x30U) == 0x10U);
+    CHECK((ac.read(d.status_address) & 0xC0U) == 0x00U);
 }
