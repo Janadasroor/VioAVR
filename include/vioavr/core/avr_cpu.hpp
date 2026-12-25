@@ -276,14 +276,14 @@ private:
     [[nodiscard]] constexpr bool flag(SregFlag flag_bit) const noexcept
     {
         switch (flag_bit) {
-            case SregFlag::carry: return flag_c_;
-            case SregFlag::zero: return flag_z_;
-            case SregFlag::negative: return flag_n_;
-            case SregFlag::overflow: return flag_v_;
-            case SregFlag::sign: return flag_s_;
-            case SregFlag::halfCarry: return flag_h_;
-            case SregFlag::transfer: return flag_t_;
-            case SregFlag::interrupt: return flag_i_;
+            case SregFlag::carry: return sreg_bit(kSregC);
+            case SregFlag::zero: return sreg_bit(kSregZ);
+            case SregFlag::negative: return sreg_bit(kSregN);
+            case SregFlag::overflow: return sreg_bit(kSregV);
+            case SregFlag::sign: return sreg_bit(kSregS);
+            case SregFlag::halfCarry: return sreg_bit(kSregH);
+            case SregFlag::transfer: return sreg_bit(kSregT);
+            case SregFlag::interrupt: return sreg_bit(kSregI);
             default: return false;
         }
     }
@@ -438,22 +438,20 @@ private:
     std::array<u8, kRegisterFileSize> gpr_ {};
     u32 program_counter_ {};
     u16 stack_pointer_ {};
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wpedantic"
-    union {
-        u8 sreg_ {};
-        struct {
-            bool flag_c_ : 1;
-            bool flag_z_ : 1;
-            bool flag_n_ : 1;
-            bool flag_v_ : 1;
-            bool flag_s_ : 1;
-            bool flag_h_ : 1;
-            bool flag_t_ : 1;
-            bool flag_i_ : 1;
-        };
-    };
-#pragma GCC diagnostic pop
+    u8 sreg_ {};
+    static constexpr u8 kSregC = 0x01U;
+    static constexpr u8 kSregZ = 0x02U;
+    static constexpr u8 kSregN = 0x04U;
+    static constexpr u8 kSregV = 0x08U;
+    static constexpr u8 kSregS = 0x10U;
+    static constexpr u8 kSregH = 0x20U;
+    static constexpr u8 kSregT = 0x40U;
+    static constexpr u8 kSregI = 0x80U;
+    [[nodiscard]] bool sreg_bit(u8 mask) const noexcept { return (sreg_ & mask) != 0U; }
+    void set_sreg_bit(u8 mask, bool value) noexcept {
+        if (value) sreg_ |= mask;
+        else sreg_ &= static_cast<u8>(~mask);
+    }
     u8 rampz_ {};
     u8 eind_ {};
     ClkCtrl* clk_ctrl_ {nullptr};
@@ -486,6 +484,9 @@ namespace vioavr::core {
 inline void AvrCpu::write_register(const u8 index, const u8 value) noexcept
 {
     if (index < kRegisterFileSize) {
+        if (bus_ != nullptr && bus_->device().is_avr8l && index < 16U) {
+            return; // Atmel-0856L: AVR8L implements only r16..r31
+        }
         gpr_[index] = value;
     }
 }
@@ -577,22 +578,22 @@ inline void AvrCpu::write_data_bus(const u16 address, const u8 value) noexcept
 inline void AvrCpu::set_flag(const SregFlag flag_bit, const bool value) noexcept
 {
     switch (flag_bit) {
-        case SregFlag::carry: flag_c_ = value; break;
-        case SregFlag::zero: flag_z_ = value; break;
-        case SregFlag::negative: flag_n_ = value; break;
-        case SregFlag::overflow: flag_v_ = value; break;
-        case SregFlag::sign: flag_s_ = value; break;
-        case SregFlag::halfCarry: flag_h_ = value; break;
-        case SregFlag::transfer: flag_t_ = value; break;
-        case SregFlag::interrupt: flag_i_ = value; break;
+        case SregFlag::carry: set_sreg_bit(kSregC, value); break;
+        case SregFlag::zero: set_sreg_bit(kSregZ, value); break;
+        case SregFlag::negative: set_sreg_bit(kSregN, value); break;
+        case SregFlag::overflow: set_sreg_bit(kSregV, value); break;
+        case SregFlag::sign: set_sreg_bit(kSregS, value); break;
+        case SregFlag::halfCarry: set_sreg_bit(kSregH, value); break;
+        case SregFlag::transfer: set_sreg_bit(kSregT, value); break;
+        case SregFlag::interrupt: set_sreg_bit(kSregI, value); break;
     }
 }
 
 inline void AvrCpu::write_sreg(const u8 value) noexcept
 {
-    const bool old_i = flag_i_;
+    const bool old_i = sreg_bit(kSregI);
     sreg_ = value;
-    if (flag_i_ && !old_i) {
+    if (sreg_bit(kSregI) && !old_i) {
         interrupt_delay_ = 1U;
     }
 
