@@ -22,8 +22,8 @@ namespace vioavr::core {
 
 static constexpr bool is_avr8l_unsupported_opcode(const u16 op) noexcept;
 
-AvrCpu::AvrCpu(MemoryBus& bus) noexcept 
-    : bus_(&bus), 
+AvrCpu::AvrCpu(MemoryBus& bus) noexcept
+    : bus_(&bus),
       control_regs_(std::make_unique<CpuControl>(*this, bus.device())),
       register_file_(std::make_unique<RegisterFile>(*this, bus.device().register_file_range))
 #ifdef VIOAVR_HAVE_JIT
@@ -178,7 +178,7 @@ void AvrCpu::run(const u64 cycle_budget)
         state_ = CpuState::running;
     }
     const u64 cycle_target = cycles_ + cycle_budget;
-    
+
     // Fast loop: only check interrupts/peripherals if mask is non-zero
     const u16* flash = bus_->flash_ptr();
     const size_t loaded_words = bus_->loaded_program_words();
@@ -336,7 +336,7 @@ void AvrCpu::run(const u64 cycle_budget)
 
         u32 pc = program_counter_;
         const u16 opcode = flash[pc];
-        
+
         // Trace hook / GDB breakpoint support: fall through to slow path when active
         bool slow_path_needed = false;
         if (__builtin_expect(trace_hook_ != nullptr, 0)) {
@@ -889,7 +889,7 @@ void AvrCpu::run(const u64 cycle_budget)
             slow_path_needed = true; break;
         }
         }
-        
+
         if (__builtin_expect(slow_path_needed, 0)) {
             program_counter_ = pc;
             if (handle_slow_path(opcode, pending_cycles, regs, flash, flash_size, bus_data, sram_begin, sram_end)) break;
@@ -970,7 +970,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
             switch (descriptor_index) {
             case 22: case 25: // SUB, CPI
                 {
-                    const u8 destination = (descriptor_index == 25) ? 
+                    const u8 destination = (descriptor_index == 25) ?
                         static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU)) :
                         decode_destination_register(opcode);
                     const u8 rhs = (descriptor_index == 25) ?
@@ -1027,8 +1027,8 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                         advance_cycles(pending_cycles);
                         pending_cycles = 0;
                     }
-                    const u8 reg = (descriptor_index == 43) ? 
-                        decode_destination_register(opcode) : 
+                    const u8 reg = (descriptor_index == 43) ?
+                        decode_destination_register(opcode) :
                         static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
                     const u16 addr = bus_->io_address(io_offset);
@@ -1241,7 +1241,7 @@ void AvrCpu::dispatch_instruction(const DecodedInstruction& instruction)
     }
 
     const auto& descriptor = instruction_table()[descriptor_index];
-    
+
     switch (descriptor_index) {
     case 0: execute_nop(instruction); break;
     case 1: execute_ldi(instruction); break;
@@ -1266,12 +1266,13 @@ void AvrCpu::run_duration(const double seconds)
         return;
     }
 
-    const double cycles_to_run = (seconds * static_cast<double>(cycles_per_second())) + cycle_accumulator_;
-    const u64 budget = static_cast<u64>(cycles_to_run);
-    cycle_accumulator_ = cycles_to_run - static_cast<double>(budget);
-
-    if (budget > 0U) {
+    cycle_accumulator_ += seconds * static_cast<double>(cycles_per_second());
+    if (cycle_accumulator_ >= 1.0) {
+        const u64 budget = static_cast<u64>(cycle_accumulator_);
+        const u64 cycles_before = cycles_;
         run(budget);
+        const u64 executed = cycles_ - cycles_before;
+        cycle_accumulator_ -= static_cast<double>(executed);
     }
 }
 
@@ -1398,7 +1399,7 @@ void AvrCpu::step()
             // Wake up latency (4-6 cycles depending on mode)
             const u32 latency = get_sleep_wake_latency();
             advance_cycles(latency);
-            
+
             state_ = CpuState::running;
             cpu_control().exit_sleep();
 
@@ -1430,7 +1431,7 @@ void AvrCpu::step()
     u8* bus_data = bus_->data_space().data();
     const u16* flash = bus_->flash_ptr();
     const size_t flash_size = bus_->flash_size_words();
-    
+
     if (__builtin_expect(trace_hook_ == nullptr, 1))
     switch (opcode >> 10) {
     case 0: // NOP
@@ -1829,18 +1830,18 @@ void AvrCpu::step()
     default:
         break;
     }
-    
+
     // Slow path: LUT-based dispatch for rare instructions
     {
         const u16 descriptor_index = fast_decode_table_[opcode];
         if (descriptor_index != 0xFFFFU) {
             const auto& descriptor = instruction_table()[descriptor_index];
-            
+
             DecodedInstruction instruction;
             instruction.opcode = opcode;
             instruction.word_address = program_counter_;
             instruction.words[0] = opcode;
-            
+
             if ((opcode & 0xFE0EU) == 0x940CU || (opcode & 0xFE0EU) == 0x940EU ||
                 (opcode & 0xFE0FU) == 0x9000U || (opcode & 0xFE0FU) == 0x9200U) {
                 instruction.word_size = 2U;
@@ -1848,12 +1849,12 @@ void AvrCpu::step()
             } else {
                 instruction.word_size = 1U;
             }
-            
+
             if (trace_hook_ != nullptr) {
                 std::string_view mnemonic = descriptor.mnemonic;
                 if (is_avr8l && (opcode & 0xF000U) == 0xA000U) {
                     mnemonic = (opcode & 0x0800U) == 0U ? "LDS" : "STS";
-                } else if (mnemonic == "AND" && 
+                } else if (mnemonic == "AND" &&
                     decode_destination_register(opcode) == decode_source_register(opcode)) {
                     mnemonic = "TST";
                 }
@@ -1862,7 +1863,7 @@ void AvrCpu::step()
                     return;
                 }
             }
-            
+
             if (is_avr8l && (opcode & 0xF000U) == 0xA000U) {
                 const u8 reg = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
                 const u8 k6  = static_cast<u8>((opcode >> 8U) & 0x01U);
@@ -2090,11 +2091,11 @@ void AvrCpu::decode_and_execute(const DecodedInstruction& instruction)
     const u16 descriptor_index = fast_decode_table_[instruction.opcode];
     if (descriptor_index != 0xFFFFU) {
         const auto& descriptor = instruction_table()[descriptor_index];
-        
+
         if (trace_hook_ != nullptr) {
             // Handle TST mnemonic for tracing
             std::string_view mnemonic = descriptor.mnemonic;
-            if (mnemonic == "AND" && 
+            if (mnemonic == "AND" &&
                 decode_destination_register(instruction.opcode) == decode_source_register(instruction.opcode)) {
                 mnemonic = "TST";
             }
@@ -2211,14 +2212,14 @@ u8 AvrCpu::active_clock_domains_slow() const noexcept
         switch (mode) {
         case SleepMode::idle:
             // All clocks active except CPU clock
-            domains |= static_cast<u8>(ClockDomain::io) | 
-                       static_cast<u8>(ClockDomain::adc) | 
+            domains |= static_cast<u8>(ClockDomain::io) |
+                       static_cast<u8>(ClockDomain::adc) |
                        static_cast<u8>(ClockDomain::async_timer);
             break;
         case SleepMode::adc_noise_reduction:
             // ADC, TWI, Timer2, Watchdog, and I/O can be active
-            domains |= static_cast<u8>(ClockDomain::adc) | 
-                       static_cast<u8>(ClockDomain::io) | 
+            domains |= static_cast<u8>(ClockDomain::adc) |
+                       static_cast<u8>(ClockDomain::io) |
                        static_cast<u8>(ClockDomain::async_timer);
             break;
         case SleepMode::power_down:
@@ -3332,7 +3333,7 @@ void AvrCpu::execute_spm(const DecodedInstruction& instruction)
 
     const u8 spmcsr = bus_->read_data(spmcsr_addr);
     const bool spmen = (spmcsr & 0x01U) != 0U;
-    
+
     if (!spmen || spm_lock_timeout_ == 0U) {
         Logger::debug("AvrCpu: SPM ignored. SPMEN=" + std::to_string(spmen) + " timeout=" + std::to_string(spm_lock_timeout_));
         advance_cycles(1U);
@@ -3359,7 +3360,7 @@ void AvrCpu::execute_spm(const DecodedInstruction& instruction)
 #ifdef VIOAVR_HAVE_JIT
     if (jit_) jit_->invalidate_all();
 #endif
-    
+
     // Clear all SPMCSR command bits [4:0] after execution (hardware behaviour per datasheet)
     write_data_bus(spmcsr_addr, static_cast<u8>(spmcsr & 0xE0U));
     spm_lock_timeout_ = 0U;
@@ -3861,7 +3862,7 @@ void AvrCpu::execute_break(const DecodedInstruction& instruction)
 void AvrCpu::execute_wdr(const DecodedInstruction& instruction)
 {
     (void)instruction;
-    
+
     if (watchdog_timer_ != nullptr) {
         watchdog_timer_->reset_watchdog();
     }
