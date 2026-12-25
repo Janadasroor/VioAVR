@@ -85,6 +85,7 @@ void Spi8x::tick(u64 elapsed_cycles) noexcept {
             if (transfer_cycles_elapsed_ >= transfer_duration_) {
                 transfer_in_progress_ = false;
                 intflags_ |= INTFLAGS_IF;
+                set_interrupt_pending((intflags_ & INTFLAGS_IF) && (intctrl_ & INTCTRL_IE));
                 
                 // Finalize Master pins
                 if (port_mux_ && (ctrla_ & CTRLA_MASTER)) {
@@ -120,6 +121,7 @@ u8 Spi8x::read(u16 address) noexcept {
     if (address == desc_.intflags_address) return intflags_;
     if (address == desc_.data_address) {
         intflags_ &= ~INTFLAGS_IF;
+        set_interrupt_pending((intflags_ & INTFLAGS_IF) && (intctrl_ & INTCTRL_IE));
         return data_;
     }
     return 0U;
@@ -159,6 +161,7 @@ void Spi8x::write(u16 address, u8 value) noexcept {
         tx_buffer_ = value;
         tx_buffer_full_ = true;
         intflags_ &= ~INTFLAGS_IF;
+        set_interrupt_pending((intflags_ & INTFLAGS_IF) && (intctrl_ & INTCTRL_IE));
 
         if (!transfer_in_progress_) {
             // Start immediately if idle

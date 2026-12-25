@@ -360,24 +360,37 @@ void GdbStub::handle_memory_write(const std::string& cmd) {
     // M<addr>,<len>:<data_hex>
     size_t comma = cmd.find(',');
     size_t colon = cmd.find(':');
-    if (comma == std::string::npos || colon == std::string::npos || colon <= comma + 1) { send_packet("E01"); return; }
-    if (comma == std::string::npos || colon == std::string::npos) {
+    if (comma == std::string::npos || colon == std::string::npos || comma <= 1 || colon <= comma + 1) {
         send_packet("E01");
         return;
     }
 
-    uint32_t addr = std::stoul(cmd.substr(1, comma - 1), nullptr, 16);
-    uint32_t len = std::stoul(cmd.substr(comma + 1, colon - comma - 1), nullptr, 16);
-    std::string hex_data = cmd.substr(colon + 1);
+    uint32_t addr = 0;
+    uint32_t len = 0;
+    try {
+        addr = static_cast<uint32_t>(std::stoul(cmd.substr(1, comma - 1), nullptr, 16));
+        len = static_cast<uint32_t>(std::stoul(cmd.substr(comma + 1, colon - comma - 1), nullptr, 16));
+    } catch (...) {
+        send_packet("E01");
+        return;
+    }
 
-    if (hex_data.length() < len * 2) {
+    std::string hex_data = cmd.substr(colon + 1);
+    if (static_cast<size_t>(len) > hex_data.length() / 2U) {
         send_packet("E01");
         return;
     }
 
     for (uint32_t i = 0; i < len; ++i) {
-        std::string byte_hex = hex_data.substr(i * 2, 2);
-        uint8_t val = static_cast<uint8_t>(std::stoul(byte_hex, nullptr, 16));
+        const size_t offset = static_cast<size_t>(i) * 2U;
+        std::string byte_hex = hex_data.substr(offset, 2);
+        uint8_t val = 0;
+        try {
+            val = static_cast<uint8_t>(std::stoul(byte_hex, nullptr, 16));
+        } catch (...) {
+            send_packet("E01");
+            return;
+        }
         uint32_t curr_addr = addr + i;
 
         if (curr_addr < 0x800000) {

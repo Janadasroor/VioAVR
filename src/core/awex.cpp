@@ -90,9 +90,10 @@ void Awex::set_wo_level(u8 channel, bool level) noexcept {
         wo_levels_ &= ~(1 << channel);
     }
 
-    if (dt_enabled_for_channel(channel) && dtboth_ > 0) {
+    const u8 dt_cycles = level ? (dths_ ? dths_ : dtboth_) : (dtls_ ? dtls_ : dtboth_);
+    if (dt_enabled_for_channel(channel) && dt_cycles > 0) {
         dt_pending_[channel] = true;
-        dt_counters_[channel] = dtboth_;
+        dt_counters_[channel] = dt_cycles;
     }
 
     drive_outputs();
@@ -114,8 +115,8 @@ bool Awex::get_dh_level(u8 ch) const noexcept {
 
 bool Awex::get_dl_level(u8 ch) const noexcept {
     if (dt_pending_[ch]) {
-        // During dead-time: DL = !new_WO (new WO already in wo_levels_)
-        return !((wo_levels_ >> ch) & 0x01);
+        // During dead-time, hold low-side output LOW until dt_counters_[ch] expires
+        return false;
     }
     return !get_dh_level(ch);
 }
