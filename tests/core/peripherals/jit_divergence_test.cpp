@@ -18,7 +18,6 @@ static std::string find_hex(const std::string& name) {
         "../../build/tests/" + name + ".hex",
         "../../tests/" + name + ".hex",
     };
-    bool diverged = false;
     for (auto& p : paths) {
         if (std::filesystem::exists(p)) return p;
     }
@@ -47,6 +46,7 @@ TEST_CASE("JIT divergence: integration_stress") {
 
     // Step through with run(65) chunks, synchronizing cycles after each
     // (JIT blocks may overshoot the cycle budget, skewing comparison)
+    bool diverged = false;
     for (int i = 0; i < 200; i++) {
         ref->cpu().run(65);
         jit->cpu().run(65);
