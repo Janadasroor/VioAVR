@@ -1245,6 +1245,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             JIT_CALL_2ARG(&jit_read_data, static_cast<int32_t>(data_addr));
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1u << bit_index));
             auto taken = buf.jnz_forward(); // JNZ if bit SET → skip taken
+            emit_set_pc(buf, pc + 1); // NOT TAKEN: advance PC past skip
             auto done = buf.jmp_forward();  // NOT TAKEN: jump over taken path
             buf.patch_jnz(taken);
             // TAKEN path
@@ -1274,6 +1275,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             JIT_CALL_2ARG(&jit_read_data, static_cast<int32_t>(data_addr));
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1u << bit_index));
             auto taken = buf.jz_forward();  // JZ if bit CLEAR → skip taken
+            emit_set_pc(buf, pc + 1); // NOT TAKEN: advance PC past skip
             auto done = buf.jmp_forward();  // NOT TAKEN: jump over taken path
             buf.patch_jz(taken);
             // TAKEN path
@@ -1408,6 +1410,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             buf.movzx_membase(Reg64::rax, Reg64::r14, rd);
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1 << bit));
             auto taken = buf.jz_forward();  // JZ if bit CLEAR → skip taken
+            emit_set_pc(buf, pc + 1); // NOT TAKEN: advance PC past skip
             auto done = buf.jmp_forward();  // NOT TAKEN: jump over taken path
             buf.patch_jz(taken);
             // TAKEN path
@@ -1433,6 +1436,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             buf.movzx_membase(Reg64::rax, Reg64::r14, rd);
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1 << bit));
             auto taken = buf.jnz_forward(); // JNZ if bit SET → skip taken
+            emit_set_pc(buf, pc + 1); // NOT TAKEN: advance PC past skip
             auto done = buf.jmp_forward();  // NOT TAKEN: jump over taken path
             buf.patch_jnz(taken);
             // TAKEN path

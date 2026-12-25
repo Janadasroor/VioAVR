@@ -766,7 +766,9 @@ void AvrCpu::run(const u64 cycle_budget)
                         regs[30] = static_cast<u8>(nz & 0xFFU);
                         regs[31] = static_cast<u8>((nz >> 8U) & 0xFFU);
                         if (nz < old_z && bus_->device().flash_words > 65536U) {
-                            ++rampz_;
+                            const u32 flash_bytes = bus_->device().flash_words * 2U;
+                            const u32 max_rampz = (flash_bytes > 0x10000U) ? ((flash_bytes - 1U) >> 16U) : 0U;
+                            rampz_ = (static_cast<u32>(rampz_) + 1U > max_rampz) ? 0U : static_cast<u8>(rampz_ + 1U);
                         }
                     }
                 }
@@ -2037,6 +2039,10 @@ static constexpr bool is_avr8l_unsupported_opcode(const u16 op) noexcept
     if (op == 0x95C8U || op == 0x95D8U || op == 0x95E8U || op == 0x95F8U) return true; // LPM/ELPM/SPM
     if ((op & 0xFE0CU) == 0x9004U) return true; // LPM/ELPM Rd,Z(+)
     if ((op & 0xFF0FU) == 0x940BU) return true; // DES
+    if ((op & 0xFF00U) == 0x0100U) return true; // MOVW
+    if ((op & 0xD000U) == 0x8000U && (op & 0x2C07U) != 0U) return true; // LDD/STD q!=0
+    if ((op & 0xFE0CU) == 0x9204U) return true; // XCH/LAS/LAC/LAT
+    if ((op & 0xFC0FU) == 0x9000U) return true; // 2-word LDS/STS (AVR8L uses 16-bit 0xA000..0xAFFF)
     return false;
 }
 
@@ -3295,7 +3301,7 @@ void AvrCpu::execute_elpm_z_postinc(const DecodedInstruction& instruction)
     if (old_z == 0xFFFFU) {
         const u32 flash_bytes = bus_->device().flash_words * 2U;
         const u32 max_rampz = (flash_bytes > 0x10000U) ? ((flash_bytes - 1U) >> 16U) : 0U;
-        rampz_ = static_cast<u8>((rampz_ + 1U) & max_rampz);
+        rampz_ = (static_cast<u32>(rampz_) + 1U > max_rampz) ? 0U : static_cast<u8>(rampz_ + 1U);
     }
     program_counter_ = instruction.word_address + 1U;
     advance_cycles(3U);

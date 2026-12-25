@@ -672,24 +672,30 @@ struct NvmCtrlDescriptor {
 // AVR-Dx: AVR{DA,DB,DD,DU,SD}*; AVR-Ex: AVR{EA,EB}*. Everything else keeps
 // the legacy megaAVR-0/tiny behavior.
 inline NvmFamily nvm_family_for_name(std::string_view name) noexcept {
-    // AVR-Dx/Ex names put the flash size first: AVR128DB32, AVR16EB32, ....
-    if (name.size() > 3 && name[0] == 'A' && name[1] == 'V' && name[2] == 'R') {
+    auto upper_ch = [](char c) noexcept -> char {
+        return (c >= 'a' && c <= 'z') ? static_cast<char>(c - ('a' - 'A')) : c;
+    };
+    auto starts_with_ci = [&](std::string_view sv, const char* prefix) noexcept -> bool {
+        for (std::size_t i = 0; prefix[i] != '\0'; ++i) {
+            if (i >= sv.size() || upper_ch(sv[i]) != upper_ch(prefix[i])) return false;
+        }
+        return true;
+    };
+    // AVR-Dx/Ex names put the flash size first: AVR128DB32, avr16eb32, ....
+    if (starts_with_ci(name, "AVR")) {
         std::string_view rest = name.substr(3);
         while (!rest.empty() && rest[0] >= '0' && rest[0] <= '9') {
             rest.remove_prefix(1);
         }
-        auto starts_with = [&](const char* p) {
-            return rest.size() >= 2 && rest[0] == p[0] && rest[1] == p[1];
-        };
-        if (starts_with("DA") || starts_with("DB") || starts_with("DD")
-            || starts_with("DU") || starts_with("SD")) {
+        if (starts_with_ci(rest, "DA") || starts_with_ci(rest, "DB") || starts_with_ci(rest, "DD")
+            || starts_with_ci(rest, "DU") || starts_with_ci(rest, "SD")) {
             return NvmFamily::Dx;
         }
-        if (starts_with("EA") || starts_with("EB") || starts_with("LA")) {
+        if (starts_with_ci(rest, "EA") || starts_with_ci(rest, "EB") || starts_with_ci(rest, "LA")) {
             return NvmFamily::Ex;
         }
     }
-    if (name.starts_with("ATXMEGA") || name.starts_with("atxmega")) {
+    if (starts_with_ci(name, "ATXMEGA")) {
         return NvmFamily::Xmega;
     }
     return NvmFamily::MegaTiny;
