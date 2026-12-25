@@ -143,10 +143,10 @@ void Spi8x::write(u16 address, u8 value) noexcept {
         }
     }
     else if (address == desc_.ctrlb_address) ctrlb_ = value;
-    else if (address == desc_.intctrl_address) { intctrl_ = value; update_interrupt_state(); }
+    else if (address == desc_.intctrl_address) { intctrl_ = value; set_interrupt_pending((intflags_ & INTFLAGS_IF) && (intctrl_ & INTCTRL_IE)); }
     else if (address == desc_.intflags_address) {
         intflags_ &= ~(value & (INTFLAGS_IF | INTFLAGS_WRCOL));
-        update_interrupt_state();
+        set_interrupt_pending((intflags_ & INTFLAGS_IF) && (intctrl_ & INTCTRL_IE));
     }
     else if (address == desc_.data_address) {
         if (!(ctrla_ & CTRLA_ENABLE)) return;
