@@ -1,0 +1,3 @@
+* Copy this file to .spiceinit in the working directory where you invoke VioMATRIXC/ngspice.
+* Point to the built viospice.cm XSPICE codemodel produced by VioAVR CMake build.
+codemodel ./build_cosim/viospice.cm

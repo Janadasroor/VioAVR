@@ -1,0 +1,205 @@
+* Full 12-Gate, 3-PID End-to-End Co-Simulation (Dual ATmega328P <-> VioMATRIXC OptiMOS 5 + SiC)
+* NO behavioral SPWM source: all 12 MOSFET gates driven by live VioAVR MCU pins via d_cosim
+* Chip 0 (mcu_dab, dab_fw.hex): Loops 1 & 2 (DC-link V & I PI) -> 8 DAB gates
+* Chip 1 (mcu_inv, inv_fw.hex): Loop 3 (AC RMS V PI -> m) + 20 kHz Timer1 SPWM -> 4 INV gates
+
+.options method=gear maxord=2 reltol=5e-3 abstol=1e-5 vntol=1e-3 gmin=1e-9 rshunt=1e8 cshunt=5e-12
+
+.model D_gate_fast D(Is=1e-9 Rs=0.2 N=1.2 Cjo=10e-12 TT=1e-9)
+.model SW_MC sw(Vt=1.5 Vh=1.0 Ron=4.0 Roff=1e6)
+
+* Primary (60 V bus): Infineon IPT015N10N5 (100 V, 1.5 mOhm OptiMOS 5) - Datasheet-extracted VDMOS
+.model M_IPT015N10N5 vdmos(
++   Vto=3.0 Kp=180 Rd=0.8e-3 Rs=0.5e-3 Rg=0.5
++   Cgs=9.8e-9 Cgdmax=2.8e-9 Cgdmin=50e-12 A=0.5
++   Cjo=4.2e-9 M=0.5 VJ=0.8
++   Is=1e-10 N=1.05 Rb=1.5e-3 TT=65e-9 BV=100 IBV=1e-3
++   ksubthres=0.1)
+
+.subckt IPT015N10N5_ASYM d g s
+Rg_on  g gi 4.7
+Rg_off gi goff 1.5
+D_off  goff g D_gate_fast
+M1 d gi s M_IPT015N10N5
+.ends
+
+* Secondary & Inverter (400 V bus): Wolfspeed C3M0065090D (900 V, 65 mOhm SiC MOSFET) - Datasheet-extracted VDMOS
+.model M_C3M0065090D vdmos(
++   Vto=2.8 Kp=14.5 Rd=45e-3 Rs=12e-3 Rg=2.5
++   Cgs=660e-12 Cgdmax=120e-12 Cgdmin=3.0e-12 A=0.5
++   Cjo=220e-12 M=0.5 VJ=1.2
++   Is=1e-12 N=1.9 Rb=35e-3 TT=15e-9 BV=900 IBV=1e-3
++   ksubthres=0.1)
+
+.subckt C3M0065090D_ASYM d g s
+Rg_on  g gi 10.0
+Rg_off gi goff 2.2
+D_off  goff g D_gate_fast
+S_mc   gi g s g SW_MC
+M1 d gi s M_C3M0065090D
+.ends
+
+* === Stage 1: Primary Input & H-Bridge (IPT015N10N5, -2/+12 V) ===
+Vdc vin_src 0 DC 60
+L2 vin_src vin_l 5e-6 ic=0
+R2 vin_l vp 0.01
+C2 vp 0 6000e-6 ic=60
+V_avr 5v 0 DC 5
+
+.model gate_dac dac_bridge(out_low=0 out_high=5 input_load=1p t_rise=50n t_fall=50n)
+* Chip 0 (mcu_dab) digital outputs
+A_d_g0 [pb0_dab] [l0] gate_dac
+A_d_g1 [pb1_dab] [l1] gate_dac
+A_d_g4 [pb2_dab] [l4] gate_dac
+A_d_g5 [pb3_dab] [l5] gate_dac
+A_d_hb [pb4_dab] [hb_dab_an] gate_dac
+
+* Chip 1 (mcu_inv) digital outputs
+A_i_a  [pb1_inv] [l_ia] gate_dac
+A_i_b  [pb2_inv] [l_ib] gate_dac
+A_i_hb [pb4_inv] [hb_inv_an] gate_dac
+
+R_pd0 l0 0 100k
+R_pd1 l1 0 100k
+R_pd4 l4 0 100k
+R_pd5 l5 0 100k
+R_pdh hb_dab_an 0 100k
+R_pia l_ia 0 100k
+R_pib l_ib 0 100k
+R_pih hb_inv_an 0 100k
+
+Bg0 g0 va V = -2.0 + (14.0/5.0) * v(l0)
+Bg1 g1 0  V = -2.0 + (14.0/5.0) * v(l1)
+Bg2 g2 vb V = -2.0 + (14.0/5.0) * v(l1)
+Bg3 g3 0  V = -2.0 + (14.0/5.0) * v(l0)
+
+X_fetd  vp g0 va IPT015N10N5_ASYM
+X_fetd1 va g1 0  IPT015N10N5_ASYM
+X_fetd2 vp g2 vb IPT015N10N5_ASYM
+X_fetd3 vb g3 0  IPT015N10N5_ASYM
+
+* Series tank & transformer
+L1 va n_l1 1.2e-6 ic=0
+V_am2 n_l1 n_m2p 0
+Lp n_m2p n_r3 250e-6 ic=0
+R3 n_r3 vb 0.01
+
+Ls n_c3s vd 11.1111e-3 ic=0
+C3 vc n_c3r 2.2e-6 ic=0
+R_c3 n_c3r n_c3s 1e-3
+K_m2 Lp Ls 0.998760
+
+* === Stage 2: Secondary H-Bridge (C3M0065090D SiC, -4/+15 V + Miller Clamp + UCC21520 Interlock) ===
+B_l4i l4i 0 V = 5 * (0.5 + 0.5*tanh(2*(v(l4)-2.5))) * (0.5 - 0.5*tanh(2*(v(l5)-2.5)))
+B_l5i l5i 0 V = 5 * (0.5 + 0.5*tanh(2*(v(l5)-2.5))) * (0.5 - 0.5*tanh(2*(v(l4)-2.5)))
+R_dt4 l4i l4d 1k
+C_dt4 l4d 0 250p
+R_dt5 l5i l5d 1k
+C_dt5 l5d 0 250p
+
+Bg4 g4 vc   V = -4.0 + (19.0/5.0) * v(l4i)*v(l4d)/5.0
+Bg5 g5 gnd2 V = -4.0 + (19.0/5.0) * v(l5i)*v(l5d)/5.0
+Bg6 g6 vd   V = -4.0 + (19.0/5.0) * v(l5i)*v(l5d)/5.0
+Bg7 g7 gnd2 V = -4.0 + (19.0/5.0) * v(l4i)*v(l4d)/5.0
+
+X_fetd4 vout g4 vc   C3M0065090D_ASYM
+X_fetd5 vc   g5 gnd2 C3M0065090D_ASYM
+X_fetd6 vout g6 vd   C3M0065090D_ASYM
+X_fetd7 vd   g7 gnd2 C3M0065090D_ASYM
+
+* Isolated 400 V DC-Link (no 40 ohm dummy load!)
+Rgnd gnd2 0 1e6
+C1 vout gnd2 4700e-6 ic=400
+
+* === Stage 3: MCU-Driven Unipolar SPWM Inverter (C3M0065090D SiC, -4/+15 V + Miller Clamp + Interlock) ===
+* Complementary dead-time gate drivers driven SOLELY by mcu_inv OC1A (l_ia) and OC1B (l_ib)
+B_i8r  i8r  0 V = 5 * (0.5 + 0.5*tanh(1.0*(v(l_ia)-2.5)))
+B_i9r  i9r  0 V = 5 * (0.5 - 0.5*tanh(1.0*(v(l_ia)-2.5)))
+B_i10r i10r 0 V = 5 * (0.5 + 0.5*tanh(1.0*(v(l_ib)-2.5)))
+B_i11r i11r 0 V = 5 * (0.5 - 0.5*tanh(1.0*(v(l_ib)-2.5)))
+
+R_dt8  i8r  i8d  500
+C_dt8  i8d  0    120p
+R_dt9  i9r  i9d  500
+C_dt9  i9d  0    120p
+R_dt10 i10r i10d 500
+C_dt10 i10d 0    120p
+R_dt11 i11r i11d 500
+C_dt11 i11d 0    120p
+
+Bg8  g8  va_ac V = -4.0 + (19.0/5.0) * v(i8r)*v(i8d)/5.0
+Bg9  g9  gnd2  V = -4.0 + (19.0/5.0) * v(i9r)*v(i9d)/5.0
+Bg10 g10 vb_ac V = -4.0 + (19.0/5.0) * v(i10r)*v(i10d)/5.0
+Bg11 g11 gnd2  V = -4.0 + (19.0/5.0) * v(i11r)*v(i11d)/5.0
+
+X_fetd8  vout  g8  va_ac C3M0065090D_ASYM
+X_fetd9  va_ac g9  gnd2  C3M0065090D_ASYM
+X_fetd10 vout  g10 vb_ac C3M0065090D_ASYM
+X_fetd11 vb_ac g11 gnd2  C3M0065090D_ASYM
+
+L3 va_ac v_ac 0.8e-3 ic=0
+C4 v_ac vb_ac 10e-6 ic=0
+R4 v_ac vb_ac 26.4
+R7 v_ac vb_ac 26.4
+
+* === ADC Feedback ===
+* Chip 0 (mcu_dab): ADC0 = v_out / 100, ADC1 = anti-aliased equiv. i_out / 20
+B_vsense vsense 0 V = (v(vout,gnd2) / 100.0) < 0 ? 0 : ((v(vout,gnd2) / 100.0) > 5 ? 5 : (v(vout,gnd2) / 100.0))
+B_is_raw is_raw 0 V = (v(vout,gnd2) / 40.0) / 20.0
+R_is_aaf is_raw isense 1k
+C_is_aaf isense 0 10n
+
+A_adc0 vsense dmy0 adc0_m
+.model adc0_m avr_adc_bridge(channel=0 chip=0)
+R_dmy0 dmy0 0 1k
+
+A_adc1 isense dmy1 adc1_m
+.model adc1_m avr_adc_bridge(channel=1 chip=0)
+R_dmy1 dmy1 0 1k
+
+A_vcc0 5v dmy_vcc0 vcc0_m
+.model vcc0_m avr_vcc_bridge(chip=0)
+R_dmy_vcc0 dmy_vcc0 0 1k
+
+* Chip 1 (mcu_inv): ADC0 = |V_m4| / 100 (smooth precision rectifier, 0..5 V -> 0..500 V)
+B_acabs acabs_raw 0 V = sqrt(v(v_ac,vb_ac)*v(v_ac,vb_ac) + 0.01) / 100.0
+B_acabs_cl acabs 0 V = 2.5 + 2.5 * tanh(0.4 * (v(acabs_raw) - 2.5))
+A_adc_inv acabs dmy_ai adc_inv_m
+.model adc_inv_m avr_adc_bridge(channel=0 chip=1)
+R_dmy_ai dmy_ai 0 1k
+
+A_vcc1 5v dmy_vcc1 vcc1_m
+.model vcc1_m avr_vcc_bridge(chip=1)
+R_dmy_vcc1 dmy_vcc1 0 1k
+
+* === Dual-ATmega328P d_cosim instance (64 d_in + 64 d_out) ===
+A_AVR
++ [0 0 0 0 0 0 0 0
++  pb0_dab pb1_dab pb2_dab pb3_dab pb4_dab 0 0 0
++  0 0 0 0 0 0 0 0
++  0 0 0 0 0 0 0 0
++  0 0 0 0 0 0 0 0
++  0 pb1_inv pb2_inv 0 pb4_inv 0 0 0
++  0 0 0 0 0 0 0 0
++  0 0 0 0 0 0 0 0]
++ [0 0 0 0 0 0 0 0
++  pb0_dab pb1_dab pb2_dab pb3_dab pb4_dab 0 0 0
++  0 0 0 0 0 0 0 0
++  0 0 0 0 0 0 0 0
++  0 0 0 0 0 0 0 0
++  0 pb1_inv pb2_inv 0 pb4_inv 0 0 0
++  0 0 0 0 0 0 0 0
++  0 0 0 0 0 0 0 0]
++ d_cosim_model
+
+.model d_cosim_model d_cosim(
++ simulation="./libavr_cosim.so"
++ sim_args=["atmega328p","../firmware/dab_fw.hex","atmega328p","../firmware/inv_fw.hex","0","freq=16000000","step=500e-9"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+.control
+tran 300n 20m 0 300n uic
+wrdata ./dab_all12gates_3pid.dat v(v_ac,vb_ac) v(vout,gnd2) i(V_am2) v(l0) v(l4) v(l_ia) v(l_ib) v(X_fetd.gi,va) v(X_fetd1.gi) v(X_fetd4.gi,vc) v(X_fetd5.gi,gnd2) v(X_fetd8.gi,va_ac) v(X_fetd9.gi,gnd2) v(hb_inv_an)
+quit
+.endc
+.end

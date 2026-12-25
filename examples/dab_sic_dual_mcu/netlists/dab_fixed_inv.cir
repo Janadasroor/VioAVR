@@ -1,0 +1,68 @@
+* Downstream SPWM Inverter (400V bus, 40ms) FIXED SiC + Active Miller Clamp
+.options method=gear maxord=2 reltol=1e-3 abstol=1e-5 vntol=1e-3 gmin=1e-9 rshunt=1e8 cshunt=5e-12
+
+.model D_gate_fast D(Is=1e-9 Rs=0.2 N=1.2 Cjo=10e-12 TT=1e-9)
+.model SW_MC sw(Vt=1.0 Vh=0.5 Ron=0.4 Roff=1e6)
+
+* Primary (60 V bus): Infineon IPT015N10N5 (100 V, 1.5 mOhm OptiMOS 5) - Datasheet-extracted VDMOS
+.model M_IPT015N10N5 vdmos(
++   Vto=3.0 Kp=180 Rd=0.8e-3 Rs=0.5e-3 Rg=0.5
++   Cgs=9.8e-9 Cgdmax=2.8e-9 Cgdmin=50e-12 A=0.5
++   Cjo=4.2e-9 M=0.5 VJ=0.8
++   Is=1e-10 N=1.05 Rb=1.5e-3 TT=65e-9 BV=100 IBV=1e-3
++   ksubthres=0.1)
+
+.subckt IPT015N10N5_ASYM d g s
+Rg_on  g gi 4.7
+Rg_off gi goff 1.5
+D_off  goff g D_gate_fast
+M1 d gi s M_IPT015N10N5
+.ends
+
+* Secondary & Inverter (400 V bus): Wolfspeed C3M0065090D (900 V, 65 mOhm SiC MOSFET) - Datasheet-extracted VDMOS
+* Active Miller clamp (S_mc) shorts gi -> g (-4 V rail) whenever gate drive is OFF (V(s,g) > 1 V)
+.model M_C3M0065090D vdmos(
++   Vto=2.8 Kp=14.5 Rd=45e-3 Rs=12e-3 Rg=2.5
++   Cgs=660e-12 Cgdmax=120e-12 Cgdmin=3.0e-12 A=0.5
++   Cjo=220e-12 M=0.5 VJ=1.2
++   Is=1e-12 N=1.9 Rb=35e-3 TT=15e-9 BV=900 IBV=1e-3
++   ksubthres=0.1)
+
+.subckt C3M0065090D_ASYM d g s
+Rg_on  g gi 10.0
+Rg_off gi goff 2.2
+D_off  goff g D_gate_fast
+S_mc   gi g s g SW_MC
+M1 d gi s M_C3M0065090D
+.ends
+
+
+Vdc_link vbus 0 DC 400
+C1 vbus 0 4700e-6 ic=400
+V_ibus_inv vbus vbus_br 0
+
+Vtri tri 0 PULSE(-1 1 0 25u 25u 1n 50u)
+B_ref  refp 0 V = 0.813 * sin(2 * 3.141592653589793 * 50 * time)
+B_refn refn 0 V = -v(refp)
+
+Bg8  g8  va V = (v(refp) > v(tri) + 0.016) ? 15 : -4
+Bg9  g9  0  V = (v(refp) < v(tri) - 0.016) ? 15 : -4
+Bg10 g10 vb V = (v(refn) > v(tri) + 0.016) ? 15 : -4
+Bg11 g11 0  V = (v(refn) < v(tri) - 0.016) ? 15 : -4
+
+X_fetd8  vbus_br g8  va C3M0065090D_ASYM
+X_fetd9  va      g9  0  C3M0065090D_ASYM
+X_fetd10 vbus_br g10 vb C3M0065090D_ASYM
+X_fetd11 vb      g11 0  C3M0065090D_ASYM
+
+L3 va v_ac 0.8e-3 ic=0
+C4 v_ac vb 10e-6 ic=0
+R4 v_ac vb 26.4
+R7 v_ac vb 26.4
+
+.control
+tran 100n 40m 0 100n uic
+wrdata ./dab_fixed_inv.dat v(v_ac,vb) i(V_ibus_inv)
+quit
+.endc
+.end
