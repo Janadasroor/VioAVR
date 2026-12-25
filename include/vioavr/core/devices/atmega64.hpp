@@ -137,7 +137,7 @@ inline constexpr DeviceDescriptor atmega64 {
         } }},
     .timer16_count = 2U,
     .timers16 = {{ {
-            .tcnt_address = 0x4CU, .ocra_address = 0x4AU, .ocrb_address = 0x48U, .ocrc_address = 0x78U, .icr_address = 0x46U, .tifr_address = 0x56U, .timsk_address = 0x57U, .tccra_address = 0x4FU, .tccrb_address = 0x4EU, .tccrc_address = 0x7AU,
+            .tcnt_address = 0x4CU, .ocra_address = 0x4AU, .ocrb_address = 0x48U, .ocrc_address = 0x78U, .icr_address = 0x46U, .tifr_address = 0x56U, .timsk_address = 0x57U, .etifr_address = 0x7CU, .etimsk_address = 0x7DU, .etifr_ocfc_mask = 0x01U, .tccra_address = 0x4FU, .tccrb_address = 0x4EU, .tccrc_address = 0x7AU,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .tccrc_reset = 0x0U,
             .timer_index = 1U,
             .capture_vector_index = 11U,

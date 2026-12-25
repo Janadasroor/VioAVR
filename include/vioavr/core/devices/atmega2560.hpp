@@ -201,7 +201,7 @@ inline constexpr DeviceDescriptor atmega2560 {
             .overflow_vector_index = 45U,
             .ocra_pin_address = 0x102U, .ocra_pin_bit = 3U, .ocrb_pin_address = 0x102U, .ocrb_pin_bit = 4U, .ocrc_pin_address = 0x102U, .ocrc_pin_bit = 5U,
             .icp_pin_address = 0x109U, .icp_pin_bit = 0U,
-            .t_pin_address = 0x23U, .t_pin_bit = 0U,
+            .t_pin_address = 0x100U, .t_pin_bit = 7U,
             .wgm10_mask = 0x3U, .wgm12_mask = 0x18U, .cs_mask = 0x7U, .ices_mask = 0x40U, .icnc_mask = 0x80U,
             .capture_enable_mask = 0x20U,
             .compare_a_enable_mask = 0x2U,
