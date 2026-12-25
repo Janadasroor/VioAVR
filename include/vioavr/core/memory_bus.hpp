@@ -126,7 +126,7 @@ public:
         if (nvm_operation_blocks(word_address)) {
             request_cpu_stall(spm_busy_cycles_left_);
         }
-        
+
         if (word_address >= flash_.size()) return 0U;
         return static_cast<u8>(flash_[word_address] >> ((byte_address & 1U) ? 8U : 0U));
     }
@@ -164,7 +164,7 @@ public:
     [[nodiscard]] inline u8 read_data(u16 address) noexcept;
     inline void write_data(u16 address, u8 value) noexcept;
     void tick_peripherals(u64 elapsed_cycles, u8 active_domains = 0xFFU) noexcept;
-    
+
     [[nodiscard]] inline u64 cpu_cycles() const noexcept { return scheduler_.current_cycle(); }
     [[nodiscard]] inline u64 domain_cycles(ClockDomain domain) const noexcept
     {
@@ -216,12 +216,12 @@ public:
 
     void set_zcd(class Zcd* zcd) noexcept { zcd_ = zcd; }
     [[nodiscard]] class Zcd* zcd() const noexcept { return zcd_; }
-    
+
     [[nodiscard]] const DeviceDescriptor& device() const noexcept { return device_; }
     [[nodiscard]] DeviceDescriptor& device() noexcept { return device_; }
-    
+
     [[nodiscard]] IoPeripheral* get_peripheral_by_name(std::string_view name) noexcept;
-    
+
     void set_lockbit(u8 value) noexcept { lockbit_ = value; }
     [[nodiscard]] u8 lockbit() const noexcept { return lockbit_; }
     void set_fuse(size_t index, u8 value) noexcept { if (index < fuses_.size()) fuses_[index] = value; }
@@ -241,7 +241,7 @@ public:
     /// Returns the size in bytes of the ATDF-verified BOOTROW at 0x1100
     /// (AVR-DU/SD: 256B, AVR-EB/LA: 64B, all others including DA/DB/DD/EA: 0).
     [[nodiscard]] u16 boot_row_size() const noexcept { return static_cast<u16>(boot_row_.size()); }
-    
+
     void execute_nvm_command(u8 command, u32 address, u16 data) noexcept;
     // NVM family: from the attached NVMCTRL descriptor (generated from the
     // ATDF command set). Devices without an NVMCTRL fall back to the name
@@ -338,8 +338,8 @@ inline u8 MemoryBus::read_data(const u16 address) noexcept
 {
     // 1. Unified Memory Map aliases (AVR8X)
     if (__builtin_expect(has_unified_map_, 0)) {
-        if (device_.mapped_flash.size > 0 && 
-            address >= device_.mapped_flash.data_start && 
+        if (device_.mapped_flash.size > 0 &&
+            address >= device_.mapped_flash.data_start &&
             address < device_.mapped_flash.data_start + device_.mapped_flash.size) {
             const u32 offset = address - device_.mapped_flash.data_start;
             const u32 word_addr = offset >> 1;
@@ -427,13 +427,13 @@ inline void MemoryBus::write_data(const u16 address, const u8 value) noexcept
 {
     // 1. Update Unified Memory Map aliases (Shadow Buffers for NVM commands)
     if (__builtin_expect(has_unified_map_, 0)) {
-        if (device_.mapped_flash.size > 0 && 
-            address >= device_.mapped_flash.data_start && 
+        if (device_.mapped_flash.size > 0 &&
+            address >= device_.mapped_flash.data_start &&
             address < device_.mapped_flash.data_start + device_.mapped_flash.size) {
             const u32 offset = address - device_.mapped_flash.data_start;
             const u32 word_addr = offset >> 1;
             const u32 page_offset = word_addr % device_.flash_page_size;
-        
+
             if (page_offset < flash_page_buffer_.size()) {
                 u16 word = flash_page_buffer_[page_offset];
                 if (offset & 1) {

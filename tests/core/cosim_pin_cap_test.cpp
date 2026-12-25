@@ -5,6 +5,7 @@
 //  - ATxmega128A1U external input injection on pins >= 32 and OOB safety
 //  - Optional `pins=<N>` override
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
