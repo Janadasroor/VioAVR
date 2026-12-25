@@ -1108,11 +1108,13 @@ std::vector<double> VioSpice::get_analog_outputs() {
 
 void VioSpice::step_duration(double seconds) {
     if (has_frequency_override_ && frequency_ > 0.0) {
-        const double cycles_to_run = (seconds * frequency_) + cycle_accumulator_;
-        const u64 budget = static_cast<u64>(cycles_to_run);
-        cycle_accumulator_ = cycles_to_run - static_cast<double>(budget);
-        if (budget > 0U) {
+        cycle_accumulator_ += seconds * frequency_;
+        if (cycle_accumulator_ >= 1.0) {
+            const u64 budget = static_cast<u64>(cycle_accumulator_);
+            const u64 cycles_before = cpu_.cycles();
             cpu_.run(budget);
+            const u64 executed = cpu_.cycles() - cycles_before;
+            cycle_accumulator_ -= static_cast<double>(executed);
         }
     } else {
         cpu_.run_duration(seconds);

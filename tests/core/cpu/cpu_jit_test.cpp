@@ -8,6 +8,7 @@
 
 #ifdef VIOAVR_HAVE_JIT
 #include "vioavr/core/avr_cpu.hpp"
+#include "vioavr/core/viospice.hpp"
 
 namespace {
 
@@ -487,6 +488,83 @@ TEST_CASE("JIT Parity: LDD GPR aliasing, skip-at-block-end, RETI=4cyc, and ELPM/
     const u64 before = cpu3.cycles();
     cpu3.step();
     CHECK(cpu3.cycles() - before == 4U);
+}
+
+TEST_CASE("VioSpice step_duration overshoot debt and JIT loop parity") {
+    const HexImage loop_img {
+        .flash_words = {
+            0x9A20U, // SBI DDRB, 0
+            0x9A28U, // SBI PORTB, 0
+            0xEC87U, // LDI r24, 199
+            0xE090U, // LDI r25, 0
+            0x9701U, // SBIW r24, 1 (2 cycles)
+            0xF7F1U, // BRNE .-2    (2 cycles taken, 1 not taken)
+            0x9828U, // CBI PORTB, 0
+            0xCFFFU, // RJMP .-2
+        },
+        .entry_word = 0U,
+    };
+
+    // Sub-microsecond dt=62.5ns (1 cycle/step at 16 MHz) must stay 1.0x real time
+    // for both interpreter and JIT instead of running 2x-4x fast.
+    for (bool use_jit : {false, true}) {
+        VioSpice spice {atmega328p};
+        spice.set_frequency(16000000.0);
+        spice.bus().load_image(loop_img);
+        spice.cpu().reset();
+        spice.cpu().enable_jit(use_jit);
+
+        constexpr double dt = 62.5e-9;
+        bool saw_high = false;
+        double t = 0.0, t_rise = 0.0, t_fall = 0.0;
+        u64 rise_cycles = 0, fall_cycles = 0;
+        for (int i = 0; i < 1200; ++i) {
+            spice.step_duration(dt);
+            t += dt;
+            const bool high = (spice.bus().read_data(0x25U) & 0x01U) != 0U;
+            if (!saw_high && high) {
+                saw_high = true;
+                t_rise = t;
+                rise_cycles = spice.cpu().cycles();
+            } else if (saw_high && !high) {
+                t_fall = t;
+                fall_cycles = spice.cpu().cycles();
+                break;
+            }
+        }
+        REQUIRE(saw_high);
+        REQUIRE(t_fall > t_rise);
+        const double width_us = (t_fall - t_rise) * 1e6;
+        const u64 dcycles = fall_cycles - rise_cycles;
+        CHECK(dcycles >= 794U);
+        CHECK(dcycles <= 808U);
+        CHECK(width_us >= 49.5);
+        CHECK(width_us <= 50.8);
+    }
+
+    // Direct run() cycle parity for DEC+BRNE and SBIW+BRNE loops
+    for (const auto& img : {
+        HexImage{.flash_words = {0xEC88U, 0x958AU, 0xF7F1U, 0xCFFFU}, .entry_word = 0U},
+        HexImage{.flash_words = {0xEC88U, 0xE090U, 0x9701U, 0xF7F1U, 0xCFFFU}, .entry_word = 0U},
+    }) {
+        MemoryBus bus_i {atmega328p};
+        MemoryBus bus_j {atmega328p};
+        bus_i.load_image(img);
+        bus_j.load_image(img);
+        AvrCpu cpu_i {bus_i};
+        AvrCpu cpu_j {bus_j};
+        cpu_i.reset();
+        cpu_j.reset();
+        cpu_i.enable_jit(false);
+        cpu_j.enable_jit(true);
+        cpu_i.run(900U);
+        cpu_j.run(900U);
+        CHECK(cpu_i.cycles() == cpu_j.cycles());
+        CHECK(cpu_i.instructions_executed() == cpu_j.instructions_executed());
+        CHECK(cpu_i.program_counter() == cpu_j.program_counter());
+        CHECK(cpu_i.registers()[24] == cpu_j.registers()[24]);
+        CHECK(cpu_i.registers()[25] == cpu_j.registers()[25]);
+    }
 }
 
 } // namespace

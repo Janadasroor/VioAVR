@@ -220,3 +220,40 @@ TEST_CASE("Timer16 Fidelity: Input Capture Noise Canceler")
     bus.tick_peripherals(1); // Sample 4! Trigger
     CHECK(timer1.input_capture() > 0);
 }
+
+TEST_CASE("Timer16 Fidelity: Mode 12 ICR1 CTC multi-cycle wrap and ICF1") {
+    MemoryBus bus {atmega328p};
+    vioavr::core::PinMux pm {10};
+    Timer16 timer1 {"TIMER1", atmega328p.timers16[0], &pm};
+    timer1.set_bus(bus);
+    bus.attach_peripheral(timer1);
+
+    const auto& d = atmega328p.timers16[0];
+    bus.write_data(d.tccra_address, 0x00U);
+    bus.write_data(d.icr_address + 1, 0x00U);
+    bus.write_data(d.icr_address, 9U);      // TOP = 9 (period = 10 ticks)
+    bus.write_data(d.ocra_address + 1, 0x00U);
+    bus.write_data(d.ocra_address, 9U);     // OCR1A == ICR1
+    bus.write_data(d.timsk_address, 0x22U); // ICIE1 | OCIE1A
+    bus.write_data(d.tccrb_address, 0x19U); // WGM13 | WGM12 | CS10
+
+    int wraps = 0;
+    int icf_count = 0;
+    int ocf1a_count = 0;
+    int tov_count = 0;
+    u16 prev_tcnt = 0;
+    for (int c = 0; c < 40; ++c) {
+        bus.tick_peripherals(1);
+        const u16 tcnt = timer1.counter();
+        if (tcnt < prev_tcnt) ++wraps;
+        prev_tcnt = tcnt;
+        const u8 tifr = bus.read_data(d.tifr_address);
+        if (tifr & 0x20U) { ++icf_count; bus.write_data(d.tifr_address, 0x20U); }
+        if (tifr & 0x02U) { ++ocf1a_count; bus.write_data(d.tifr_address, 0x02U); }
+        if (tifr & 0x01U) { ++tov_count; bus.write_data(d.tifr_address, 0x01U); }
+    }
+    CHECK(wraps == 4);
+    CHECK(icf_count == 4);
+    CHECK(ocf1a_count == 4);
+    CHECK(tov_count == 0);
+}
