@@ -311,7 +311,7 @@ void MemoryBus::tick_peripherals(u64 elapsed_cycles, u8 active_domains) noexcept
         if (elapsed_cycles >= spm_busy_cycles_left_) {
             spm_busy_cycles_left_ = 0U;
             perform_deferred_nvm_operation();
-            if (nvm_ctrl_) { nvm_ctrl_->set_busy(false, false); nvm_ctrl_->clear_command(); nvm_ctrl_->set_done(); }
+            if (nvm_ctrl_) { nvm_ctrl_->set_busy(false, false); nvm_ctrl_->clear_command(); nvm_ctrl_->set_done(); nvm_ctrl_->update_interrupt_state(); }
         } else {
             spm_busy_cycles_left_ -= static_cast<u32>(elapsed_cycles);
         }

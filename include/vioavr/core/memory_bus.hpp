@@ -100,10 +100,10 @@ public:
             const bool boot_pc = (pc_bytes >= boot_start_bytes);
             const bool app_target = (byte_address < boot_start_bytes);
 
-            if (boot_pc && app_target) { // LPM from Boot to App
-                if ((lb & 0x04U) == 0U) return 0xFFU;
-            } else if (!boot_pc && !app_target) { // LPM from App to Boot
-                if ((lb & 0x10U) == 0U) return 0xFFU;
+            if (boot_pc && app_target) { // LPM from Boot to App (BLB02)
+                if ((lb & 0x08U) == 0U) return 0xFFU;
+            } else if (!boot_pc && !app_target) { // LPM from App to Boot (BLB12)
+                if ((lb & 0x20U) == 0U) return 0xFFU;
             }
         }
 
