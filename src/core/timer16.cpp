@@ -256,6 +256,10 @@ void Timer16::perform_tick() noexcept {
                 tifr_ |= (desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1);
                 for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.overflow_trigger_source);
             }
+            if (wgm == 12) {
+                tifr_ |= (desc_.capture_enable_mask ? desc_.capture_enable_mask : kIcf1);
+                for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.capture_trigger_source);
+            }
             if (update_ocr_at_top) { ocra_ = ocra_buffer_; ocrb_ = ocrb_buffer_; ocrc_ = ocrc_buffer_; ocrd_ = ocrd_buffer_; ocr_loaded_this_tick = true; }
             update_pwm_pins(false); // Set pin HIGH at BOTTOM for Fast PWM non-inverting (COM=2)
         } else {
