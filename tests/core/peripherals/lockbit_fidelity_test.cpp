@@ -37,7 +37,7 @@ TEST_CASE("Lockbit Fidelity: Section Protection (Classic Mega)")
         // Set BLB0 Mode 2 (0x04 cleared)
         // lb: x x BLB12 BLB11 BLB02 BLB01 LB2 LB1
         // Mode 2 for BLB0: 0x04 cleared. 0x3B
-        bus.set_lockbit(0x3B); 
+        bus.set_lockbit(0x37); // BLB02 (0x08) cleared blocks LPM Boot->App 
         
         // Code at 0x7000 (Boot section)
         std::vector<u16> code = { 0x95C8, 0x0000 };

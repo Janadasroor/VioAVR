@@ -61,13 +61,13 @@ TEST_CASE("XMEGA AC — AC0 evaluates input voltages") {
     bank.set_voltage(0, 2.0);
     bank.set_voltage(8, 0.0);
     ac.tick(1);
-    CHECK((ac.read(d.status_address) & 0x01U) != 0);
+    CHECK((ac.read(d.status_address) & 0x10U) != 0);
 
     // Vp = 0V, Vn = 2.0V → output LOW
     bank.set_voltage(0, 0.0);
     bank.set_voltage(8, 2.0);
     ac.tick(1);
-    CHECK((ac.read(d.status_address) & 0x01U) == 0);
+    CHECK((ac.read(d.status_address) & 0x10U) == 0);
 }
 
 TEST_CASE("XMEGA AC — AC1 evaluates independently") {
@@ -88,12 +88,12 @@ TEST_CASE("XMEGA AC — AC1 evaluates independently") {
     bank.set_voltage(1, 1.5);
     bank.set_voltage(10, 0.5);
     ac.tick(1);
-    CHECK((ac.read(d.status_address) & 0x02U) != 0);
+    CHECK((ac.read(d.status_address) & 0x20U) != 0);
 
     bank.set_voltage(1, 0.5);
     bank.set_voltage(10, 1.5);
     ac.tick(1);
-    CHECK((ac.read(d.status_address) & 0x02U) == 0);
+    CHECK((ac.read(d.status_address) & 0x20U) == 0);
 }
 
 TEST_CASE("XMEGA AC — Interrupt on rising edge") {
