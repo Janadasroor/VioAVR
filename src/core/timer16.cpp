@@ -503,6 +503,14 @@ void Timer16::notify_input_capture(bool high) noexcept {
 }
 
 void Timer16::handle_input_capture() noexcept {
+    // Per AVR datasheet: when ICRn is used as TOP (WGM modes 8, 10, 12, 14),
+    // ICPn is disconnected and the input capture function is disabled.
+    if (!desc_.is_8bit_timer1) {
+        const u8 wgm = static_cast<u8>((tccra_ & 0x03U) | ((tccrb_ & desc_.wgm12_mask) >> 1));
+        if (wgm == 8U || wgm == 10U || wgm == 12U || wgm == 14U) {
+            return;
+        }
+    }
     icr_ = tcnt_;
     tifr_ |= (desc_.capture_enable_mask ? desc_.capture_enable_mask : kIcf1);
     update_interrupt_state();
