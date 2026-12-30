@@ -347,7 +347,7 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
                         bool bit_val = current_rx;
                         u8 total_bits = rx_bit_count_;
                         if (!(eucsrb_ & desc_.bodr_mask)) { // LSB first
-                            if (bit_val) rx_shift_reg_ |= (1U << (total_bits - 1));
+                            if (bit_val) rx_shift_reg_ |= (1U << (total_bits - rx_bit_count_));
                         } else { // MSB first
                             rx_shift_reg_ = (rx_shift_reg_ << 1) | (bit_val ? 1 : 0);
                         }
@@ -370,7 +370,7 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
                         bool bit_val = current_rx;
                         u8 total_bits = get_char_size(false);
                         if (!(eucsrb_ & desc_.bodr_mask)) { // LSB first
-                            if (bit_val) rx_shift_reg_ |= (1U << (rx_bit_count_ - 1));
+                            if (bit_val) rx_shift_reg_ |= (1U << (total_bits - rx_bit_count_));
                         } else { // MSB first
                             rx_shift_reg_ = (rx_shift_reg_ << 1) | (bit_val ? 1 : 0);
                         }

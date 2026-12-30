@@ -20,10 +20,10 @@ constexpr u8 USIOIF    = 0x40;
 constexpr u8 USIPF     = 0x20;
 constexpr u8 USIDC     = 0x10;
 constexpr u8 USICNT_MASK = 0x0F;
-constexpr u8 USICS_EXTERNAL = 0x00;
-constexpr u8 USICS_EXTSW    = 0x04;
-constexpr u8 USICS_TIMER0   = 0x08;
-constexpr u8 USICS_SWONLY   = 0x0C;
+constexpr u8 USICS_NONE     = 0x00; // No clock / SW strobe (USICLK)
+constexpr u8 USICS_TIMER0   = 0x04; // Timer/Counter0 Compare Match
+constexpr u8 USICS_EXT_POS  = 0x08; // External, positive edge (also SW strobe)
+constexpr u8 USICS_EXT_NEG  = 0x0C; // External, negative edge (also SW strobe)
 
 Usi::Usi(std::string_view name, const UsiDescriptor& desc) noexcept
     : name_(name), desc_(desc)
@@ -71,7 +71,7 @@ void Usi::tick(u64 elapsed_cycles) noexcept {
     auto* pm = bus_->pin_mux();
 
     u8 clk_src = usicr_ & (USICS1 | USICS0);
-    bool ext_mode = (clk_src == USICS_EXTERNAL || clk_src == USICS_EXTSW);
+    bool ext_mode = (clk_src == USICS_EXT_POS || clk_src == USICS_EXT_NEG);
     bool has_scl = (desc_.scl_pin_address != 0);
     bool has_pins = has_scl && pm;
 
@@ -169,8 +169,8 @@ void Usi::write(u16 address, u8 value) noexcept {
         u8 toggle_clock = value & USITC;
 
         u8 clk_src = value & (USICS1 | USICS0);
-        bool sw_clock_enabled = (clk_src == USICS_EXTSW || clk_src == USICS_SWONLY);
-        bool ext_clock_enabled = (clk_src == USICS_EXTERNAL || clk_src == USICS_EXTSW);
+        bool sw_clock_enabled = (clk_src == USICS_NONE || clk_src == USICS_EXT_POS || clk_src == USICS_EXT_NEG);
+        bool ext_clock_enabled = (clk_src == USICS_EXT_POS || clk_src == USICS_EXT_NEG);
 
         // USICLK and USITC are write-only (read as 0)
         usicr_ = (value & (USISIE | USIOIE | USIWM1 | USIWM0 | USICS1 | USICS0)) | USICLK;

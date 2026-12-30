@@ -34,7 +34,7 @@ TEST_CASE("TCD: Register defaults after reset") {
     CHECK(tcd.read(desc.base_address + 0x09) == 0x00); // EVCTRLB
     CHECK(tcd.read(desc.base_address + 0x0C) == 0x00); // INTCTRL
     CHECK(tcd.read(desc.base_address + 0x0D) == 0x00); // INTFLAGS
-    CHECK(tcd.read(desc.base_address + 0x0E) == 0x00); // STATUS
+    CHECK(tcd.read(desc.base_address + 0x0E) == 0x03); // STATUS (ENRDY|CMDRDY)
     CHECK(tcd.read(desc.base_address + 0x10) == 0x00); // INPUTCTRLA
     CHECK(tcd.read(desc.base_address + 0x11) == 0x00); // INPUTCTRLB
     CHECK(tcd.read(desc.base_address + 0x12) == 0x00); // FAULTCTRL

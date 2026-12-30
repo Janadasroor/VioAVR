@@ -124,7 +124,7 @@ std::span<const AddressRange> Tcd::mapped_ranges() const noexcept {
 void Tcd::reset() noexcept {
     ctrla_ = 0; ctrlb_ = 0; ctrlc_ = 0; ctrld_ = 0; ctrle_ = 0;
     evctrla_ = 0; evctrlB_ = 0;
-    intctrl_ = 0; intflags_ = 0; status_ = 0;
+    intctrl_ = 0; intflags_ = 0; status_ = STATUS_ENRDY | STATUS_CMDRDY;
     inputctrla_ = 0; inputctrlb_ = 0;
     faultctrl_ = 0; dlyctrl_ = 0; dlyval_ = 0;
     cmpaset_buf_ = 0; cmpacl_buf_ = 0; cmpbset_buf_ = 0; cmpbcl_buf_ = 0;
@@ -193,7 +193,7 @@ void Tcd::write(u16 address, u8 value) noexcept {
         const bool was_enabled = enabled_;
         ctrla_ = value & 0x7F; // include CNTPRES[1:0] (bits 4:3)
         enabled_ = (ctrla_ & CTRLA_ENABLE) != 0;
-        status_ |= STATUS_ENRDY;
+        status_ |= (STATUS_ENRDY | STATUS_CMDRDY);
         if (!enabled_) {
             counter_ = 0;
             ramp_ = 0;

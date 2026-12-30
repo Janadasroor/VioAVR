@@ -207,29 +207,30 @@ void Tc::handle_matches(u16 prev_cnt) noexcept {
 }
 
 void Tc::commit_buffers() noexcept {
-    // Called when just_hit_top_ or just_hit_bottom_ is true (set in perform_tick)
-    if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlf_ &= ~0x10; }
-    if (cca_buf_valid_) { cca_ = cca_buf_; cca_buf_valid_ = false; ctrlf_ &= ~0x01; }
-    if (ccb_buf_valid_) { ccb_ = ccb_buf_; ccb_buf_valid_ = false; ctrlf_ &= ~0x02; }
-    if (ccc_buf_valid_) { ccc_ = ccc_buf_; ccc_buf_valid_ = false; ctrlf_ &= ~0x04; }
-    if (ccd_buf_valid_) { ccd_ = ccd_buf_; ccd_buf_valid_ = false; ctrlf_ &= ~0x08; }
+    // XMEGA CTRLF.LUPD (bit 1) locks automatic buffer updates when set
+    if (ctrlf_ & 0x02) return;
+    if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlg_ &= ~0x01; }
+    if (cca_buf_valid_) { cca_ = cca_buf_; cca_buf_valid_ = false; ctrlg_ &= ~0x02; }
+    if (ccb_buf_valid_) { ccb_ = ccb_buf_; ccb_buf_valid_ = false; ctrlg_ &= ~0x04; }
+    if (ccc_buf_valid_) { ccc_ = ccc_buf_; ccc_buf_valid_ = false; ctrlg_ &= ~0x08; }
+    if (ccd_buf_valid_) { ccd_ = ccd_buf_; ccd_buf_valid_ = false; ctrlg_ &= ~0x10; }
 }
 
 void Tc::handle_cmd(u8 cmd) noexcept {
     switch (cmd) {
-        case 1: { // UPDATE
-            if (!(ctrle_ & 0x10)) {
-                if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlf_ &= ~0x10; }
-                if (cca_buf_valid_) { cca_ = cca_buf_; cca_buf_valid_ = false; ctrlf_ &= ~0x01; }
-                if (ccb_buf_valid_) { ccb_ = ccb_buf_; ccb_buf_valid_ = false; ctrlf_ &= ~0x02; }
-                if (ccc_buf_valid_) { ccc_ = ccc_buf_; ccc_buf_valid_ = false; ctrlf_ &= ~0x04; }
-                if (ccd_buf_valid_) { ccd_ = ccd_buf_; ccd_buf_valid_ = false; ctrlf_ &= ~0x08; }
+        case 1: { // UPDATE (forces buffer update even if LUPD is clear; honors CTRLF.LUPD)
+            if (!(ctrlf_ & 0x02)) {
+                if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlg_ &= ~0x01; }
+                if (cca_buf_valid_) { cca_ = cca_buf_; cca_buf_valid_ = false; ctrlg_ &= ~0x02; }
+                if (ccb_buf_valid_) { ccb_ = ccb_buf_; ccb_buf_valid_ = false; ctrlg_ &= ~0x04; }
+                if (ccc_buf_valid_) { ccc_ = ccc_buf_; ccc_buf_valid_ = false; ctrlg_ &= ~0x08; }
+                if (ccd_buf_valid_) { ccd_ = ccd_buf_; ccd_buf_valid_ = false; ctrlg_ &= ~0x10; }
             }
             break;
         }
         case 2: // RESTART
             cnt_ = 0;
-            counting_up_ = true;
+            counting_up_ = (ctrlf_ & 0x01) == 0;
             update_outputs();
             break;
         case 3: // RESET
@@ -560,24 +561,36 @@ void Tc::write(u16 address, u8 value) noexcept {
         }
     }
     else if (address == desc_.ctrle_address) {
-        ctrle_ = value & 0x18;
-        handle_cmd(value & 0x07);
+        ctrle_ = value & 0x03; // XMEGA CTRLE: BYTEM[1:0]
     }
     else if (address == desc_.intctrla_address) intctrla_ = value & 0x0F;
     else if (address == desc_.intctrlb_address) intctrlb_ = value;
     else if (address == desc_.ctrlfclr_address) {
-        ctrlf_ &= ~(value & 0x1F);
-        if (value & 0x01) cca_buf_valid_ = false;
-        if (value & 0x02) ccb_buf_valid_ = false;
-        if (value & 0x04) ccc_buf_valid_ = false;
-        if (value & 0x08) ccd_buf_valid_ = false;
-        if (value & 0x10) per_buf_valid_ = false;
+        ctrlf_ &= ~(value & 0x03); // DIR (bit 0), LUPD (bit 1)
+        counting_up_ = (ctrlf_ & 0x01) == 0;
     }
     else if (address == desc_.ctrlfset_address) {
-        ctrlf_ |= (value & 0x1F);
+        ctrlf_ |= (value & 0x03); // DIR (bit 0), LUPD (bit 1)
+        counting_up_ = (ctrlf_ & 0x01) == 0;
+        const u8 cmd = (value >> 2) & 0x03; // CMD[1:0] in bits 3:2
+        if (cmd != 0) handle_cmd(cmd);
     }
-    else if (address == desc_.ctrlgclr_address) ctrlg_ &= ~value;
-    else if (address == desc_.ctrlgset_address) ctrlg_ |= value;
+    else if (address == desc_.ctrlgclr_address) {
+        ctrlg_ &= ~(value & 0x1F);
+        if (value & 0x01) per_buf_valid_ = false;
+        if (value & 0x02) cca_buf_valid_ = false;
+        if (value & 0x04) ccb_buf_valid_ = false;
+        if (value & 0x08) ccc_buf_valid_ = false;
+        if (value & 0x10) ccd_buf_valid_ = false;
+    }
+    else if (address == desc_.ctrlgset_address) {
+        ctrlg_ |= (value & 0x1F);
+        if (value & 0x01) per_buf_valid_ = true;
+        if (value & 0x02) cca_buf_valid_ = true;
+        if (value & 0x04) ccb_buf_valid_ = true;
+        if (value & 0x08) ccc_buf_valid_ = true;
+        if (value & 0x10) ccd_buf_valid_ = true;
+    }
     else if (address == desc_.intflags_address) intflags_ &= ~value;
     else if (address == desc_.temp_address) temp_ = value;
     else if (address == desc_.cnt_address) { temp_ = value; }
@@ -593,15 +606,15 @@ void Tc::write(u16 address, u8 value) noexcept {
     else if (desc_.ccd_address && address == desc_.ccd_address) { temp_ = value; }
     else if (desc_.ccd_address && address == desc_.ccd_address + 1) { ccd_ = (static_cast<u16>(value) << 8) | temp_; }
     else if (address == desc_.perbuf_address) { temp_ = value; }
-    else if (address == desc_.perbuf_address + 1) { per_buf_ = (static_cast<u16>(value) << 8) | temp_; per_buf_valid_ = true; ctrlf_ |= 0x10; }
+    else if (address == desc_.perbuf_address + 1) { per_buf_ = (static_cast<u16>(value) << 8) | temp_; per_buf_valid_ = true; ctrlg_ |= 0x01; }
     else if (address == desc_.ccabuf_address) { temp_ = value; }
-    else if (address == desc_.ccabuf_address + 1) { cca_buf_ = (static_cast<u16>(value) << 8) | temp_; cca_buf_valid_ = true; ctrlf_ |= 0x01; }
+    else if (address == desc_.ccabuf_address + 1) { cca_buf_ = (static_cast<u16>(value) << 8) | temp_; cca_buf_valid_ = true; ctrlg_ |= 0x02; }
     else if (address == desc_.ccbbuf_address) { temp_ = value; }
-    else if (address == desc_.ccbbuf_address + 1) { ccb_buf_ = (static_cast<u16>(value) << 8) | temp_; ccb_buf_valid_ = true; ctrlf_ |= 0x02; }
+    else if (address == desc_.ccbbuf_address + 1) { ccb_buf_ = (static_cast<u16>(value) << 8) | temp_; ccb_buf_valid_ = true; ctrlg_ |= 0x04; }
     else if (desc_.cccbuf_address && address == desc_.cccbuf_address) { temp_ = value; }
-    else if (desc_.cccbuf_address && address == desc_.cccbuf_address + 1) { ccc_buf_ = (static_cast<u16>(value) << 8) | temp_; ccc_buf_valid_ = true; ctrlf_ |= 0x04; }
+    else if (desc_.cccbuf_address && address == desc_.cccbuf_address + 1) { ccc_buf_ = (static_cast<u16>(value) << 8) | temp_; ccc_buf_valid_ = true; ctrlg_ |= 0x08; }
     else if (desc_.ccdbuf_address && address == desc_.ccdbuf_address) { temp_ = value; }
-    else if (desc_.ccdbuf_address && address == desc_.ccdbuf_address + 1) { ccd_buf_ = (static_cast<u16>(value) << 8) | temp_; ccd_buf_valid_ = true; ctrlf_ |= 0x08; }
+    else if (desc_.ccdbuf_address && address == desc_.ccdbuf_address + 1) { ccd_buf_ = (static_cast<u16>(value) << 8) | temp_; ccd_buf_valid_ = true; ctrlg_ |= 0x10; }
 }
 
 } // namespace vioavr::core

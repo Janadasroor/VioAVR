@@ -509,6 +509,7 @@ set(ALL_DOCTEST_SRCS
     ${ATTINY_GROUP_SRCS}
     ${CAN_GROUP_SRCS}
 )
+add_doctest_group(vioavr_audit_p0_regression peripherals/audit_p0_regression_test.cpp)
 add_doctest_group(vioavr_tests ${ALL_DOCTEST_SRCS})
 target_precompile_headers(vioavr_tests PRIVATE
     "doctest.h"

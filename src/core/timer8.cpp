@@ -391,25 +391,17 @@ void Timer8::perform_tick() noexcept
         if (desc_.ocra_address != 0U && tcnt_ == ocra_) handle_compare_match_a();
         if (desc_.ocrb_address != 0U && tcnt_ == ocrb_) handle_compare_match_b();
     } else {
-        if (desc_.ocra_address != 0U && tcnt_ == ocra_) handle_compare_match_a();
-        if (desc_.ocrb_address != 0U && tcnt_ == ocrb_) handle_compare_match_b();
-        
-        // Fast PWM: Set pins at BOTTOM (tcnt_ == 0 and we just wrapped)
-        // Wait, the previous logic checked if tcnt_ == top before increment. 
-        // If it wrapped this tick, tcnt_ is now 0.
-        if (is_fast_pwm && tcnt_ == 0 && top != 0) { // wrapped
-            for (auto* p : {&pin_a_, &pin_b_}) {
-                auto action = (p == &pin_a_) ? get_pin_action_a() : get_pin_action_b();
-                if (action == PinAction::clear) apply_pin_action(*p, PinAction::set);
-                else if (action == PinAction::set) apply_pin_action(*p, PinAction::clear);
-            }
-        } else if (is_fast_pwm && top == 0) {
+        // Fast PWM: Update pins at BOTTOM first, then apply compare matches so
+        // OCRnx == 0 clears (or sets) the pin instead of being overwritten to 100% DC.
+        if (is_fast_pwm && (tcnt_ == 0 || top == 0)) {
             for (auto* p : {&pin_a_, &pin_b_}) {
                 auto action = (p == &pin_a_) ? get_pin_action_a() : get_pin_action_b();
                 if (action == PinAction::clear) apply_pin_action(*p, PinAction::set);
                 else if (action == PinAction::set) apply_pin_action(*p, PinAction::clear);
             }
         }
+        if (desc_.ocra_address != 0U && tcnt_ == ocra_) handle_compare_match_a();
+        if (desc_.ocrb_address != 0U && tcnt_ == ocrb_) handle_compare_match_b();
     }
 }
 

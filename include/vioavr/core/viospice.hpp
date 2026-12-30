@@ -112,6 +112,7 @@ private:
     AnalogSignalBank analog_signal_bank_;
     Timer8* timer2_ {};
     std::vector<Dac*> dacs_;
+    std::vector<class Dac8x*> dac8xs_;
     std::vector<XmegaDac*> xmega_dacs_;
     std::vector<GpioPort*> ports_;
     std::unordered_map<std::string, GpioPort*> port_map_;

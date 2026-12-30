@@ -410,6 +410,9 @@ void Adc8x::complete_conversion() noexcept {
         case 0x07U: vref = 4.096; break;  // 4.096 V
         default:    vref = vdd_; break;
         }
+    } else if (desc_.is_12bit_default) {
+        // AVR-Dx/Ex: ADC0.CTRLC holds TIMEBASE (not REFSEL); reference comes from VREF.ADC0REF
+        vref = vref_periph_ ? vref_periph_->adc0_reference_voltage(vdd_) : vdd_;
     } else {
         u8 vrefsel = (ctrlc_ & 0x30U) >> 4U;
         if (vrefsel == 0x01U) {

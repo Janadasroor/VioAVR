@@ -1,4 +1,5 @@
 #include "vioavr/core/adcea.hpp"
+#include <cmath>
 #include "vioavr/core/analog_signal_bank.hpp"
 
 namespace vioavr::core {
@@ -133,10 +134,11 @@ void AdcEa::complete_conversion() noexcept {
             vin = (vpos - vneg) * gain;
             if (vin > vref) vin = vref;
             if (vin < -vref) vin = -vref;
-            raw = static_cast<u32>(((vin / vref) * 2047.0) + 2048.0);
-            if (raw > 4095) raw = 4095;
-            u16 max_val = (1 << resolution) - 1;
-            if (raw > max_val) raw = max_val;
+            const i32 half_scale = 1 << (resolution - 1);
+            i32 signed_val = static_cast<i32>(std::llround((vin / vref) * static_cast<double>(half_scale - 1)));
+            if (signed_val > half_scale - 1) signed_val = half_scale - 1;
+            if (signed_val < -half_scale) signed_val = -half_scale;
+            raw = static_cast<u32>(static_cast<u16>(static_cast<i16>(signed_val)));
         } else {
             vin = signal_bank_->voltage(muxpos_ & 0x3F);
             vin *= gain;
@@ -216,32 +218,9 @@ bool AdcEa::pending_interrupt_request(InterruptRequest& request) const noexcept 
 }
 
 bool AdcEa::consume_interrupt_request(InterruptRequest& request) noexcept {
-    u8 pending = intflags_ & intctrl_;
-    if (pending & 0x01) {
-        request.vector_index = desc_.resrdy_vector_index;
-        intflags_ &= ~0x01;
-        request.source_id = 0;
-        return true;
-    }
-    if (pending & 0x02) {
-        request.vector_index = desc_.samprdy_vector_index;
-        intflags_ &= ~0x02;
-        request.source_id = 0;
-        return true;
-    }
-    if (pending & 0x20) {
-        request.vector_index = desc_.error_vector_index;
-        intflags_ &= ~0x20;
-        request.source_id = 0;
-        return true;
-    }
-    if (pending & (0x04 | 0x08 | 0x10)) {
-        request.vector_index = desc_.resrdy_vector_index;
-        intflags_ &= ~static_cast<u8>(pending & (0x04 | 0x08 | 0x10));
-        request.source_id = 0;
-        return true;
-    }
-    return false;
+    // AVR-EA interrupt flags are W1C (or cleared by reading RESULT/SAMPLE);
+    // they are NOT auto-cleared on ISR entry.
+    return pending_interrupt_request(request);
 }
 
 u8 AdcEa::read(u16 address) noexcept {
@@ -259,7 +238,7 @@ u8 AdcEa::read(u16 address) noexcept {
     if (address == desc_.pgactrl_address) return pgactrl_;
     if (address == desc_.muxpos_address) return muxpos_;
     if (address == desc_.muxneg_address) return muxneg_;
-    if (address == desc_.result_address) return result_ & 0xFF;
+    if (address == desc_.result_address) { intflags_ &= ~0x01; return result_ & 0xFF; }
     if (address == desc_.result_address + 1) return (result_ >> 8) & 0xFF;
     if (address == desc_.result_address + 2) return (result_ >> 16) & 0xFF;
     if (address == desc_.result_address + 3) return (result_ >> 24) & 0xFF;

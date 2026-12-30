@@ -177,7 +177,7 @@ void Tce::perform_tick() noexcept {
         if ((intflags_ & 0x01) && evsys_ && desc_.ovf_generator_id != 0) {
             evsys_->trigger_event(desc_.ovf_generator_id);
         }
-        if (at_top || wg_mode != 5) {
+        if ((at_top || wg_mode != 5) && !(ctrle_ & 0x02)) {
             if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlf_ &= ~0x01; }
             if (cmp0_buf_valid_) { cmp0_ = cmp0_buf_; cmp0_buf_valid_ = false; ctrlf_ &= ~0x02; }
             if (cmp1_buf_valid_) { cmp1_ = cmp1_buf_; cmp1_buf_valid_ = false; ctrlf_ &= ~0x04; }
@@ -211,8 +211,8 @@ void Tce::handle_matches() noexcept {
 
 void Tce::handle_cmd(u8 cmd) noexcept {
     switch (cmd) {
-        case 1: {
-            if (!(ctrle_ & 0x10)) {
+        case 1: { // UPDATE
+            if (!(ctrle_ & 0x02)) {
                 if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlf_ &= ~0x01; }
                 if (cmp0_buf_valid_) { cmp0_ = cmp0_buf_; cmp0_buf_valid_ = false; ctrlf_ &= ~0x02; }
                 if (cmp1_buf_valid_) { cmp1_ = cmp1_buf_; cmp1_buf_valid_ = false; ctrlf_ &= ~0x04; }
@@ -220,14 +220,11 @@ void Tce::handle_cmd(u8 cmd) noexcept {
             }
             break;
         }
-        case 2:
-            reset();
-            break;
-        case 3:
+        case 2: // RESTART
             tcnt_ = 0;
             counting_up_ = true;
             intflags_ = 0;
-            if (!(ctrle_ & 0x10)) {
+            if (!(ctrle_ & 0x02)) {
                 if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlf_ &= ~0x01; }
                 if (cmp0_buf_valid_) { cmp0_ = cmp0_buf_; cmp0_buf_valid_ = false; ctrlf_ &= ~0x02; }
                 if (cmp1_buf_valid_) { cmp1_ = cmp1_buf_; cmp1_buf_valid_ = false; ctrlf_ &= ~0x04; }
@@ -235,6 +232,9 @@ void Tce::handle_cmd(u8 cmd) noexcept {
             }
             update_interrupt_state();
             update_outputs();
+            break;
+        case 3: // RESET
+            reset();
             break;
         default: break;
     }
@@ -346,7 +346,7 @@ void Tce::on_event(bool level) noexcept {
 
 void Tce::update_interrupt_state() noexcept {
     bool pending = (intflags_ & intctrl_) != 0;
-    if (pending) bus_->set_interrupts_dirty();
+    if (pending && bus_) bus_->set_interrupts_dirty();
 }
 
 void Tce::update_active_state() noexcept {
@@ -361,7 +361,7 @@ u8 Tce::read(u16 address) noexcept {
     if (address == desc_.ctrla_address) return ctrla_;
     if (address == desc_.ctrlb_address) return ctrlb_;
     if (address == desc_.ctrlc_address) return ctrlc_;
-    if (address == desc_.ctrleclr_address || address == desc_.ctrleset_address) return ctrle_ & 0x18;
+    if (address == desc_.ctrleclr_address || address == desc_.ctrleset_address) return ctrle_ & 0x03;
     if (address == desc_.ctrlfclr_address || address == desc_.ctrlfset_address) return ctrlf_;
     if (address == desc_.evgenctrl_address) return evgenctrl_;
     if (address == desc_.evctrl_address) return evctrl_;
@@ -411,14 +411,14 @@ void Tce::write(u16 address, u8 value) noexcept {
     else if (address == desc_.ctrlb_address) ctrlb_ = value & 0x7F;
     else if (address == desc_.ctrlc_address) ctrlc_ = value & 0x77;
     else if (address == desc_.ctrleclr_address) {
-        if (value & 0x08) ctrle_ &= ~0x08;
-        if (value & 0x10) ctrle_ &= ~0x10;
-        handle_cmd(value & 0x07);
+        if (value & 0x01) ctrle_ &= ~0x01;
+        if (value & 0x02) ctrle_ &= ~0x02;
+        handle_cmd((value >> 2) & 0x03);
     }
     else if (address == desc_.ctrleset_address) {
-        if (value & 0x08) ctrle_ |= 0x08;
-        if (value & 0x10) ctrle_ |= 0x10;
-        handle_cmd(value & 0x07);
+        if (value & 0x01) ctrle_ |= 0x01;
+        if (value & 0x02) ctrle_ |= 0x02;
+        handle_cmd((value >> 2) & 0x03);
     }
     else if (address == desc_.ctrlfclr_address) ctrlf_ &= ~value;
     else if (address == desc_.ctrlfset_address) ctrlf_ |= value;

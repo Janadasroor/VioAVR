@@ -234,7 +234,13 @@ double Adc::get_voltage(u8 channel) const noexcept {
         return local_channel_voltage_[channel];
     }
     if (signal_bank_) {
-        return signal_bank_->voltage(lookup_id);
+        // Prefer physical pin external_id when driven; fall back to logical ADC channel
+        // (written by avr_adc_bridge(channel=N) in SPICE co-simulation).
+        if (lookup_id != channel && !signal_bank_->has_voltage(static_cast<u8>(lookup_id)) &&
+            signal_bank_->has_voltage(channel)) {
+            return signal_bank_->voltage(channel);
+        }
+        return signal_bank_->voltage(static_cast<u8>(lookup_id));
     }
     if (channel < local_channel_voltage_.size()) {
         return local_channel_voltage_[channel];

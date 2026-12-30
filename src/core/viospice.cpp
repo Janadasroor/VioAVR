@@ -424,6 +424,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         dac->set_vref(device.operating_voltage_v);
         dac->set_vref_peripheral(vref_ptr);
         dac->set_pin_mux(&pin_mux_);
+        dac8xs_.push_back(dac.get());
         bus_.attach_peripheral(*dac);
         owned_peripherals_.push_back(std::move(dac));
     }
@@ -1095,9 +1096,12 @@ std::optional<u32> VioSpice::get_external_id(std::string_view port_name, u8 bit_
 
 std::vector<double> VioSpice::get_analog_outputs() {
     std::vector<double> results;
-    results.reserve(dacs_.size() + xmega_dacs_.size() * 2);
+    results.reserve(dacs_.size() + dac8xs_.size() + xmega_dacs_.size() * 2);
     for (auto* dac : dacs_) {
-        results.push_back(dac->voltage());
+        results.push_back(dac->output_voltage());
+    }
+    for (auto* dac : dac8xs_) {
+        results.push_back(dac->output_voltage());
     }
     for (auto* dac : xmega_dacs_) {
         results.push_back(dac->ch0_voltage());

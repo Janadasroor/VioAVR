@@ -273,12 +273,12 @@ void Timer16::perform_tick() noexcept {
     };
     if (check_match(ocra_) && tcnt_ == ocra_) {
         tifr_ |= (desc_.compare_a_enable_mask ? desc_.compare_a_enable_mask : kOcf1a);
-        update_pwm_pins(true);
+        update_pwm_pins(true, CH_A);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_a_trigger_source);
     }
     if (check_match(ocrb_) && tcnt_ == ocrb_) {
         tifr_ |= (desc_.compare_b_enable_mask ? desc_.compare_b_enable_mask : kOcf1b);
-        update_pwm_pins(true);
+        update_pwm_pins(true, CH_B);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_b_trigger_source);
     }
     if (check_match(ocrc_) && tcnt_ == ocrc_ && desc_.ocrc_address != 0) {
@@ -287,12 +287,12 @@ void Timer16::perform_tick() noexcept {
         } else {
             tifr_ |= (desc_.compare_c_enable_mask ? desc_.compare_c_enable_mask : kOcf1c);
         }
-        update_pwm_pins(true);
+        update_pwm_pins(true, CH_C);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_c_trigger_source);
     }
     if (check_match(ocrd_) && tcnt_ == ocrd_ && desc_.ocrd_address != 0) {
         tifr_ |= kOcf1d;
-        update_pwm_pins(true);
+        update_pwm_pins(true, CH_D);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_d_trigger_source);
     }
 

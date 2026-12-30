@@ -90,7 +90,23 @@ inline constexpr DeviceDescriptor attiny85 {
     .ext_interrupt_count = 1U,
     .ext_interrupts = {{
         {
+            .eicra_address = 0x55U,
+            .eimsk_address = 0x5BU,
+            .eifr_address = 0x5AU,
             .vector_indices = { 1U, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF },
+        }
+    }},
+
+    .pcint_count = 1U,
+    .pcints = {{
+        {
+            .pcicr_address = 0x5BU,
+            .pcifr_address = 0x5AU,
+            .pcmsk_address = 0x35U,
+            .pcicr_enable_mask = 0x20U,
+            .pcifr_flag_mask = 0x20U,
+            .vector_index = 2U,
+            .port_pin_address = 0x36U,
         }
     }},
 
@@ -118,6 +134,7 @@ inline constexpr DeviceDescriptor attiny85 {
             .eecr_address = 0x3CU,
             .eedr_address = 0x3DU,
             .eearl_address = 0x3EU,
+            .vector_index = 6U,
             .size = 0x200U,
         }
     }},

@@ -155,15 +155,15 @@ bool Adc10b::pending_interrupt_request(InterruptRequest& request) const noexcept
 }
 
 bool Adc10b::consume_interrupt_request(InterruptRequest& request) noexcept {
+    // AVR DU/DD/EA ADC10B INTFLAGS are cleared by reading RESULT or writing 1 to INTFLAGS,
+    // NOT auto-cleared by hardware on ISR vector dispatch.
     u8 pending = intflags_ & intctrl_;
     if (pending & 0x01) {
         request.vector_index = desc_.resrdy_vector_index;
-        intflags_ &= ~0x01;
         return true;
     }
     if (pending & 0x04) {
         request.vector_index = desc_.wcmp_vector_index;
-        intflags_ &= ~0x04;
         return true;
     }
     return false;
@@ -182,8 +182,14 @@ u8 Adc10b::read(u16 address) noexcept {
     if (address == desc_.dbgctrl_address) return dbgctrl_;
     if (address == desc_.command_address) return command_;
     if (address == desc_.muxpos_address) return muxpos_;
-    if (address == desc_.result_address) return result_ & 0xFF;
-    if (address == desc_.result_address + 1) return (result_ >> 8) & 0xFF;
+    if (address == desc_.result_address) {
+        intflags_ &= ~0x01;
+        return result_ & 0xFF;
+    }
+    if (address == desc_.result_address + 1) {
+        intflags_ &= ~0x01;
+        return (result_ >> 8) & 0xFF;
+    }
     if (address == desc_.sample_address) return sample_ & 0xFF;
     if (address == desc_.sample_address + 1) return (sample_ >> 8) & 0xFF;
     if (address == desc_.winlt_address) return winlt_ & 0xFF;

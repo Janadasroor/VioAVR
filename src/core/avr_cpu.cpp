@@ -600,15 +600,12 @@ void AvrCpu::run(const u64 cycle_budget)
         case 44: case 45: case 46: case 47: // 0x8000-0xBFFF: LDD, STD, IN, OUT
             if (is_avr8l && is_avr8l_unsupported_opcode(opcode)) {
                 pc += 1U;
+                program_counter_ = pc;
+                instructions_executed_ += 1U;
                 advance_cycles(1U, cached_domains);
                 cached_domains = active_clock_domains();
                 continue;
             }
-            if (is_avr8l && is_avr8l_unsupported_opcode(opcode)) {
-            program_counter_ = pc + 1U;
-            advance_cycles(1U, active_clock_domains());
-            return;
-        }
         if (is_avr8l && (opcode & 0xF000U) == 0xA000U) { // AVR8L 1-word LDS/STS
                 if (pending_cycles > 0) {
                     advance_cycles(pending_cycles);
@@ -2364,6 +2361,9 @@ u32 AvrCpu::interrupt_vector_word_address(u8 vector_index) const noexcept
         } else if (bus_->reset_word_address() != 0U) {
             base_addr = bus_->reset_word_address();
         }
+    } else if (bus_->device().mcucr_address != 0U &&
+               (control_regs_->mcucr() & 0x02U) != 0U) {
+        base_addr = bus_->device().boot_start_address;
     }
 
     // interrupt_vector_size is in bytes, convert to words

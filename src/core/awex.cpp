@@ -108,7 +108,8 @@ bool Awex::get_dh_level(u8 ch) const noexcept {
         return (outoven_ >> (ch + 4)) & 0x01;
     }
     if (dt_pending_[ch]) {
-        return (wo_levels_ >> ch) & 0x01;
+        // During dead-time, hold high-side output LOW until dt_counters_[ch] expires
+        return false;
     }
     return (wo_levels_ >> ch) & 0x01;
 }

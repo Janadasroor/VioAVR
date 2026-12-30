@@ -429,18 +429,8 @@ bool Twi8x::pending_interrupt_request(InterruptRequest& request) const noexcept 
 }
 
 bool Twi8x::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (!pending_interrupt_request(request)) return false;
-    if (request.vector_index == desc_.master_vector_index) {
-        if (mstatus_ & MSTATUS_RIF) mstatus_ &= ~MSTATUS_RIF;
-        if (mstatus_ & MSTATUS_WIF) mstatus_ &= ~MSTATUS_WIF;
-        mstatus_ &= ~MSTATUS_CLKHOLD;
-    } else {
-        if (sstatus_ & SSTATUS_DIF) sstatus_ &= ~SSTATUS_DIF;
-        if (sstatus_ & SSTATUS_APIF) sstatus_ &= ~SSTATUS_APIF;
-        if (sstatus_ & SSTATUS_CLKHOLD) sstatus_ &= ~SSTATUS_CLKHOLD;
-    }
-    update_interrupt_state();
-    return true;
+    // AVR8X TWI flags (RIF/WIF/DIF/APIF/CLKHOLD) are NOT auto-cleared on vector entry.
+    return pending_interrupt_request(request);
 }
 
 void Twi8x::inject_bus_start() noexcept {

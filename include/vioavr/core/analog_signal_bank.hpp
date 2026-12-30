@@ -33,6 +33,18 @@ public:
         }
 
         voltages_[channel].store((!std::isfinite(voltage) || voltage < 0.0) ? 0.0 : voltage, std::memory_order_relaxed);
+        written_[channel].store(true, std::memory_order_relaxed);
+    }
+
+    /**
+     * @brief Returns true if set_voltage() has ever been called for this channel.
+     */
+    [[nodiscard]] bool has_voltage(u8 channel) const noexcept
+    {
+        if (channel >= kChannelCount) {
+            return false;
+        }
+        return written_[channel].load(std::memory_order_relaxed);
     }
 
     /**
@@ -50,6 +62,7 @@ public:
 
 private:
     std::array<std::atomic<double>, kChannelCount> voltages_ {};
+    std::array<std::atomic<bool>, kChannelCount> written_ {};
 };
 
 }  // namespace vioavr::core
