@@ -1,4 +1,5 @@
 #include "vioavr/core/viospice.hpp"
+#include <cmath>
 #include "vioavr/core/logger.hpp"
 #include "vioavr/core/eeprom.hpp"
 #include "vioavr/core/timer8.hpp"
@@ -387,7 +388,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         adc->set_memory_bus(&bus_);
         adc->set_event_system(evsys);
         adc->set_analog_signal_bank(&analog_signal_bank_);
-        adc->set_vdd(5.0);
+        adc->set_vdd(device.operating_voltage_v);
         adc->set_vref_peripheral(vref_ptr);
         bus_.attach_peripheral(*adc);
         owned_peripherals_.push_back(std::move(adc));
@@ -1050,11 +1051,12 @@ void VioSpice::set_external_voltages(std::span<const u32> external_ids, std::spa
 }
 
 void VioSpice::set_external_voltage_to_digital(u32 external_id, double voltage) {
-    if (!pin_map_) return;
+    if (!pin_map_ || !std::isfinite(voltage)) return;
     auto mapping = pin_map_->get_mapping_by_external(external_id);
     if (!mapping) return;
 
     const double vcc = bus_.device().operating_voltage_v;
+    if (!std::isfinite(vcc) || vcc <= 0.0) return;
     const double clamped = (voltage < 0.0) ? 0.0 : (voltage > vcc) ? vcc : voltage;
     const double normalized = clamped / vcc;
 
@@ -1065,6 +1067,7 @@ void VioSpice::set_external_voltage_to_digital(u32 external_id, double voltage) 
 }
 
 void VioSpice::set_operating_voltage(double vcc) {
+    if (!std::isfinite(vcc) || vcc <= 0.0) return;
     bus_.device().operating_voltage_v = vcc;
 
     for (auto& p : owned_peripherals_) {
@@ -1095,6 +1098,22 @@ std::vector<PinStateChange> VioSpice::consume_pin_changes() {
     return changes;
 }
 
+std::vector<PinStateChange> VioSpice::consume_pin_changes(size_t max_count) {
+    if (max_count == 0 || pending_pin_changes_.empty()) {
+        return {};
+    }
+    if (max_count >= pending_pin_changes_.size()) {
+        return consume_pin_changes();
+    }
+    std::vector<PinStateChange> changes(
+        pending_pin_changes_.begin(),
+        pending_pin_changes_.begin() + static_cast<std::ptrdiff_t>(max_count));
+    pending_pin_changes_.erase(
+        pending_pin_changes_.begin(),
+        pending_pin_changes_.begin() + static_cast<std::ptrdiff_t>(max_count));
+    return changes;
+}
+
 std::optional<u32> VioSpice::get_external_id(std::string_view port_name, u8 bit_index) const {
     if (pin_map_) return pin_map_->get_external_id(port_name, bit_index);
     return std::nullopt;
@@ -1117,6 +1136,8 @@ std::vector<double> VioSpice::get_analog_outputs() {
 }
 
 void VioSpice::step_duration(double seconds) {
+    if (!std::isfinite(seconds) || seconds <= 0.0) return;
+    if (cpu_.state() == CpuState::halted || cpu_.state() == CpuState::paused) return;
     if (has_frequency_override_ && frequency_ > 0.0) {
         cycle_accumulator_ += seconds * frequency_;
         if (cycle_accumulator_ >= 1.0) {
@@ -1170,6 +1191,7 @@ void VioSpice::tick_timer2_async(u64 ticks) {
 
 void VioSpice::reset() {
     cycle_accumulator_ = 0.0;
+    pending_pin_changes_.clear();
     cpu_.reset();
     pin_mux_.reset();
     for (auto& p : owned_peripherals_) {
@@ -1428,11 +1450,20 @@ VioSpice::Snapshot VioSpice::save_snapshot() const {
 
     // Save pending pin changes
     snap.pending_pin_changes = pending_pin_changes_;
+    snap.cycle_accumulator = cycle_accumulator_;
+    snap.cycles = cpu_.cycles();
+    snap.state = cpu_.state();
 
     return snap;
 }
 
 void VioSpice::restore_snapshot(const Snapshot& snap) {
+    // Validate exact data space size before mutating state
+    auto ds = bus_.data_space();
+    if (snap.data_space_copy.size() != ds.size()) {
+        return;
+    }
+
     // Restore CPU registers via individual setters
     cpu_.set_program_counter(snap.cpu.program_counter);
     cpu_.set_stack_pointer(snap.cpu.stack_pointer);
@@ -1440,18 +1471,18 @@ void VioSpice::restore_snapshot(const Snapshot& snap) {
     for (u8 i = 0; i < kRegisterFileSize; ++i) {
         cpu_.write_register(i, snap.cpu.gpr[i]);
     }
-
-    // Restore all data space (GPRs + I/O + SRAM). This writes directly
-    // to the bus's internal buffer, which restores peripheral I/O registers
-    // (but not peripheral internal state machines — timers, ADC, etc. will
-    // re-sync from their registers on the next clock tick).
-    auto ds = bus_.data_space();
-    if (ds.size() <= snap.data_space_copy.size()) {
-        std::memcpy(ds.data(), snap.data_space_copy.data(), ds.size());
+    if (snap.state == CpuState::halted || snap.state == CpuState::paused) {
+        cpu_.halt();
+    } else if (snap.state == CpuState::running) {
+        cpu_.resume();
     }
 
-    // Restore pending pin changes
+    // Restore all data space (GPRs + I/O + SRAM).
+    std::memcpy(ds.data(), snap.data_space_copy.data(), ds.size());
+
+    // Restore pending pin changes and cycle accumulator
     pending_pin_changes_ = snap.pending_pin_changes;
+    cycle_accumulator_ = snap.cycle_accumulator;
 
     // Restore the clock domains bitmask so peripherals tick correctly
     cpu_.set_interrupt_check_interval(64);

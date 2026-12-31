@@ -17,9 +17,11 @@ EventSystem::EventSystem(const EvsysDescriptor& desc) : desc_(desc) {
 
     if (desc_.sync_channel_count > 0) {
         sync_channels_.resize(desc_.sync_channel_count, 0);
+        sync_channel_levels_.resize(desc_.sync_channel_count, false);
     }
     if (desc_.sync_user_count > 0) {
         sync_users_.resize(desc_.sync_user_count, 0);
+        sync_callbacks_.resize(desc_.sync_user_count, nullptr);
     }
 
     size_t ridx = 0;
@@ -46,11 +48,13 @@ EventSystem::EventSystem(const EvsysDescriptor& desc) : desc_(desc) {
 void EventSystem::reset() noexcept {
     strobe_ = 0;
     sync_strobe_ = 0;
+    recursion_depth_ = 0;
     std::fill(channels_.begin(), channels_.end(), 0);
     std::fill(users_.begin(), users_.end(), 0);
     std::fill(sync_channels_.begin(), sync_channels_.end(), 0);
     std::fill(sync_users_.begin(), sync_users_.end(), 0);
     std::fill(channel_levels_.begin(), channel_levels_.end(), false);
+    std::fill(sync_channel_levels_.begin(), sync_channel_levels_.end(), false);
     rebuild_cache();
 }
 
@@ -61,10 +65,12 @@ std::span<const AddressRange> EventSystem::mapped_ranges() const noexcept {
 }
 
 u8 EventSystem::read(u16 address) noexcept {
-    if (address == desc_.strobe_address) return strobe_;
-    if (desc_.sync_strobe_address != 0 && address == desc_.sync_strobe_address) return sync_strobe_;
+    // Strobe registers are write-only and read as 0x00
+    if (desc_.strobe_address != 0 && address == desc_.strobe_address) return 0x00U;
+    if (desc_.sync_strobe_address != 0 && address == desc_.sync_strobe_address) return 0x00U;
     
-    if (address >= desc_.channels_address && address < desc_.channels_address + desc_.channel_count) {
+    if (desc_.channels_address != 0 && address >= desc_.channels_address &&
+        address < desc_.channels_address + desc_.channel_count) {
         return channels_[address - desc_.channels_address];
     }
     if (desc_.sync_channels_address != 0 && address >= desc_.sync_channels_address &&
@@ -72,7 +78,8 @@ u8 EventSystem::read(u16 address) noexcept {
         return sync_channels_[address - desc_.sync_channels_address];
     }
     
-    if (address >= desc_.users_address && address < desc_.users_address + desc_.user_count) {
+    if (desc_.users_address != 0 && address >= desc_.users_address &&
+        address < desc_.users_address + desc_.user_count) {
         return users_[address - desc_.users_address];
     }
     if (desc_.sync_users_address != 0 && address >= desc_.sync_users_address &&
@@ -84,43 +91,58 @@ u8 EventSystem::read(u16 address) noexcept {
 }
 
 void EventSystem::write(u16 address, u8 value) noexcept {
-    if (address == desc_.strobe_address) {
-        strobe_ = value;
-        for (u8 i = 0; i < desc_.channel_count; ++i) {
-            if (value & (1 << i)) {
-                // Strobe generates a pulse (true then false)
+    static constexpr u8 kMaxRecursionDepth = 8;
+
+    if (desc_.strobe_address != 0 && address == desc_.strobe_address) {
+        if (recursion_depth_ >= kMaxRecursionDepth) return;
+        struct DepthGuard {
+            u8& d;
+            ~DepthGuard() { --d; }
+        } guard{recursion_depth_};
+        ++recursion_depth_;
+        strobe_ = 0x00U;
+        for (size_t i = 0; i < channels_.size() && i < 8; ++i) {
+            if (value & (1U << i)) {
                 channel_levels_[i] = true;
                 for (size_t u = 0; u < users_.size(); ++u) {
-                    if (users_[u] == (i + 1)) {
-                        if (callbacks_[u]) {
-                            callbacks_[u](true);
-                            callbacks_[u](false);
-                        }
+                    if (users_[u] == (i + 1U) && u < callbacks_.size() && callbacks_[u]) {
+                        callbacks_[u](true);
+                        callbacks_[u](false);
                     }
                 }
                 channel_levels_[i] = false;
             }
         }
-    } else if (address >= desc_.channels_address && address < desc_.channels_address + desc_.channel_count) {
+    } else if (desc_.channels_address != 0 && address >= desc_.channels_address &&
+               address < desc_.channels_address + desc_.channel_count) {
         channels_[address - desc_.channels_address] = value;
         rebuild_cache();
     } else if (desc_.sync_strobe_address != 0 && address == desc_.sync_strobe_address) {
-        sync_strobe_ = value;
+        if (recursion_depth_ >= kMaxRecursionDepth) return;
+        struct DepthGuard {
+            u8& d;
+            ~DepthGuard() { --d; }
+        } guard{recursion_depth_};
+        ++recursion_depth_;
+        sync_strobe_ = 0x00U;
         for (size_t i = 0; i < sync_channels_.size() && i < 8; ++i) {
             if (value & (1U << i)) {
+                sync_channel_levels_[i] = true;
                 for (size_t u = 0; u < sync_users_.size(); ++u) {
-                    if (sync_users_[u] == (i + 1U) && u < callbacks_.size() && callbacks_[u]) {
-                        callbacks_[u](true);
-                        callbacks_[u](false);
+                    if (sync_users_[u] == (i + 1U) && u < sync_callbacks_.size() && sync_callbacks_[u]) {
+                        sync_callbacks_[u](true);
+                        sync_callbacks_[u](false);
                     }
                 }
+                sync_channel_levels_[i] = false;
             }
         }
     } else if (desc_.sync_channels_address != 0 && address >= desc_.sync_channels_address &&
                address < desc_.sync_channels_address + desc_.sync_channel_count) {
         sync_channels_[address - desc_.sync_channels_address] = value;
         rebuild_cache();
-    } else if (address >= desc_.users_address && address < desc_.users_address + desc_.user_count) {
+    } else if (desc_.users_address != 0 && address >= desc_.users_address &&
+               address < desc_.users_address + desc_.user_count) {
         users_[address - desc_.users_address] = value;
         Logger::debug("EVSYS: User set to channel " + std::to_string(value));
         rebuild_cache();
@@ -137,11 +159,24 @@ void EventSystem::tick(u64) noexcept {
 
 void EventSystem::trigger_event(u8 generator_id, bool level) noexcept {
     if (generator_id == 0) return; // OFF
+    static constexpr u8 kMaxRecursionDepth = 8;
+    if (recursion_depth_ >= kMaxRecursionDepth) return;
+    struct DepthGuard {
+        u8& d;
+        ~DepthGuard() { --d; }
+    } guard{recursion_depth_};
+    ++recursion_depth_;
     
-    // Update channel levels first
+    // Update async channel levels
     for (size_t c = 0; c < channels_.size(); ++c) {
         if (channels_[c] == generator_id) {
             channel_levels_[c] = level;
+        }
+    }
+    // Update sync channel levels
+    for (size_t c = 0; c < sync_channels_.size(); ++c) {
+        if (sync_channels_[c] == generator_id) {
+            sync_channel_levels_[c] = level;
         }
     }
 
@@ -152,11 +187,20 @@ void EventSystem::trigger_event(u8 generator_id, bool level) noexcept {
         }
     }
 
-    // Routed users via cache
+    // Routed async users via cache
     if (auto it = routing_cache_.find(generator_id); it != routing_cache_.end()) {
         for (u8 user_index : it->second) {
-            if (callbacks_[user_index]) {
+            if (user_index < callbacks_.size() && callbacks_[user_index]) {
                 callbacks_[user_index](level);
+            }
+        }
+    }
+
+    // Routed sync users via separate sync cache
+    if (auto it = sync_routing_cache_.find(generator_id); it != sync_routing_cache_.end()) {
+        for (u8 user_index : it->second) {
+            if (user_index < sync_callbacks_.size() && sync_callbacks_[user_index]) {
+                sync_callbacks_[user_index](level);
             }
         }
     }
@@ -181,12 +225,12 @@ bool EventSystem::get_user_level(u8 user_index) const noexcept {
 
 void EventSystem::rebuild_cache() noexcept {
     routing_cache_.clear();
+    sync_routing_cache_.clear();
     
     for (size_t c = 0; c < channels_.size(); ++c) {
         u8 generator_id = channels_[c];
         if (generator_id == 0) continue;
         
-        // Find all users of this channel (c + 1)
         for (size_t u = 0; u < users_.size(); ++u) {
             if (users_[u] == static_cast<u8>(c + 1)) {
                 routing_cache_[generator_id].push_back(static_cast<u8>(u));
@@ -199,7 +243,7 @@ void EventSystem::rebuild_cache() noexcept {
         if (generator_id == 0) continue;
         for (size_t u = 0; u < sync_users_.size(); ++u) {
             if (sync_users_[u] == static_cast<u8>(c + 1)) {
-                routing_cache_[generator_id].push_back(static_cast<u8>(u));
+                sync_routing_cache_[generator_id].push_back(static_cast<u8>(u));
             }
         }
     }

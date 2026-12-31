@@ -451,7 +451,7 @@ TEST_CASE("tinyAVR 0/1-series EVSYS split ASYNC/SYNC, DAC0/1/2, SYSCFG.REVID, an
         bus.write_data(0x181U, 0x03U); // SYNCSTROBE
         bus.write_data(0x18AU, 0x05U); // SYNCCH0
         bus.write_data(0x1A2U, 0x01U); // SYNCUSER0
-        CHECK(bus.read_data(0x181U) == 0x03U);
+        CHECK(bus.read_data(0x181U) == 0x00U);
         CHECK(bus.read_data(0x18AU) == 0x05U);
         CHECK(bus.read_data(0x1A2U) == 0x01U);
         CHECK(attiny412.adcs8x[0].user_event_address == 0x193U);

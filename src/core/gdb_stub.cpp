@@ -33,13 +33,13 @@ void GdbStub::start(uint16_t port) {
 
 void GdbStub::stop() {
     running_ = false;
-    if (server_fd_ != kInvalidSocket) {
-        socket_close(server_fd_);
-        server_fd_ = kInvalidSocket;
+    socket_t sfd = server_fd_.exchange(kInvalidSocket);
+    if (sfd != kInvalidSocket) {
+        socket_close(sfd);
     }
-    if (client_fd_ != kInvalidSocket) {
-        socket_close(client_fd_);
-        client_fd_ = kInvalidSocket;
+    socket_t cfd = client_fd_.exchange(kInvalidSocket);
+    if (cfd != kInvalidSocket) {
+        socket_close(cfd);
     }
     if (listen_thread_.joinable()) {
         listen_thread_.join();
@@ -47,125 +47,162 @@ void GdbStub::stop() {
 }
 
 void GdbStub::listen_loop() {
-    server_fd_ = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
-    if (!is_valid_socket(server_fd_)) return;
+    socket_t sfd = static_cast<socket_t>(socket(AF_INET, SOCK_STREAM, 0));
+    if (!is_valid_socket(sfd)) return;
+    server_fd_.store(sfd);
 
     int opt = 1;
-    setsockopt(server_fd_, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
+    setsockopt(sfd, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&opt), sizeof(opt));
 
     sockaddr_in addr {};
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     addr.sin_port = htons(port_);
 
-    if (bind(server_fd_, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0) {
+    if (bind(sfd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0) {
         std::cerr << "GDB Stub bind() failed on port " << port_.load()
                   << ": " << std::strerror(socket_error()) << std::endl;
         port_.store(0);
         running_ = false;
-        socket_close(server_fd_);
-        server_fd_ = kInvalidSocket;
+        socket_t cur = server_fd_.exchange(kInvalidSocket);
+        if (cur != kInvalidSocket) socket_close(cur);
         return;
     }
 
     sockaddr_in bound_addr {};
     socklen_t bound_len = sizeof(bound_addr);
-    if (getsockname(server_fd_, reinterpret_cast<sockaddr*>(&bound_addr), &bound_len) == 0) {
+    if (getsockname(sfd, reinterpret_cast<sockaddr*>(&bound_addr), &bound_len) == 0) {
         port_.store(ntohs(bound_addr.sin_port));
     }
 
-    if (listen(server_fd_, 1) < 0) {
+    if (listen(sfd, 1) < 0) {
         std::cerr << "GDB Stub listen() failed on port " << port_.load()
                   << ": " << std::strerror(socket_error()) << std::endl;
         port_.store(0);
         running_ = false;
-        socket_close(server_fd_);
-        server_fd_ = kInvalidSocket;
+        socket_t cur = server_fd_.exchange(kInvalidSocket);
+        if (cur != kInvalidSocket) socket_close(cur);
         return;
     }
 
     std::cout << "GDB Stub listening on port " << port_.load() << std::endl;
 
     while (running_) {
+        socket_t cur_sfd = server_fd_.load();
+        if (!is_valid_socket(cur_sfd)) break;
 #ifdef _WIN32
         fd_set read_fds;
         FD_ZERO(&read_fds);
-        FD_SET(server_fd_, &read_fds);
+        FD_SET(cur_sfd, &read_fds);
         struct timeval tv;
         tv.tv_sec = 1;
         tv.tv_usec = 0;
         int sel_ret = select(0, &read_fds, nullptr, nullptr, &tv);
-        if (sel_ret > 0 && FD_ISSET(server_fd_, &read_fds)) {
+        if (sel_ret > 0 && FD_ISSET(cur_sfd, &read_fds)) {
 #else
         struct pollfd pfd {};
-        pfd.fd = server_fd_;
+        pfd.fd = cur_sfd;
         pfd.events = POLLIN;
         if (poll(&pfd, 1, 1000) > 0) {
 #endif
-            client_fd_ = accept(server_fd_, nullptr, nullptr);
-            if (is_valid_socket(client_fd_)) {
+            socket_t cfd = accept(cur_sfd, nullptr, nullptr);
+            if (is_valid_socket(cfd)) {
+                client_fd_.store(cfd);
                 std::cout << "GDB Client connected" << std::endl;
                 client_loop();
-                socket_close(client_fd_);
-                client_fd_ = kInvalidSocket;
+                socket_t old_cfd = client_fd_.exchange(kInvalidSocket);
+                if (old_cfd != kInvalidSocket) socket_close(old_cfd);
             }
         }
     }
 }
 
 void GdbStub::client_loop() {
-    while (running_ && client_fd_ != kInvalidSocket) {
-        std::string packet = receive_packet();
-        if (packet.empty()) break; // Connection closed or error
+    while (running_ && client_fd_.load() != kInvalidSocket) {
+        std::string packet;
+        bool checksum_error = false;
+        if (!receive_packet(packet, checksum_error)) {
+            if (checksum_error) continue; // NACK sent; retry next packet
+            break; // Connection closed or fatal error
+        }
 
         handle_packet(packet);
     }
 }
 
-std::string GdbStub::receive_packet() {
+std::string GdbStub::rsp_unescape(const std::string& raw) {
+    std::string out;
+    out.reserve(raw.size());
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '}' && i + 1 < raw.size()) {
+            out.push_back(static_cast<char>(raw[i + 1] ^ 0x20));
+            ++i;
+        } else {
+            out.push_back(raw[i]);
+        }
+    }
+    return out;
+}
+
+bool GdbStub::receive_packet(std::string& out_packet, bool& out_checksum_error) {
     static constexpr size_t kMaxPacketSize = 65536U;
+    out_packet.clear();
+    out_checksum_error = false;
+    socket_t cfd = client_fd_.load();
+    if (cfd == kInvalidSocket) return false;
+
+    auto read_one = [&](char& c) -> bool {
+        while (running_) {
+            socket_t cur = client_fd_.load();
+            if (cur == kInvalidSocket) return false;
+#ifdef _WIN32
+            const int n = recv(cur, &c, 1, 0);
+            if (n == 1) return true;
+            if (n == 0) return false;
+            if (socket_error() == WSAEINTR) continue;
+            return false;
+#else
+            const ssize_t n = read(cur, &c, 1);
+            if (n == 1) return true;
+            if (n == 0) return false;
+            if (errno == EINTR) continue;
+            return false;
+#endif
+        }
+        return false;
+    };
+
     char ch = 0;
     std::string packet;
     bool saw_start = false;
 
     // Wait for '$'
-#ifdef _WIN32
-    while (recv(client_fd_, &ch, 1, 0) == 1) {
-#else
-    while (read(client_fd_, &ch, 1) == 1) {
-#endif
+    while (read_one(ch)) {
         if (ch == '$') { saw_start = true; break; }
         if (ch == 0x03) { // Ctrl-C
-            cpu_.halt();
+            {
+                std::lock_guard<std::mutex> lock(cpu_mutex_);
+                cpu_.halt();
+            }
+            waiting_for_stop_.store(false);
             send_packet("S05"); // Signal 5 = TRAP
         }
     }
-    if (!saw_start) return "";
+    if (!saw_start) return false;
 
     // Read until '#' (bounded to prevent unbounded memory growth / DoS)
     bool saw_end = false;
-#ifdef _WIN32
-    while (recv(client_fd_, &ch, 1, 0) == 1) {
-#else
-    while (read(client_fd_, &ch, 1) == 1) {
-#endif
+    while (read_one(ch)) {
         if (ch == '#') { saw_end = true; break; }
-        if (packet.size() >= kMaxPacketSize) return "";
+        if (packet.size() >= kMaxPacketSize) return false;
         packet += ch;
     }
-    if (!saw_end) return "";
+    if (!saw_end) return false;
 
-    // Read checksum (2 bytes, handling short reads)
+    // Read checksum (2 bytes, handling short reads & EINTR)
     char sum[2] = {0, 0};
-    size_t got = 0;
-    while (got < 2) {
-#ifdef _WIN32
-        const int n = recv(client_fd_, sum + got, static_cast<int>(2 - got), 0);
-#else
-        const ssize_t n = read(client_fd_, sum + got, 2 - got);
-#endif
-        if (n <= 0) return "";
-        got += static_cast<size_t>(n);
+    for (size_t got = 0; got < 2; ++got) {
+        if (!read_one(sum[got])) return false;
     }
 
     auto hex_val = [](char c) -> int {
@@ -181,17 +218,31 @@ std::string GdbStub::receive_packet() {
 
     // Send ACK ('+') on valid checksum or NACK ('-') on mismatch
     const char ack = valid ? '+' : '-';
+    {
+        std::lock_guard<std::mutex> slock(send_mutex_);
+        socket_t cur = client_fd_.load();
+        if (cur == kInvalidSocket) return false;
 #ifdef _WIN32
-    if (send(client_fd_, &ack, 1, 0) < 0) return "";
+        if (send(cur, &ack, 1, 0) < 0) return false;
 #else
-    if (write(client_fd_, &ack, 1) < 0) return "";
+        ssize_t n = -1;
+        do { n = write(cur, &ack, 1); } while (n < 0 && errno == EINTR);
+        if (n < 0) return false;
 #endif
+    }
 
-    return valid ? packet : "";
+    if (!valid) {
+        out_checksum_error = true;
+        return false;
+    }
+    out_packet = rsp_unescape(packet);
+    return true;
 }
 
 void GdbStub::send_packet(const std::string& data) {
-    if (client_fd_ == kInvalidSocket) return;
+    std::lock_guard<std::mutex> slock(send_mutex_);
+    socket_t cfd = client_fd_.load();
+    if (cfd == kInvalidSocket) return;
     
     std::string packet = "$" + data + "#";
     uint8_t sum = checksum(data);
@@ -200,12 +251,23 @@ void GdbStub::send_packet(const std::string& data) {
     ss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(sum);
     packet += ss.str();
 
+    size_t sent = 0;
+    while (sent < packet.length()) {
 #ifdef _WIN32
-    if (send(client_fd_, packet.c_str(), static_cast<int>(packet.length()), 0) < 0) {
+        const int n = send(cfd, packet.c_str() + sent, static_cast<int>(packet.length() - sent), 0);
+        if (n < 0) {
+            if (socket_error() == WSAEINTR) continue;
+            break;
+        }
 #else
-    if (write(client_fd_, packet.c_str(), packet.length()) < 0) {
+        const ssize_t n = write(cfd, packet.c_str() + sent, packet.length() - sent);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
 #endif
-        // Handle error if needed
+        if (n == 0) break;
+        sent += static_cast<size_t>(n);
     }
 }
 
@@ -339,17 +401,25 @@ void GdbStub::handle_memory_read(const std::string& cmd) {
     }
 
     std::vector<uint8_t> data(static_cast<size_t>(len));
-    for (uint64_t i = 0; i < len; ++i) {
-        uint64_t curr_addr = addr + i;
-        if (curr_addr < 0x800000) {
-            // Flash Space (0x0..0x7FFFFF)
-            data[static_cast<size_t>(i)] = bus_.read_program_byte(static_cast<uint32_t>(curr_addr));
-        } else if (curr_addr >= 0x800000 && curr_addr < 0x810000) {
-            // Data Space (0x800000..0x80FFFF)
-            data[static_cast<size_t>(i)] = bus_.read_data(static_cast<uint16_t>(curr_addr - 0x800000));
-        } else {
-            // Unsupported or Reserved
-            data[static_cast<size_t>(i)] = 0;
+    const auto& dev = bus_.device();
+    {
+        std::lock_guard<std::mutex> lock(cpu_mutex_);
+        for (uint64_t i = 0; i < len; ++i) {
+            uint64_t curr_addr = addr + i;
+            if (curr_addr < 0x800000) {
+                // Flash Space (0x0..0x7FFFFF)
+                data[static_cast<size_t>(i)] = bus_.read_program_byte(static_cast<uint32_t>(curr_addr));
+            } else if (curr_addr >= 0x800000 && curr_addr < 0x810000) {
+                // Data Space (0x800000..0x80FFFF)
+                data[static_cast<size_t>(i)] = bus_.read_data(static_cast<uint16_t>(curr_addr - 0x800000));
+            } else if (curr_addr >= 0x810000 && dev.mapped_eeprom.size > 0 &&
+                       (curr_addr - 0x810000) < dev.mapped_eeprom.size) {
+                const u16 eep_addr = static_cast<u16>(dev.mapped_eeprom.data_start + (curr_addr - 0x810000));
+                data[static_cast<size_t>(i)] = bus_.read_data(eep_addr);
+            } else {
+                // Unsupported or Reserved
+                data[static_cast<size_t>(i)] = 0;
+            }
         }
     }
 
@@ -381,30 +451,40 @@ void GdbStub::handle_memory_write(const std::string& cmd) {
         return;
     }
 
-    for (uint32_t i = 0; i < len; ++i) {
-        const size_t offset = static_cast<size_t>(i) * 2U;
-        std::string byte_hex = hex_data.substr(offset, 2);
-        uint8_t val = 0;
-        try {
-            val = static_cast<uint8_t>(std::stoul(byte_hex, nullptr, 16));
-        } catch (...) {
-            send_packet("E01");
-            return;
-        }
-        uint32_t curr_addr = addr + i;
+    const auto& dev = bus_.device();
+    bool unsupported = false;
+    {
+        std::lock_guard<std::mutex> lock(cpu_mutex_);
+        for (uint32_t i = 0; i < len; ++i) {
+            const size_t offset = static_cast<size_t>(i) * 2U;
+            std::string byte_hex = hex_data.substr(offset, 2);
+            uint8_t val = 0;
+            try {
+                val = static_cast<uint8_t>(std::stoul(byte_hex, nullptr, 16));
+            } catch (...) {
+                send_packet("E01");
+                return;
+            }
+            uint32_t curr_addr = addr + i;
 
-        if (curr_addr < 0x800000) {
-            // Flash write (requires NVM/SPM usually, but GDB might want to force it for patches)
-            // For now, only support SRAM writes
-        } else if (curr_addr >= 0x800000 && curr_addr < 0x810000) {
-            bus_.write_data(static_cast<uint16_t>(curr_addr - 0x800000), val);
+            if (curr_addr >= 0x800000 && curr_addr < 0x810000) {
+                bus_.write_data(static_cast<uint16_t>(curr_addr - 0x800000), val);
+            } else if (curr_addr >= 0x810000 && dev.mapped_eeprom.size > 0 &&
+                       (curr_addr - 0x810000) < dev.mapped_eeprom.size) {
+                const u16 eep_addr = static_cast<u16>(dev.mapped_eeprom.data_start + (curr_addr - 0x810000));
+                bus_.write_data(eep_addr, val);
+            } else {
+                unsupported = true;
+            }
         }
     }
 
-    send_packet("OK");
+    send_packet(unsupported ? "E01" : "OK");
 }
 
 void GdbStub::handle_continue() {
+    waiting_for_stop_.store(true);
+    std::lock_guard<std::mutex> lock(cpu_mutex_);
     cpu_.resume();
 }
 
@@ -425,15 +505,19 @@ void GdbStub::handle_vcont(const std::string& cmd) {
 }
 
 void GdbStub::handle_step() {
-    cpu_.resume();
-    cpu_.step();
-    cpu_.halt();
+    {
+        std::lock_guard<std::mutex> lock(cpu_mutex_);
+        cpu_.resume();
+        cpu_.step();
+        cpu_.halt();
+    }
+    waiting_for_stop_.store(false);
     send_packet("S05");
 }
 
 void GdbStub::handle_query(const std::string& cmd) {
-    if (cmd == "qSupported") {
-        send_packet("PacketSize=1024;hwbreak+;swbreak+;vCont+");
+    if (cmd.rfind("qSupported", 0) == 0) {
+        send_packet("PacketSize=2000;hwbreak+;swbreak+;vCont+");
     } else if (cmd.find("qAttached") == 0) {
         send_packet("1");
     } else if (cmd.find("qfThreadInfo") == 0) {
@@ -488,6 +572,7 @@ void GdbStub::handle_register_write_single(const std::string& cmd) {
         return;
     }
 
+    std::lock_guard<std::mutex> lock(cpu_mutex_);
     if (reg_idx < 32) {
         cpu_.registers()[static_cast<size_t>(reg_idx)] = bytes[0];
     } else if (reg_idx == 32) { // SREG (1 byte)
@@ -523,7 +608,13 @@ void GdbStub::handle_register_write_single(const std::string& cmd) {
 }
 
 void GdbStub::handle_breakpoint_set(const std::string& cmd) {
-    // Z0,addr,kind
+    // Z<type>,addr,kind
+    if (cmd.size() < 2) { send_packet("E01"); return; }
+    const char type = cmd[1];
+    if (type != '0' && type != '1') {
+        send_packet(""); // Unsupported watchpoint type
+        return;
+    }
     size_t comma1 = cmd.find(',');
     if (comma1 == std::string::npos) { send_packet("E01"); return; }
     size_t comma2 = cmd.find(',', comma1 + 1);
@@ -542,7 +633,13 @@ void GdbStub::handle_breakpoint_set(const std::string& cmd) {
 }
 
 void GdbStub::handle_breakpoint_remove(const std::string& cmd) {
-    // z0,addr,kind
+    // z<type>,addr,kind
+    if (cmd.size() < 2) { send_packet("E01"); return; }
+    const char type = cmd[1];
+    if (type != '0' && type != '1') {
+        send_packet(""); // Unsupported watchpoint type
+        return;
+    }
     size_t comma1 = cmd.find(',');
     if (comma1 == std::string::npos) { send_packet("E01"); return; }
     size_t comma2 = cmd.find(',', comma1 + 1);
@@ -565,10 +662,17 @@ void GdbStub::on_instruction(u32 address, u16 opcode, std::string_view mnemonic)
     (void)mnemonic;
     
     uint32_t byte_addr = address * 2;
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (breakpoints_.count(byte_addr)) {
+    bool hit = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        hit = (breakpoints_.count(byte_addr) != 0);
+    }
+    if (hit) {
         cpu_.halt();
-        send_packet("S05");
+        bool expected = true;
+        if (waiting_for_stop_.compare_exchange_strong(expected, false)) {
+            send_packet("S05");
+        }
     }
 }
 

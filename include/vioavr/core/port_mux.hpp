@@ -63,48 +63,64 @@ public:
         if (tcaroutea_ != old_tca || tcbroutea_ != old_tcb || usartroutea_ != old_usart || twispiroutea_ != old_twispi || evoutroutea_ != old_evout) {
              if (pin_mux_) {
                  // Release TCA0 old pins
-                 u8 old_tca_port = old_tca & 0x07;
-                 if (old_tca_port < 6) {
-                     for (u8 i = 0; i < 6; ++i) pin_mux_->release_pin(old_tca_port, i, PinOwner::timer);
+                 if (tcaroutea_ != old_tca) {
+                     u8 old_tca_port = old_tca & 0x07;
+                     if (old_tca_port < 6) {
+                         for (u8 i = 0; i < 6; ++i) {
+                             pin_mux_->release_pin(old_tca_port, desc_.tca_wo_pin_bit[i], PinOwner::timer);
+                         }
+                     }
                  }
 
-                 // Release TCB old pins (they are independent, easier to just release all TCB possible pins)
-                 // TCB0/1 are PORTA/PORTF, TCB2 is PORTC/PORTB, TCB3 is PORTB/PORTC
-                 // For now, simpler to just let observers handle it if they knew, 
-                 // but since they don't, we do a targeted release.
+                 // Release TCB old pins
                  auto release_tcb = [&](u8 idx) {
                     u8 old_alt = (old_tcb >> idx) & 0x01;
-                    u8 p, b;
-                    if (idx == 0) { p = (old_alt == 0) ? 0 : 5; b = (old_alt == 0) ? 2: 4; }
-                    else if (idx == 1) { p = (old_alt == 0) ? 0 : 5; b = (old_alt == 0) ? 3: 5; }
-                    else if (idx == 2) { p = (old_alt == 0) ? 2 : 1; b = (old_alt == 0) ? 0: 4; }
-                    else if (idx == 3) { p = (old_alt == 0) ? 1 : 2; b = (old_alt == 0) ? 5: 1; }
-                    else return;
-                    pin_mux_->release_pin(p, b, PinOwner::timer);
+                    auto [p, b] = get_tcb_pin_for_alt(idx, old_alt);
+                    if (p < 6 && b < 8) pin_mux_->release_pin(p, b, PinOwner::timer);
                  };
-                  if (tcbroutea_ != old_tcb) {
-                      for (u8 i = 0; i < 4; ++i) release_tcb(i);
-                  }
+                 if (tcbroutea_ != old_tcb) {
+                     for (u8 i = 0; i < 4; ++i) release_tcb(i);
+                 }
 
-                   if (usartroutea_ != old_usart) {
-                       for (u8 i = 0; i < 4; ++i) {
-                           auto old_txd = get_usart_txd_pin(i, old_usart);
-                           auto old_rxd = get_usart_rxd_pin(i, old_usart);
-                           if (old_txd.first < 6) pin_mux_->release_pin(old_txd.first, old_txd.second, PinOwner::uart);
-                           if (old_rxd.first < 6) pin_mux_->release_pin(old_rxd.first, old_rxd.second, PinOwner::uart);
-                       }
-                   }
+                 if (twispiroutea_ != old_twispi) {
+                     for (u8 i = 0; i < 2; ++i) {
+                         auto release_spi = [&](PeripheralRoute SpiRouteGroup::* member) {
+                             auto [p, b] = get_spi_pin_for_route(member, i, old_twispi);
+                             if (p < 6 && b < 8) pin_mux_->release_pin(p, b, PinOwner::spi);
+                         };
+                         release_spi(&SpiRouteGroup::mosi);
+                         release_spi(&SpiRouteGroup::miso);
+                         release_spi(&SpiRouteGroup::sck);
+                         release_spi(&SpiRouteGroup::ss);
 
-                   if (evoutroutea_ != old_evout) {
-                       for (u8 i = 0; i < 4; ++i) {
-                           if (evout_claimed_mask_ & (1 << i)) {
-                               u8 old_port = (old_evout >> (i * 2)) & 0x03;
-                               if (old_port < 6) pin_mux_->release_pin(old_port, i, PinOwner::evout);
-                           }
-                       }
-                       evout_claimed_mask_ = 0;
-                   }
-               }
+                         auto release_twi = [&](PeripheralRoute TwiRouteGroup::* member) {
+                             auto [p, b] = get_twi_pin_for_route(member, i, old_twispi);
+                             if (p < 6 && b < 8) pin_mux_->release_pin(p, b, PinOwner::twi);
+                         };
+                         release_twi(&TwiRouteGroup::sda);
+                         release_twi(&TwiRouteGroup::scl);
+                     }
+                 }
+
+                 if (usartroutea_ != old_usart) {
+                     for (u8 i = 0; i < 4; ++i) {
+                         auto old_txd = get_usart_txd_pin(i, old_usart);
+                         auto old_rxd = get_usart_rxd_pin(i, old_usart);
+                         if (old_txd.first < 6) pin_mux_->release_pin(old_txd.first, old_txd.second, PinOwner::uart);
+                         if (old_rxd.first < 6) pin_mux_->release_pin(old_rxd.first, old_rxd.second, PinOwner::uart);
+                     }
+                 }
+
+                 if (evoutroutea_ != old_evout) {
+                     for (u8 i = 0; i < 4; ++i) {
+                         if (evout_claimed_mask_ & (1 << i)) {
+                             u8 old_port = (old_evout >> (i * 2)) & 0x03;
+                             if (old_port < 6) pin_mux_->release_pin(old_port, i, PinOwner::evout);
+                         }
+                     }
+                     evout_claimed_mask_ = 0;
+                 }
+             }
 
              for (auto* observer : observers_) {
                  observer->on_routing_changed();
@@ -119,6 +135,8 @@ public:
         usartroutea_ = 0;
         evoutroutea_ = 0;
         evout_claimed_mask_ = 0;
+        tca0_wo_enabled_mask_ = 0;
+        tce0_wo_enabled_mask_ = 0;
         tcaroutea_ = 0;
         tcbroutea_ = 0;
     }
@@ -346,18 +364,31 @@ public:
     }
 
 private:
-    std::pair<u8, u8> get_tcb_pin(u8 tcb_index) const noexcept {
-        u8 alt = (tcbroutea_ >> tcb_index) & 0x01;
+    std::pair<u8, u8> get_tcb_pin_for_alt(u8 tcb_index, u8 alt) const noexcept {
+        if (tcb_index >= 4 || alt >= 2) return {0xFF, 0xFF};
+        const u8 bit = desc_.tcb_pin_bit[tcb_index][alt];
+        const u16 addr = desc_.tcb_pin_addr[tcb_index][alt];
+        if (bit != 0xFFU && addr != 0) {
+            auto it = port_indices_.find(addr);
+            if (it != port_indices_.end()) return {it->second, bit};
+            return {0xFF, 0xFF};
+        }
+        // Fallback for ATmega4809 default descriptor layout
         if (tcb_index == 0) return (alt == 0) ? std::make_pair(0, 2) : std::make_pair(5, 4);
         if (tcb_index == 1) return (alt == 0) ? std::make_pair(0, 3) : std::make_pair(5, 5);
         if (tcb_index == 2) return (alt == 0) ? std::make_pair(2, 0) : std::make_pair(1, 4);
         if (tcb_index == 3) return (alt == 0) ? std::make_pair(1, 5) : std::make_pair(2, 1);
-        return {0, 0};
+        return {0xFF, 0xFF};
     }
 
-    std::pair<u8, u8> get_spi_pin(PeripheralRoute SpiRouteGroup::* member, u8 spi_index) const noexcept {
+    std::pair<u8, u8> get_tcb_pin(u8 tcb_index) const noexcept {
+        u8 alt = (tcbroutea_ >> tcb_index) & 0x01;
+        return get_tcb_pin_for_alt(tcb_index, alt);
+    }
+
+    std::pair<u8, u8> get_spi_pin_for_route(PeripheralRoute SpiRouteGroup::* member, u8 spi_index, u8 route_val) const noexcept {
         if (spi_index >= 2) return {0xFF, 0xFF};
-        u8 val = (twispiroutea_ >> (spi_index * 2)) & 0x03;
+        u8 val = (route_val >> (spi_index * 2)) & 0x03;
         
         const auto& route = (desc_.spi[spi_index].*member);
         u16 addr = route.pin_addr[val];
@@ -369,9 +400,13 @@ private:
         return {it->second, bit};
     }
 
-    std::pair<u8, u8> get_twi_pin(PeripheralRoute TwiRouteGroup::* member, u8 twi_index) const noexcept {
+    std::pair<u8, u8> get_spi_pin(PeripheralRoute SpiRouteGroup::* member, u8 spi_index) const noexcept {
+        return get_spi_pin_for_route(member, spi_index, twispiroutea_);
+    }
+
+    std::pair<u8, u8> get_twi_pin_for_route(PeripheralRoute TwiRouteGroup::* member, u8 twi_index, u8 route_val) const noexcept {
         if (twi_index >= 2) return {0xFF, 0xFF};
-        u8 val = (twispiroutea_ >> (twi_index * 2 + 4)) & 0x03;
+        u8 val = (route_val >> (twi_index * 2 + 4)) & 0x03;
         
         const auto& route = (desc_.twi[twi_index].*member);
         u16 addr = route.pin_addr[val];
@@ -381,6 +416,10 @@ private:
         auto it = port_indices_.find(addr);
         if (it == port_indices_.end()) return {0xFF, 0xFF};
         return {it->second, bit};
+    }
+
+    std::pair<u8, u8> get_twi_pin(PeripheralRoute TwiRouteGroup::* member, u8 twi_index) const noexcept {
+        return get_twi_pin_for_route(member, twi_index, twispiroutea_);
     }
 
     std::pair<u8, u8> get_usart_txd_pin(u8 usart_index, u8 route) const noexcept {

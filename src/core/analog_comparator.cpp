@@ -23,6 +23,8 @@ void AnalogComparator::reset() noexcept {
     accon_ = 0x00U;
     positive_input_ = 0.0;
     negative_input_ = 0.0;
+    positive_override_ = false;
+    negative_override_ = false;
     output_high_ = false;
     raw_output_ = false;
     pending_ = false;
@@ -107,9 +109,11 @@ void AnalogComparator::on_analog_pin_change(u16 pin_address, u8 bit_index, doubl
     bool changed = false;
     if (pin_address == desc_.aip_pin_address && bit_index == desc_.aip_pin_bit) {
         positive_input_ = voltage;
+        positive_override_ = true;
         changed = true;
     } else if (pin_address == desc_.aim_pin_address && bit_index == desc_.aim_pin_bit) {
         negative_input_ = voltage;
+        negative_override_ = true;
         changed = true;
     }
 
@@ -207,6 +211,8 @@ void AnalogComparator::bind_signal_bank(const AnalogSignalBank& signal_bank, u8 
     signal_bank_ = &signal_bank;
     positive_channel_ = positive_channel;
     negative_channel_ = negative_channel;
+    positive_override_ = false;
+    negative_override_ = false;
 }
 
 void AnalogComparator::connect_adc_auto_trigger(Adc& adc) noexcept {
@@ -231,11 +237,13 @@ void AnalogComparator::connect_adc(const class Adc& adc) noexcept {
 
 void AnalogComparator::set_positive_input_voltage(double voltage) noexcept {
     positive_input_ = voltage;
+    positive_override_ = true;
     evaluate_output();
 }
 
 void AnalogComparator::set_negative_input_voltage(double voltage) noexcept {
     negative_input_ = voltage;
+    negative_override_ = true;
     evaluate_output();
 }
 
@@ -256,8 +264,12 @@ void AnalogComparator::tick(u64 elapsed_cycles) noexcept {
 
 void AnalogComparator::refresh_bound_inputs() noexcept {
     if (signal_bank_) {
-        positive_input_ = signal_bank_->voltage(positive_channel_);
-        negative_input_ = signal_bank_->voltage(negative_channel_);
+        if (!positive_override_) {
+            positive_input_ = signal_bank_->voltage(positive_channel_);
+        }
+        if (!negative_override_) {
+            negative_input_ = signal_bank_->voltage(negative_channel_);
+        }
         evaluate_output();
     }
 }

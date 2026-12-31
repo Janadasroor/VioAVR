@@ -40,6 +40,9 @@ GpioPort::GpioPort(const PortDescriptor& desc, PinMux& pin_mux) noexcept
             desc_.dirset_address, desc_.dirclr_address, desc_.dirtgl_address,
             desc_.outset_address, desc_.outclr_address, desc_.outtgl_address
         };
+        if (desc_.intflags_address != 0U) {
+            addrs.push_back(desc_.intflags_address);
+        }
         for (u8 i=0; i<8; ++i) {
             if (desc_.pin_ctrl_base) addrs.push_back(desc_.pin_ctrl_base + i);
         }
@@ -124,7 +127,10 @@ void GpioPort::tick(const u64 elapsed_cycles) noexcept
             const u8 i = static_cast<u8>(__builtin_ctz(mask));
             mask = static_cast<u8>(mask & (mask - 1U));
             const u8 bit = static_cast<u8>(1U << i);
-            if ((external_levels_ & bit) == 0U && (intflags_ & bit) == 0U) {
+            const bool inven = (pin_ctrl_[i] & 0x80U) != 0U;
+            const bool raw_high = (external_levels_ & bit) != 0U;
+            const bool eff_high = inven ? !raw_high : raw_high;
+            if (!eff_high && (intflags_ & bit) == 0U) {
                 intflags_ |= bit;
                 update_interrupt_state();
             }
@@ -143,15 +149,19 @@ u8 GpioPort::read(const u16 address) noexcept
     }
     if (address == desc_.ddr_address) return ddr_;
     if (address == desc_.port_address) return port_;
-    if (address == desc_.intflags_address) return intflags_;
+    if (desc_.intflags_address != 0U && address == desc_.intflags_address) return intflags_;
     
-    if (desc_.pin_ctrl_base != 0 && address >= desc_.pin_ctrl_base && address < desc_.pin_ctrl_base + 8) {
+    if (desc_.pin_ctrl_base != 0U && address >= desc_.pin_ctrl_base && address < desc_.pin_ctrl_base + 8) {
         return pin_ctrl_[address - desc_.pin_ctrl_base];
     }
     
     // Mega-0 Aliases (DIR and OUT reads)
-    if (address == desc_.dirset_address || address == desc_.dirclr_address || address == desc_.dirtgl_address) return ddr_;
-    if (address == desc_.outset_address || address == desc_.outclr_address || address == desc_.outtgl_address) return port_;
+    if ((desc_.dirset_address != 0U && address == desc_.dirset_address) ||
+        (desc_.dirclr_address != 0U && address == desc_.dirclr_address) ||
+        (desc_.dirtgl_address != 0U && address == desc_.dirtgl_address)) return ddr_;
+    if ((desc_.outset_address != 0U && address == desc_.outset_address) ||
+        (desc_.outclr_address != 0U && address == desc_.outclr_address) ||
+        (desc_.outtgl_address != 0U && address == desc_.outtgl_address)) return port_;
     
     // VPORT
     if (desc_.vport_base != 0xFFFFU) {
@@ -172,45 +182,71 @@ void GpioPort::write(const u16 address, const u8 value) noexcept
     auto apply_port = [&](u8 new_val) {
         const u8 changed = static_cast<u8>(port_ ^ new_val);
         port_ = new_val;
-        pending_changes_mask_ |= (changed & ddr_);
+        pending_changes_mask_ |= static_cast<u8>(changed & ddr_);
         if (pending_changes_mask_ != 0U && bus_ != nullptr) {
             bus_->mark_pin_change_pending();
         }
         update_pin_latched();
     };
+    auto apply_ddr = [&](u8 new_ddr) {
+        const u8 changed = static_cast<u8>(ddr_ ^ new_ddr);
+        ddr_ = new_ddr;
+        const u8 output_changed = static_cast<u8>(changed & port_);
+        if (output_changed != 0U) {
+            pending_changes_mask_ |= output_changed;
+            if (bus_ != nullptr) {
+                bus_->mark_pin_change_pending();
+            }
+        }
+        update_pin_latched();
+    };
 
     if (address == desc_.pin_address) {
-        apply_port(port_ ^ value);
+        apply_port(static_cast<u8>(port_ ^ value));
         return; // Writing to PIN toggles
     }
-    if (address == desc_.ddr_address) { ddr_ = value; update_pin_latched(); return; }
+    if (address == desc_.ddr_address) { apply_ddr(value); return; }
     if (address == desc_.port_address) { apply_port(value); return; }
-    if (address == desc_.intflags_address) { intflags_ &= static_cast<u8>(~value); update_interrupt_state(); return; }
+    if (desc_.intflags_address != 0U && address == desc_.intflags_address) {
+        intflags_ &= static_cast<u8>(~value);
+        update_interrupt_state();
+        return;
+    }
 
-    if (desc_.pin_ctrl_base != 0 && address >= desc_.pin_ctrl_base && address < desc_.pin_ctrl_base + 8) {
+    if (desc_.pin_ctrl_base != 0U && address >= desc_.pin_ctrl_base && address < desc_.pin_ctrl_base + 8) {
         const u8 idx = static_cast<u8>(address - desc_.pin_ctrl_base);
         pin_ctrl_[idx] = value;
         const u8 bit = static_cast<u8>(1U << idx);
-        if ((value & 0x07U) == 0x05U) level_irq_mask_ |= bit;
-        else level_irq_mask_ &= static_cast<u8>(~bit);
+        if ((value & 0x07U) == 0x05U) {
+            level_irq_mask_ |= bit;
+            const bool inven = (value & 0x80U) != 0U;
+            const bool raw_high = (external_levels_ & bit) != 0U;
+            const bool eff_high = inven ? !raw_high : raw_high;
+            if (!eff_high && (intflags_ & bit) == 0U) {
+                intflags_ |= bit;
+                update_interrupt_state();
+            }
+        } else {
+            level_irq_mask_ &= static_cast<u8>(~bit);
+        }
         update_pin_latched();
         return;
     }
     
     // Mega-0
-    if (address == desc_.dirset_address) { ddr_ |= value; update_pin_latched(); return; }
-    if (address == desc_.dirclr_address) { ddr_ &= ~value; update_pin_latched(); return; }
-    if (address == desc_.dirtgl_address) { ddr_ ^= value; update_pin_latched(); return; }
+    if (desc_.dirset_address != 0U && address == desc_.dirset_address) { apply_ddr(static_cast<u8>(ddr_ | value)); return; }
+    if (desc_.dirclr_address != 0U && address == desc_.dirclr_address) { apply_ddr(static_cast<u8>(ddr_ & ~value)); return; }
+    if (desc_.dirtgl_address != 0U && address == desc_.dirtgl_address) { apply_ddr(static_cast<u8>(ddr_ ^ value)); return; }
     
-    if (address == desc_.outset_address) { apply_port(port_ | value); return; }
-    if (address == desc_.outclr_address) { apply_port(port_ & ~value); return; }
-    if (address == desc_.outtgl_address) { apply_port(port_ ^ value); return; }
+    if (desc_.outset_address != 0U && address == desc_.outset_address) { apply_port(static_cast<u8>(port_ | value)); return; }
+    if (desc_.outclr_address != 0U && address == desc_.outclr_address) { apply_port(static_cast<u8>(port_ & ~value)); return; }
+    if (desc_.outtgl_address != 0U && address == desc_.outtgl_address) { apply_port(static_cast<u8>(port_ ^ value)); return; }
     
     // VPORT
     if (desc_.vport_base != 0xFFFFU) {
-        if (address == desc_.vport_base + 0) { ddr_ = value; update_pin_latched(); return; }
+        if (address == desc_.vport_base + 0) { apply_ddr(value); return; }
         if (address == desc_.vport_base + 1) { apply_port(value); return; }
-        if (address == desc_.vport_base + 2) { apply_port(port_ ^ value); return; }
+        if (address == desc_.vport_base + 2) { apply_port(static_cast<u8>(port_ ^ value)); return; }
         if (address == desc_.vport_base + 3) { intflags_ &= static_cast<u8>(~value); update_interrupt_state(); return; }
     }
 }
@@ -273,8 +309,11 @@ bool GpioPort::on_external_pin_change(u16 pin_address, u8 bit_index, PinLevel le
 
     // Interrupt triggering (AVR8X)
     const u8 isc = pin_ctrl_[bit_index] & 0x07U;
-    const bool is_high = (level == PinLevel::high);
-    const bool was_high = (old_levels & mask) != 0U;
+    const bool inven = (pin_ctrl_[bit_index] & 0x80U) != 0U;
+    const bool raw_is_high = (level == PinLevel::high);
+    const bool raw_was_high = (old_levels & mask) != 0U;
+    const bool is_high = inven ? !raw_is_high : raw_is_high;
+    const bool was_high = inven ? !raw_was_high : raw_was_high;
     
     // ISC 0=INTDISABLE, 4=INPUT_DISABLE (buffer off)
     if (isc != 0x00U && isc != 0x04U) {
@@ -354,7 +393,7 @@ void GpioPort::update_pin_latched() noexcept
 
             // Input inversion and disable
             if (!input_disabled) {
-                if (inven && !is_out) pin_val = !pin_val;
+                if (inven && !state.is_output) pin_val = !pin_val;
                 if (pin_val) next_pin |= (1U << i);
             }
         } else {
@@ -452,14 +491,16 @@ u8 GpioPort::sample_levels() noexcept
 
 void GpioPort::apply_pin_voltage(const u8 bit_index, const double voltage, const DigitalThresholdConfig threshold) noexcept
 {
+    if (bit_index >= 8) return;
+    const u8 bit = static_cast<u8>(1U << bit_index);
     const double clamped = (voltage < 0.0) ? 0.0 : (voltage > 1.0) ? 1.0 : voltage;
-    const bool current_level = (pin_latched_ & (1U << bit_index)) != 0U;
+    const bool current_level = (external_levels_ & bit) != 0U;
     const bool next_level = apply_schmitt_threshold(current_level, clamped, threshold);
     
     if (current_level != next_level) {
-        u8 levels = pin_latched_;
-        if (next_level) levels |= (1U << bit_index);
-        else levels &= static_cast<u8>(~(1U << bit_index));
+        u8 levels = external_levels_;
+        if (next_level) levels |= bit;
+        else levels &= static_cast<u8>(~bit);
         set_input_levels(levels);
     }
 }

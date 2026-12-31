@@ -511,6 +511,11 @@ struct PortMuxDescriptor {
     // WO-to-pin-bit mapping for TCA outputs (default: direct 0-5)
     // ATtiny chips use reversed mapping: WO3→bit0, WO2→bit1, WO1→bit2, WO0→bit3
     u8 tca_wo_pin_bit[6] {0, 1, 2, 3, 4, 5};
+    // Optional TCB WO pin mappings (default/alt): pin_addr[alt], pin_bit[alt] (0xFF = unmapped)
+    u16 tcb_pin_addr[4][2] {};
+    u8 tcb_pin_bit[4][2] {
+        {0xFFU, 0xFFU}, {0xFFU, 0xFFU}, {0xFFU, 0xFFU}, {0xFFU, 0xFFU}
+    };
 };
 
 struct PinChangeInterruptDescriptor {

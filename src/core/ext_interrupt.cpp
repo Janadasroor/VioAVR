@@ -76,6 +76,7 @@ void ExtInterrupt::reset() noexcept
     eifr_ = 0U;
     for (auto& lvl : int_levels_) lvl = true;
     for (auto& pnd : int_pending_) pnd = false;
+    set_interrupt_pending(false);
 }
 
 void ExtInterrupt::tick(const u64 elapsed_cycles) noexcept
@@ -100,26 +101,45 @@ u8 ExtInterrupt::read(const u16 address) noexcept
 
 void ExtInterrupt::write(const u16 address, const u8 value) noexcept
 {
+    auto reeval_low_level = [&]() {
+        for (u8 i = 0; i < kIntCount; ++i) {
+            if (sense_mode(i) == 0x00U && !int_levels_[i]) {
+                int_pending_[i] = true;
+                if (i == 0 && auto_trigger_adc_ != nullptr) {
+                    auto_trigger_adc_->notify_auto_trigger(Adc::AutoTriggerSource::external_interrupt_0);
+                }
+            } else if (sense_mode(i) == 0x00U && int_levels_[i]) {
+                // Low-level interrupts are not latched; clear pending if pin is high
+                if ((eifr_ & kIntMask(desc_, i)) == 0U) {
+                    int_pending_[i] = false;
+                }
+            }
+        }
+        update_interrupt_pending();
+    };
+
     if (address == desc_.eicra_address) {
         eicra_ = value;
-        update_interrupt_pending();
+        reeval_low_level();
         return;
     }
     if (address == desc_.eicrb_address) {
         eicrb_ = value;
-        update_interrupt_pending();
+        reeval_low_level();
         return;
     }
     if (address == desc_.eimsk_address) {
         eimsk_ = value;
-        update_interrupt_pending();
+        reeval_low_level();
         return;
     }
     if (address == desc_.eifr_address) {
         eifr_ = static_cast<u8>(eifr_ & static_cast<u8>(~value));
         for (u8 i = 0; i < kIntCount; ++i) {
             if ((value & kIntMask(desc_, i)) != 0U) {
-                int_pending_[i] = false;
+                if (sense_mode(i) != 0x00U || int_levels_[i]) {
+                    int_pending_[i] = false;
+                }
             }
         }
         update_interrupt_pending();
@@ -140,7 +160,8 @@ bool ExtInterrupt::on_external_pin_change(u16 pin_address, u8 bit_index, PinLeve
             }
         }
     }
-    if (!has_mapping) {
+    // Only use port-agnostic fallback when no pin addresses are configured AND port is PORTD (pin_address == 0)
+    if (!has_mapping && pin_address == 0U) {
         if (bit_index == 2) { handle_level_change(0, level_bool); return true; }
         if (bit_index == 3) { handle_level_change(1, level_bool); return true; }
     }
@@ -149,7 +170,6 @@ bool ExtInterrupt::on_external_pin_change(u16 pin_address, u8 bit_index, PinLeve
 
 bool ExtInterrupt::pending_interrupt_request(InterruptRequest& request) const noexcept
 {
-    const_cast<ExtInterrupt*>(this)->refresh_bound_input();
     for (u8 i = 0; i < kIntCount; ++i) {
         if (int_pending_[i] && (eimsk_ & kIntMask(desc_, i)) != 0U) {
             request = {.vector_index = desc_.vector_indices[i], .source_id = source_id_};
@@ -167,9 +187,15 @@ bool ExtInterrupt::consume_interrupt_request(InterruptRequest& request) noexcept
     }
 
     for (u8 i = 0; i < kIntCount; ++i) {
-        if (request.vector_index == desc_.vector_indices[i]) {
-            int_pending_[i] = false;
-            eifr_ &= static_cast<u8>(~kIntMask(desc_, i));
+        if (int_pending_[i] && (eimsk_ & kIntMask(desc_, i)) != 0U &&
+            request.vector_index == desc_.vector_indices[i]) {
+            if (sense_mode(i) == 0x00U && !int_levels_[i]) {
+                // Low-level interrupt stays pending while pin remains low
+                int_pending_[i] = true;
+            } else {
+                int_pending_[i] = false;
+                eifr_ &= static_cast<u8>(~kIntMask(desc_, i));
+            }
             break;
         }
     }
@@ -238,6 +264,10 @@ void ExtInterrupt::handle_level_change(const u8 index, const bool high) noexcept
     switch (sense_mode(index)) {
     case 0x00U:
         if (!high) raise_interrupt(index);
+        else if ((eifr_ & kIntMask(desc_, index)) == 0U) {
+            int_pending_[index] = false;
+            update_interrupt_pending();
+        }
         break;
     case 0x01U:
         if (previous != high) raise_interrupt(index);
@@ -255,12 +285,25 @@ void ExtInterrupt::handle_level_change(const u8 index, const bool high) noexcept
 
 void ExtInterrupt::raise_interrupt(const u8 index) noexcept
 {
-    eifr_ |= kIntMask(desc_, index);
+    // Low-level interrupts (ISC=00) must NOT latch EIFR
+    if (sense_mode(index) != 0x00U) {
+        eifr_ |= kIntMask(desc_, index);
+    }
     int_pending_[index] = true;
     update_interrupt_pending();
     if (index == 0 && auto_trigger_adc_ != nullptr) {
         auto_trigger_adc_->notify_auto_trigger(Adc::AutoTriggerSource::external_interrupt_0);
     }
+}
+
+bool ExtInterrupt::has_active_low_level() const noexcept
+{
+    for (u8 i = 0; i < kIntCount; ++i) {
+        if (sense_mode(i) == 0x00U && (eimsk_ & kIntMask(desc_, i)) != 0U && !int_levels_[i]) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void ExtInterrupt::update_interrupt_pending() noexcept {

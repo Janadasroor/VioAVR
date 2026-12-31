@@ -23,21 +23,25 @@ VioAvrVersion vioavr_get_api_version(void) {
 // Device catalog
 // =========================================================================
 
-static std::vector<std::string> cached_device_names;
+static const std::vector<std::string>& get_cached_device_names() {
+    static const std::vector<std::string> names = []() {
+        auto raw = DeviceCatalog::list_devices();
+        std::vector<std::string> result;
+        result.reserve(raw.size());
+        for (auto& n : raw) result.emplace_back(n);
+        return result;
+    }();
+    return names;
+}
 
 int vioavr_device_count(void) {
-    if (cached_device_names.empty()) {
-        auto names = DeviceCatalog::list_devices();
-        cached_device_names.reserve(names.size());
-        for (auto& n : names) cached_device_names.emplace_back(n);
-    }
-    return static_cast<int>(cached_device_names.size());
+    return static_cast<int>(get_cached_device_names().size());
 }
 
 const char* vioavr_device_name(int index) {
-    if (cached_device_names.empty()) vioavr_device_count();
-    if (index < 0 || index >= static_cast<int>(cached_device_names.size())) return nullptr;
-    return cached_device_names[index].c_str();
+    const auto& names = get_cached_device_names();
+    if (index < 0 || index >= static_cast<int>(names.size())) return nullptr;
+    return names[index].c_str();
 }
 
 // =========================================================================
@@ -300,8 +304,8 @@ VioAvrPinLevel vioavr_get_pin_level(VioSpiceHandle handle, uint32_t external_id)
 
 int vioavr_consume_pin_changes(VioSpiceHandle handle, VioAvrPinChange* changes, int max_changes) {
     auto* spice = to_spice(handle);
-    if (!spice) return 0;
-    auto internal_changes = spice->consume_pin_changes();
+    if (!spice || !changes || max_changes <= 0) return 0;
+    auto internal_changes = spice->consume_pin_changes(static_cast<size_t>(max_changes));
     int count = 0;
     for (const auto& change : internal_changes) {
         if (count >= max_changes) break;
@@ -352,7 +356,7 @@ void vioavr_set_operating_voltage(VioSpiceHandle handle, double vcc_volts) {
 
 int vioavr_get_analog_outputs(VioSpiceHandle handle, double* outputs, int max_outputs) {
     auto* spice = to_spice(handle);
-    if (!spice) return 0;
+    if (!spice || !outputs || max_outputs <= 0) return 0;
     auto values = spice->get_analog_outputs();
     int count = 0;
     for (const auto& v : values) {
@@ -497,30 +501,46 @@ void vioavr_set_ircom_output_pin(VioSpiceHandle handle, uint32_t external_id) {
     if (spice) spice->set_ircom_output_pin(external_id);
 }
 
+struct VioAvrSnapshotHeader {
+    uint32_t magic;
+    uint32_t version;
+    CpuSnapshot cpu;
+    double cycle_accumulator;
+    uint64_t cycles;
+    uint8_t state;
+    uint8_t reserved[7];
+    uint64_t ds_size;
+};
+static constexpr uint32_t kSnapshotMagic = 0x56494F53U; // "VIOS"
+static constexpr uint32_t kSnapshotVersion = 2U;
+
 VioAvrError vioavr_save_state(VioSpiceHandle handle, VioAvrSnapshot* snapshot) {
     auto* spice = to_spice(handle);
     if (!spice) return VIOAVR_ERR_NULL_HANDLE;
     if (!snapshot) return VIOAVR_ERR_INVALID_PARAM;
     auto snap = spice->save_snapshot();
 
-    // Layout: [CpuSnapshot bytes][data_space vector bytes][pending pin changes info]
-    // For simplicity, serialize the header + data space
-    constexpr size_t cpu_snap_size = sizeof(CpuSnapshot);
     const size_t ds_size = snap.data_space_copy.size();
-    const size_t total = cpu_snap_size + ds_size + sizeof(size_t);
-
-    if (total > VIOAVR_MAX_SNAPSHOT_SIZE) {
+    const size_t header_size = sizeof(VioAvrSnapshotHeader);
+    if (ds_size > VIOAVR_MAX_SNAPSHOT_SIZE - header_size) {
         spice->set_error("Snapshot too large for buffer", VIOAVR_ERR_INTERNAL);
         return VIOAVR_ERR_INTERNAL;
     }
 
+    VioAvrSnapshotHeader hdr {};
+    hdr.magic = kSnapshotMagic;
+    hdr.version = kSnapshotVersion;
+    hdr.cpu = snap.cpu;
+    hdr.cycle_accumulator = snap.cycle_accumulator;
+    hdr.cycles = snap.cycles;
+    hdr.state = static_cast<uint8_t>(snap.state);
+    hdr.ds_size = static_cast<uint64_t>(ds_size);
+
     uint8_t* ptr = snapshot->data;
-    std::memcpy(ptr, &snap.cpu, cpu_snap_size);
-    ptr += cpu_snap_size;
-    std::memcpy(ptr, &ds_size, sizeof(size_t));
-    ptr += sizeof(size_t);
+    std::memcpy(ptr, &hdr, header_size);
+    ptr += header_size;
     std::memcpy(ptr, snap.data_space_copy.data(), ds_size);
-    snapshot->size = static_cast<uint32_t>(total);
+    snapshot->size = static_cast<uint32_t>(header_size + ds_size);
     return VIOAVR_OK;
 }
 
@@ -531,26 +551,29 @@ VioAvrError vioavr_restore_state(VioSpiceHandle handle, const VioAvrSnapshot* sn
         return VIOAVR_ERR_INVALID_PARAM;
     }
 
-    VioSpice::Snapshot snap;
-    constexpr size_t cpu_snap_size = sizeof(CpuSnapshot);
-    constexpr size_t header_size = cpu_snap_size + sizeof(size_t);
+    constexpr size_t header_size = sizeof(VioAvrSnapshotHeader);
     if (snapshot->size < header_size) {
         return VIOAVR_ERR_INVALID_PARAM;
     }
 
-    const uint8_t* ptr = snapshot->data;
-    std::memcpy(&snap.cpu, ptr, cpu_snap_size);
-    ptr += cpu_snap_size;
-
-    size_t ds_size = 0;
-    std::memcpy(&ds_size, ptr, sizeof(size_t));
-    ptr += sizeof(size_t);
-
-    if (ds_size > static_cast<size_t>(snapshot->size) - header_size) {
+    VioAvrSnapshotHeader hdr {};
+    std::memcpy(&hdr, snapshot->data, header_size);
+    if (hdr.magic != kSnapshotMagic || hdr.version != kSnapshotVersion) {
         return VIOAVR_ERR_INVALID_PARAM;
     }
 
-    snap.data_space_copy.assign(ptr, ptr + ds_size);
+    const size_t remaining = static_cast<size_t>(snapshot->size) - header_size;
+    if (hdr.ds_size != remaining || hdr.ds_size != spice->bus().data_space().size()) {
+        return VIOAVR_ERR_INVALID_PARAM;
+    }
+
+    VioSpice::Snapshot snap;
+    snap.cpu = hdr.cpu;
+    snap.cycle_accumulator = hdr.cycle_accumulator;
+    snap.cycles = hdr.cycles;
+    snap.state = static_cast<CpuState>(hdr.state);
+    const uint8_t* ptr = snapshot->data + header_size;
+    snap.data_space_copy.assign(ptr, ptr + static_cast<size_t>(hdr.ds_size));
     // pending_pin_changes left empty — they are stale after restore
     spice->restore_snapshot(snap);
     return VIOAVR_OK;

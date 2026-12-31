@@ -1,8 +1,11 @@
 #include "vioavr/core/bridge_shm_client.hpp"
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <cerrno>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 #include <semaphore.h>
 
@@ -21,6 +24,13 @@ bool BridgeShmClient::connect() {
     shm_fd_ = shm_open(shm_name_.c_str(), O_RDWR, 0666);
     if (shm_fd_ < 0) return false;
 
+    struct stat st {};
+    if (fstat(shm_fd_, &st) != 0 || static_cast<size_t>(st.st_size) < sizeof(VioBridgeShm)) {
+        close(shm_fd_);
+        shm_fd_ = -1;
+        return false;
+    }
+
     shm_ = static_cast<VioBridgeShm*>(mmap(nullptr, sizeof(VioBridgeShm),
                                          PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd_, 0));
     
@@ -28,6 +38,11 @@ bool BridgeShmClient::connect() {
         shm_ = nullptr;
         close(shm_fd_);
         shm_fd_ = -1;
+        return false;
+    }
+
+    if (shm_->magic != VIOAVR_BRIDGE_MAGIC || shm_->version != VIOAVR_BRIDGE_VERSION) {
+        disconnect();
         return false;
     }
 
@@ -47,7 +62,7 @@ void BridgeShmClient::disconnect() {
 
 void BridgeShmClient::reset() {
     if (shm_) {
-        shm_->command.store(1); // CMD_RESET
+        shm_->command.fetch_or(1U); // CMD_RESET
         signal_and_wait();
     }
 }
@@ -56,7 +71,7 @@ void BridgeShmClient::load_hex(const std::string& path) {
     if (shm_) {
         std::memset(shm_->command_arg, 0, sizeof(shm_->command_arg));
         std::strncpy(shm_->command_arg, path.c_str(), sizeof(shm_->command_arg) - 1);
-        shm_->command.store(2); // CMD_LOAD_HEX (0x02)
+        shm_->command.fetch_or(2U); // CMD_LOAD_HEX (0x02)
         signal_and_wait();
     }
 }
@@ -64,7 +79,8 @@ void BridgeShmClient::load_hex(const std::string& path) {
 void BridgeShmClient::signal_and_wait() {
     if (!shm_) return;
     sem_post(&shm_->sem_req);
-    sem_wait(&shm_->sem_ack);
+    while (sem_wait(&shm_->sem_ack) == -1 && errno == EINTR) {
+    }
 }
 
 void BridgeShmClient::step(double delta_time_seconds) {
@@ -89,6 +105,7 @@ void BridgeShmClient::set_frequency(double hz) {
 
 void BridgeShmClient::set_digital_input(uint32_t pin_index, bool level) {
     if (shm_ && pin_index < 128) {
+        shm_->analog_inputs[pin_index] = std::numeric_limits<float>::quiet_NaN();
         shm_->digital_inputs[pin_index] = level ? 1 : 0;
     }
 }

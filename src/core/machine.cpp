@@ -98,7 +98,18 @@ Machine::Machine(const DeviceDescriptor& device)
 }
 
 Machine::~Machine() {
+    disable_gdb();
+    disable_trace_buffer();
     if (cpu_) cpu_->set_trace_hook(nullptr);
+    if (bus_) {
+        bus_->set_trace_hook(nullptr);
+        bus_->set_xmem(nullptr);
+        bus_->set_ebi(nullptr);
+        bus_->set_nvm_ctrl(nullptr);
+        bus_->set_eeprom(nullptr);
+        bus_->set_cpu_int(nullptr);
+        bus_->set_zcd(nullptr);
+    }
     // Tear down peripherals in reverse creation order. Peripherals created
     // later (e.g. CCL) may hold raw pointers to earlier ones (e.g. the Event
     // System) and unregister themselves in their destructors; forward-order
@@ -117,6 +128,7 @@ std::unique_ptr<Machine> Machine::create_for_device(std::string_view name)
 
 void Machine::reset(ResetCause cause) noexcept
 {
+    pcint_shared_state_ = {};
     cpu_->reset(cause);
     pin_mux_->reset();
     for (auto& p : owned_peripherals_) {
@@ -367,11 +379,9 @@ void Machine::initialize_peripherals()
         timer->set_event_system(evsys);
         // A TCB cascaded from an event-clocked TCA counts from the TCA's
         // events, which it cannot derive from its own tick().
-        if (tcas.size() >= 2) {
-            for (auto* tca : {tcas[0], tcas[1]}) {
-                if (tca == nullptr) continue;
-                tca->add_event_clock_consumer([t = timer.get()] { t->on_cascade_clock(); });
-            }
+        for (auto* tca : tcas) {
+            if (tca == nullptr) continue;
+            tca->add_event_clock_consumer([t = timer.get()] { t->on_cascade_clock(); });
         }
         if (port_mux_) {
             timer->set_port_mux(port_mux_);
@@ -433,6 +443,7 @@ void Machine::initialize_peripherals()
         auto adc = std::make_unique<Adc>("ADC", device_.adcs[i], *pin_mux_, i);
         adc->set_bus(*bus_);
         adc->bind_signal_bank(analog_signal_bank_);
+        adc->set_vref(device_.operating_voltage_v);
         bus_->attach_peripheral(*adc);
         owned_peripherals_.push_back(std::move(adc));
     }
@@ -443,7 +454,7 @@ void Machine::initialize_peripherals()
         adc->set_memory_bus(bus_.get());
         adc->set_event_system(evsys);
         adc->set_analog_signal_bank(&analog_signal_bank_);
-        adc->set_vdd(5.0);
+        adc->set_vdd(device_.operating_voltage_v);
         adc->set_vref_peripheral(vref_ptr);
         bus_->attach_peripheral(*adc);
         owned_peripherals_.push_back(std::move(adc));
@@ -514,6 +525,8 @@ void Machine::initialize_peripherals()
     for (u8 i = 0; i < device_.dac_count; ++i) {
         auto dac = std::make_unique<Dac>("DAC", device_.dacs[i]);
         dac->set_memory_bus(bus_.get());
+        dac->set_analog_signal_bank(&analog_signal_bank_);
+        dac->set_vref(device_.operating_voltage_v);
         bus_->attach_peripheral(*dac);
         owned_peripherals_.push_back(std::move(dac));
     }
@@ -628,6 +641,7 @@ void Machine::initialize_peripherals()
     // 11. Analog Comparator
     for (int i = 0; i < (int)device_.ac_count; ++i) {
         auto ac = std::make_unique<AnalogComparator>("AC" + std::to_string(i), device_.acs[i], *pin_mux_, (u8)i);
+        ac->bind_signal_bank(analog_signal_bank_, static_cast<u8>(i * 2), static_cast<u8>(i * 2 + 1));
         // Wire to Timer1 (index 1) if present
         for (auto& p : owned_peripherals_) {
             if (auto* t16 = dynamic_cast<Timer16*>(p.get())) {
@@ -714,6 +728,7 @@ void Machine::initialize_peripherals()
     // TCE (Timer/Counter Type E — LA family)
     for (u8 i = 0; i < device_.tce_count; ++i) {
         auto tce = std::make_unique<Tce>("TCE" + std::to_string(i), device_.timers_tce[i]);
+        tce->set_memory_bus(bus_.get());
         tce->set_event_system(evsys);
         if (port_mux_) {
             tce->set_port_mux(port_mux_);
@@ -728,6 +743,7 @@ void Machine::initialize_peripherals()
     tc_ptrs.reserve(device_.tc_count);
     for (u8 i = 0; i < device_.tc_count; ++i) {
         auto tc = std::make_unique<Tc>("TC" + std::to_string(i), device_.timers_tc[i]);
+        tc->set_memory_bus(bus_.get());
         tc->set_event_system(evsys);
         if (port_mux_) {
             tc->set_port_mux(port_mux_);
@@ -843,6 +859,7 @@ void Machine::initialize_peripherals()
         auto dac = std::make_unique<XmegaDac>("XDAC" + std::to_string(i), device_.xmega_dacs[i]);
         dac->set_memory_bus(bus_.get());
         dac->set_analog_signal_bank(&analog_signal_bank_);
+        dac->set_vref(device_.operating_voltage_v);
         bus_->attach_peripheral(*dac);
         owned_peripherals_.push_back(std::move(dac));
     }

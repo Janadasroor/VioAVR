@@ -153,10 +153,10 @@ TEST_CASE("EVSYS — STROBE register round-trip") {
     auto& bus = machine.bus();
 
     bus.write_data(STROBE, 0xA5);
-    CHECK(bus.read_data(STROBE) == 0xA5);
+    CHECK(bus.read_data(STROBE) == 0x00);
 
     bus.write_data(STROBE, 0x5A);
-    CHECK(bus.read_data(STROBE) == 0x5A);
+    CHECK(bus.read_data(STROBE) == 0x00);
 }
 
 TEST_CASE("EVSYS — trigger_event invokes registered user callback") {

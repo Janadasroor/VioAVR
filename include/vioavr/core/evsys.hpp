@@ -53,15 +53,19 @@ private:
     std::vector<u8> sync_channels_;
     std::vector<u8> sync_users_;
     std::vector<bool> channel_levels_;
+    std::vector<bool> sync_channel_levels_;
 
     std::array<AddressRange, 6> ranges_ {};
     
     // Maps user index -> callback
     std::vector<EventCallback> callbacks_;
+    std::vector<EventCallback> sync_callbacks_;
     std::unordered_map<u8, std::vector<EventCallback>> generator_callbacks_;
 
     // Optimized routing cache: generator_id -> list of user indices
     std::unordered_map<u8, std::vector<u8>> routing_cache_;
+    std::unordered_map<u8, std::vector<u8>> sync_routing_cache_;
+    u8 recursion_depth_ {0};
     void rebuild_cache() noexcept;
 };
 

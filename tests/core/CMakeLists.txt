@@ -515,6 +515,7 @@ add_doctest_group(vioavr_jit_parity_regression cpu/cpu_jit_parity_regression_tes
 add_doctest_group(vioavr_cpu_core_audit_regression cpu/cpu_core_audit_regression_test.cpp)
 add_doctest_group(vioavr_interrupt_sleep_wdt_audit_regression cpu/interrupt_sleep_wdt_audit_regression_test.cpp)
 add_doctest_group(vioavr_timer_audit_regression peripherals/timer_audit_regression_test.cpp)
+add_doctest_group(vioavr_wave_a_audit_regression wave_a_audit_regression_test.cpp)
 add_doctest_group(vioavr_tests ${ALL_DOCTEST_SRCS})
 target_precompile_headers(vioavr_tests PRIVATE
     "doctest.h"

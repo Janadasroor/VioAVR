@@ -212,30 +212,33 @@ void PinMux::reevaluate_ownership(u8 port_idx, u8 bit_idx) noexcept
     entry.state.is_wired_and = is_wired_and;
 
     if (is_wired_and) {
-        // In Wired-AND mode, the level is LOW if ANY output drives LOW.
-        // I.e., it is HIGH only if ALL active outputs drive HIGH.
+        // In Wired-AND mode, the level is LOW if ANY output drives LOW, or if
+        // an external input (non-wired-and claimant such as GPIO input) is LOW.
         u32 active_outputs = entry.active_claims & entry.output_mask;
-        if (active_outputs == 0) {
-            // No active Wired-AND output drivers. The bus level is
-            // determined by external factors (pull-ups, other chips).
-            // Fall back to the highest-priority non-wired-and claimant's
-            // drive level (usually GPIO reflecting actual pin voltage).
-            bool found = false;
+        bool all_outputs_high = (active_outputs == 0) ||
+                                ((entry.drive_levels & active_outputs) == active_outputs);
+        if (!all_outputs_high) {
+            entry.state.drive_level = false;
+        } else {
+            bool ext_low = false;
+            bool found_non_wa = false;
             u32 claims = entry.active_claims;
             while (claims) {
                 const int bit = __builtin_ctz(claims);
                 claims &= claims - 1;
-                if (!(entry.wired_and_mask & (1U << bit))) {
-                    entry.state.drive_level = (entry.drive_levels & (1U << bit)) != 0;
-                    found = true;
-                    break;
+                if (!(entry.wired_and_mask & (1U << bit)) && (entry.output_mask & (1U << bit))) {
+                    found_non_wa = true;
+                    if (!(entry.drive_levels & (1U << bit))) {
+                        ext_low = true;
+                        break;
+                    }
                 }
             }
-            if (!found) {
-                entry.state.drive_level = true;
+            if (active_outputs == 0) {
+                entry.state.drive_level = found_non_wa ? !ext_low : true;
+            } else {
+                entry.state.drive_level = !ext_low;
             }
-        } else {
-            entry.state.drive_level = (entry.drive_levels & active_outputs) == active_outputs;
         }
     } else {
         // Drive level follows the highest priority owner

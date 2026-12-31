@@ -68,6 +68,7 @@ public:
     void set_hc05_pty_fd(int fd) noexcept { hc05_pty_fd_ = fd; }
 
     std::vector<PinStateChange> consume_pin_changes();
+    std::vector<PinStateChange> consume_pin_changes(size_t max_count);
     [[nodiscard]] std::optional<u32> get_external_id(std::string_view port_name, u8 bit_index) const;
     std::vector<double> get_analog_outputs();
 
@@ -76,6 +77,9 @@ public:
         CpuSnapshot cpu;
         std::vector<u8> data_space_copy;
         std::vector<PinStateChange> pending_pin_changes;
+        double cycle_accumulator {0.0};
+        u64 cycles {0};
+        CpuState state {CpuState::running};
     };
     [[nodiscard]] Snapshot save_snapshot() const;
     void restore_snapshot(const Snapshot& snap);

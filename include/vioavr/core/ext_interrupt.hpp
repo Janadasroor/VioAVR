@@ -27,7 +27,7 @@ public:
 
     void reset() noexcept override;
     void tick(u64 elapsed_cycles) noexcept override;
-    [[nodiscard]] bool wants_tick() const noexcept override { return signal_bank_ != nullptr; }
+    [[nodiscard]] bool wants_tick() const noexcept override { return signal_bank_ != nullptr || has_active_low_level(); }
     [[nodiscard]] u8 read(u16 address) noexcept override;
     void write(u16 address, u8 value) noexcept override;
     [[nodiscard]] bool on_external_pin_change(u16 pin_address, u8 bit_index, PinLevel level) noexcept override;
@@ -47,6 +47,7 @@ private:
     [[nodiscard]] u8 sense_mode(u8 index) const noexcept;
     void handle_level_change(u8 index, bool high) noexcept;
     void raise_interrupt(u8 index) noexcept;
+    [[nodiscard]] bool has_active_low_level() const noexcept;
 
     std::string name_;
     ExtInterruptDescriptor desc_;

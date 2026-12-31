@@ -77,8 +77,12 @@ private:
     
     // State for sequential logic (SEQ0, SEQ1)
     std::array<bool, 2> seq_state_ {};
+    // Filter / edge detector state per LUT
+    std::vector<u8> filter_history_ {};
+    std::vector<u8> filtered_outputs_ {};
+    std::vector<u8> edge_prev_ {};
 
-    std::array<AddressRange, 6> ranges_ {};
+    std::array<AddressRange, 12> ranges_ {};
     
     void update_logic() noexcept;
     void update_routing() noexcept;

@@ -86,8 +86,9 @@ void PinChangeInterrupt::reset() noexcept
     shared_state_ptr_->pcifr = 0U;
     pcmsk_ = 0U;
     pcint_pending_ = false;
-    last_pin_state_ = port_.read(port_.pin_address());
-    was_active_ = true;
+    last_pin_state_ = 0U;
+    was_active_ = false;
+    update_interrupt_pending();
     update_active_state();
 }
 
@@ -181,7 +182,7 @@ void PinChangeInterrupt::update_interrupt_pending() noexcept {
 void PinChangeInterrupt::update_active_state() noexcept
 {
     if (bus_) {
-        bool active = is_enabled();
+        bool active = (pcmsk_ != 0U);
         if (active && !was_active_) {
             last_pin_state_ = port_.read(port_.pin_address());
         }
