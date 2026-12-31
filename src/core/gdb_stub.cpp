@@ -33,21 +33,35 @@ void GdbStub::start(uint16_t port) {
 
 void GdbStub::stop() {
     running_ = false;
-    socket_t sfd = server_fd_.exchange(kInvalidSocket);
+    // Wake up any blocked accept()/poll()/read() in listen_thread_ via shutdown()
+    // BEFORE joining; only close() descriptors after listen_thread_ has exited
+    // to avoid concurrent close-vs-read/poll races on POSIX.
+    socket_t sfd = server_fd_.load();
     if (sfd != kInvalidSocket) {
-        socket_close(sfd);
+#ifndef _WIN32
+        shutdown(sfd, SHUT_RDWR);
+#else
+        shutdown(sfd, SD_BOTH);
+#endif
     }
-    socket_t cfd = client_fd_.exchange(kInvalidSocket);
+    socket_t cfd = client_fd_.load();
     if (cfd != kInvalidSocket) {
 #ifndef _WIN32
         shutdown(cfd, SHUT_RDWR);
 #else
         shutdown(cfd, SD_BOTH);
 #endif
-        socket_close(cfd);
     }
     if (listen_thread_.joinable()) {
         listen_thread_.join();
+    }
+    sfd = server_fd_.exchange(kInvalidSocket);
+    if (sfd != kInvalidSocket) {
+        socket_close(sfd);
+    }
+    cfd = client_fd_.exchange(kInvalidSocket);
+    if (cfd != kInvalidSocket) {
+        socket_close(cfd);
     }
 }
 

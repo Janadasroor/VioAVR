@@ -194,14 +194,15 @@ void AvrCpu::set_watchdog_timer(WatchdogTimer* watchdog_timer) noexcept
 
 void AvrCpu::run(const u64 cycle_budget)
 {
-    if (state_ == CpuState::paused) {
+    const CpuState entry_state = state_.load(std::memory_order_acquire);
+    if (entry_state == CpuState::paused) {
         return;
     }
 
     reset_triggered_ = false;
 
-    if (state_ != CpuState::sleeping) {
-        state_ = CpuState::running;
+    if (entry_state != CpuState::sleeping) {
+        state_.store(CpuState::running, std::memory_order_release);
     }
     const u64 cycle_target = cycles_ + cycle_budget;
 
@@ -225,7 +226,7 @@ void AvrCpu::run(const u64 cycle_budget)
     jit::JitState jit_state;
 #endif
 
-    while (state_ == CpuState::running && cycles_ + pending_cycles < cycle_target) {
+    while (state_.load(std::memory_order_relaxed) == CpuState::running && cycles_ + pending_cycles < cycle_target) {
         if (__builtin_expect(rst_ctrl_ != nullptr && rst_ctrl_->software_reset_requested(), 0)) {
             rst_ctrl_->acknowledge_reset();
             reset(ResetCause::software);
@@ -1361,10 +1362,9 @@ void AvrCpu::run_duration(const double seconds)
 
 void AvrCpu::resume() noexcept
 {
-    if (state_ == CpuState::paused) {
-        // Return to functional state (running or sleeping)
-        state_ = control_regs_->is_sleeping() ? CpuState::sleeping : CpuState::running;
-    }
+    CpuState expected = CpuState::paused;
+    const CpuState target = control_regs_->is_sleeping() ? CpuState::sleeping : CpuState::running;
+    state_.compare_exchange_strong(expected, target, std::memory_order_acq_rel, std::memory_order_acquire);
 }
 
 // Oscillator start-up after Power-down/Power-save on classic AVRs, in clock

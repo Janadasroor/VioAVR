@@ -8,6 +8,7 @@
 #include "vioavr/core/register_file.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <span>
 #include <string_view>
@@ -72,13 +73,13 @@ public:
     void run(u64 cycle_budget);
     void run_duration(double seconds);
     void step();
-    void halt() noexcept { state_ = CpuState::paused; }
+    void halt() noexcept { state_.store(CpuState::paused, std::memory_order_release); }
     void resume() noexcept;
 
     [[nodiscard]] u64 cycles_per_second() const noexcept;
     [[nodiscard]] u32 get_sleep_wake_latency() const noexcept;
 
-    [[nodiscard]] constexpr CpuSnapshot snapshot() const noexcept
+    [[nodiscard]] CpuSnapshot snapshot() const noexcept
     {
         return {
             .gpr = gpr_,
@@ -90,7 +91,7 @@ public:
             .sleep_cycles = sleep_cycles_,
             .interrupt_pending = interrupt_pending_,
             .in_interrupt_handler = interrupt_depth_ != 0U,
-            .state = state_
+            .state = state_.load(std::memory_order_acquire)
         };
     }
 
@@ -194,7 +195,7 @@ public:
     [[nodiscard]] u8 active_clock_domains_slow() const noexcept;
     [[nodiscard]] inline u8 active_clock_domains() const noexcept
     {
-        if (state_ == CpuState::running) {
+        if (state_.load(std::memory_order_relaxed) == CpuState::running) {
             return 0xFFU;
         }
         return active_clock_domains_slow();
@@ -220,9 +221,9 @@ public:
         return sleep_cycles_;
     }
 
-    [[nodiscard]] constexpr CpuState state() const noexcept
+    [[nodiscard]] CpuState state() const noexcept
     {
-        return state_;
+        return state_.load(std::memory_order_acquire);
     }
 
     [[nodiscard]] u64 interrupt_check_interval() const noexcept { return interrupt_check_interval_; }
@@ -474,7 +475,7 @@ private:
     u8 last_domains_ {0};
     std::vector<u16> temp_flash_page_buffer_;
     u8 spm_lock_timeout_ {};
-    CpuState state_ {CpuState::halted};
+    std::atomic<CpuState> state_ {CpuState::halted};
     bool reset_triggered_ {false};
     u64 interrupt_check_interval_ {64};
 #ifdef VIOAVR_HAVE_JIT

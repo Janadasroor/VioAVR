@@ -348,6 +348,7 @@ set(CAN_GROUP_SRCS
 set(NON_DOCTEST_TESTS
     c_api_test.c
     c_api_misuse_test.c
+    peripheral_register_fuzzer_test.cpp
 )
 
 if(NOT WIN32)

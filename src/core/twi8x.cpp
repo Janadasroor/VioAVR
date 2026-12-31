@@ -209,7 +209,7 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
 }
 
 void Twi8x::tick_master_core() noexcept {
-    if (mstatus_ & MSTATUS_CLKHOLD) return;
+    if ((mstatus_ & MSTATUS_CLKHOLD) || host_phase_ == TwiPhase::idle || bits_left_ == 0U) return;
 
     cycle_counter_++;
     u64 half = bit_duration_ / 2;
@@ -230,8 +230,8 @@ void Twi8x::tick_master_core() noexcept {
     PinLevel sda_level = PinLevel::high;
     bool sda_enabled = true;
     
-    if (bits_left_ > 1) {
-        bool sda_bit = (shift_register_ >> (bits_left_ - 2)) & 1;
+    if (bits_left_ >= 2U && bits_left_ <= 9U) {
+        bool sda_bit = (shift_register_ >> (bits_left_ - 2U)) & 1U;
         sda_level = sda_bit ? PinLevel::high : PinLevel::low;
     } else if (host_phase_ == TwiPhase::read_data) {
         bool nack = (mctrlb_ & MCTRLB_ACKACT);
@@ -241,14 +241,14 @@ void Twi8x::tick_master_core() noexcept {
         sda_enabled = false;
     }
     
-    if (cycle_counter_ == half + (half / 2)) {
-        if (bits_left_ > 1) {
+    if (cycle_counter_ == half + (half / 2) && port_mux_ != nullptr) {
+        if (bits_left_ >= 2U && bits_left_ <= 9U) {
             if (host_phase_ == TwiPhase::read_data) {
                 if (port_mux_->get_twi_sda_level(desc_.index) == PinLevel::high) {
-                    data_read_accumulator_ |= (1 << (bits_left_ - 2));
+                    data_read_accumulator_ |= static_cast<u8>(1U << (bits_left_ - 2U));
                 }
             }
-        } else {
+        } else if (bits_left_ == 1U) {
             if (host_phase_ != TwiPhase::read_data) {
                 if (port_mux_->get_twi_sda_level(desc_.index) == PinLevel::high) mstatus_ |= MSTATUS_RXACK;
                 else mstatus_ &= ~MSTATUS_RXACK;
