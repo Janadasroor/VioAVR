@@ -22,6 +22,7 @@ inline constexpr DeviceDescriptor attiny441 {
     .spmcsr_address = 0x57U,
     .sigrd_mask = 0x20U,
     .spmen_mask = 0x01U,
+    .ccp_address = 0x71U,
 
     .cpu_frequency_hz = 16'000'000U,
     .adc_count = 1U,

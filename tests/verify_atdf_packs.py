@@ -145,7 +145,27 @@ def parse_atdf(atdf_path: Path):
                 for rname, roff in reg_groups.get((mname, n_in_mod), {}).items():
                     regs[rname] = base + roff
             periphs[mname].append({"instance": inst.attrib["name"], "regs": regs})
-    return dev_name, periphs, interrupts
+    mem = {}
+    for asp in dev.findall(".//address-spaces/address-space"):
+        as_id = asp.attrib.get("id", "")
+        for seg in asp.findall("memory-segment"):
+            sname = seg.attrib.get("name", "")
+            stype = seg.attrib.get("type", "")
+            if as_id == "prog" and stype == "flash" and sname in ("FLASH", "PROGMEM"):
+                mem["flash_size"] = parse_int(seg.attrib.get("size"))
+                mem["flash_pagesize"] = parse_int(seg.attrib.get("pagesize"))
+            elif as_id == "data" and sname in ("IRAM", "INTERNAL_SRAM"):
+                mem["sram_size"] = parse_int(seg.attrib.get("size"))
+                mem["sram_start"] = parse_int(seg.attrib.get("start"))
+            elif as_id == "eeprom" and sname == "EEPROM":
+                mem["eeprom_size"] = parse_int(seg.attrib.get("size"))
+            elif as_id == "data" and sname == "EEPROM" and "eeprom_size" not in mem:
+                mem["eeprom_size"] = parse_int(seg.attrib.get("size"))
+    if "flash_size" not in mem:
+        prog_as = dev.find(".//address-spaces/address-space[@id='prog']")
+        if prog_as is not None:
+            mem["flash_size"] = parse_int(prog_as.attrib.get("size"))
+    return dev_name, periphs, interrupts, mem
 
 
 def find_intr(interrupts: list[dict], mod_inst: str, names: list[str]) -> int | None:
@@ -170,7 +190,7 @@ def verify_packs(repo_root: Path) -> tuple[int, dict[str, list[str]]]:
     findings: dict[str, list[str]] = defaultdict(list)
 
     for atdf in atdf_files:
-        dev_name, periphs, interrupts = parse_atdf(atdf)
+        dev_name, periphs, interrupts, mem = parse_atdf(atdf)
         hdr = dev_dir / f"{dev_name.lower()}.hpp"
         if not hdr.exists():
             findings["MISSING_HEADER"].append(dev_name)
@@ -794,6 +814,55 @@ def verify_packs(repo_root: Path) -> tuple[int, dict[str, list[str]]]:
         atdf_lcds = periphs.get("LCD", [])
         if len(atdf_lcds) != get_count(txt, "lcd_count"):
             findings["LCD_COUNT"].append(f"{dev_name}: hdr={get_count(txt, 'lcd_count')} atdf={len(atdf_lcds)}")
+
+        # ── Branch 2: Memory segments, CPU CCP, EEPROM regs, & classic GPR collision check ──
+        h_flash = get_scalar(txt, "flash_words")
+        if mem.get("flash_size") is not None and h_flash is not None and h_flash * 2 != mem["flash_size"]:
+            findings["FLASH_SIZE"].append(f"{dev_name}: hdr={h_flash * 2} atdf={mem['flash_size']}")
+        h_sram = get_scalar(txt, "sram_bytes")
+        if mem.get("sram_size") is not None and h_sram is not None and h_sram != mem["sram_size"]:
+            findings["SRAM_SIZE"].append(f"{dev_name}: hdr={h_sram} atdf={mem['sram_size']}")
+        h_sram_st = get_scalar(txt, "sram_start")
+        if mem.get("sram_start") is not None and h_sram_st is not None and h_sram_st != mem["sram_start"]:
+            findings["SRAM_START"].append(f"{dev_name}: hdr=0x{h_sram_st:X} atdf=0x{mem['sram_start']:X}")
+        h_eep = get_scalar(txt, "eeprom_bytes")
+        if mem.get("eeprom_size") is not None and h_eep is not None and h_eep != mem["eeprom_size"]:
+            findings["EEPROM_SIZE"].append(f"{dev_name}: hdr={h_eep} atdf={mem['eeprom_size']}")
+        h_ps = get_scalar(txt, "flash_page_size")
+        if mem.get("flash_pagesize") is not None and h_ps is not None and h_ps != mem["flash_pagesize"]:
+            findings["FLASH_PAGESIZE"].append(f"{dev_name}: hdr={h_ps} atdf={mem['flash_pagesize']}")
+        h_vec_cnt = get_scalar(txt, "interrupt_vector_count")
+        if interrupts and h_vec_cnt is not None:
+            max_idx = max(it["index"] for it in interrupts)
+            if h_vec_cnt <= max_idx:
+                findings["VEC_COUNT_TOO_SMALL"].append(f"{dev_name}: hdr={h_vec_cnt} max_atdf_idx={max_idx}")
+
+        cpu_mods = periphs.get("CPU", [])
+        if cpu_mods and "CCP" in cpu_mods[0]["regs"]:
+            expected_ccp = cpu_mods[0]["regs"]["CCP"] + io_bias
+            actual_ccp = get_scalar(txt, "ccp_address") or 0
+            if actual_ccp != expected_ccp:
+                findings["CPU_CCP"].append(f"{dev_name}: hdr=0x{actual_ccp:X} atdf=0x{expected_ccp:X}")
+
+        eep_mods = periphs.get("EEPROM", [])
+        if eep_mods and get_count(txt, "eeprom_count") > 0:
+            hd = extract_struct_blocks(txt, "eeproms")[0]
+            eregs = eep_mods[0]["regs"]
+            eearl = eregs.get("EEARL") if "EEARL" in eregs else eregs.get("EEAR")
+            for fn, av in [
+                ("eearl_address", eearl),
+                ("eearh_address", eregs.get("EEARH")),
+                ("eedr_address", eregs.get("EEDR")),
+                ("eecr_address", eregs.get("EECR")),
+            ]:
+                if av is not None and hd.get(fn) != av + io_bias:
+                    findings["EEPROM_REG"].append(f"{dev_name} {fn}: hdr=0x{hd.get(fn, 0):X} atdf=0x{av + io_bias:X}")
+
+        if get_scalar(txt, "sreg_address") == 0x5F:
+            for fm in re.finditer(r"\.(\w+_address)\s*=\s*(0x[0-9A-Fa-f]+U?|\d+U?)", txt):
+                val = parse_int(fm.group(2))
+                if val is not None and 0 < val < 0x20:
+                    findings["CLASSIC_ADDR_IN_GPR"].append(f"{dev_name}.{fm.group(1)}=0x{val:X}")
 
     return len(atdf_files), findings
 

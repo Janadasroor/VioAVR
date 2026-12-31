@@ -81,9 +81,9 @@ inline constexpr DeviceDescriptor attiny15 {
     .eeprom_count = 1U,
     .eeproms = {{
         {
-            .eecr_address = 0x1CU,
-            .eedr_address = 0x1DU,
-            .eearl_address = 0x1EU,
+            .eecr_address = 0x3CU,
+            .eedr_address = 0x3DU,
+            .eearl_address = 0x3EU,
             .size = 0x40U,
         }
     }},
