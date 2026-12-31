@@ -51,7 +51,9 @@ struct alignas(64) JitState {
     uint64_t jit_block_cycles{0};    // cycles accumulated in this block (mid-block peripheral sync)
     uint64_t jit_synced_cycles{0};   // cycles already ticked to peripherals in this block
     uint64_t cycle_budget_limit{0};  // absolute cycle limit for inlined backward loops
-    uint8_t _pad[24]{};              // pad to 128 bytes (2×64 cache lines)
+    uint64_t* cpu_cycles_ptr{nullptr}; // live sync to AvrCpu::cycles_ on mid-block I/O tick
+    const bool* reset_triggered_ptr{nullptr}; // live check for mid-block reset
+    uint8_t _pad[8]{};               // pad to 128 bytes (2×64 cache lines)
 };
 static_assert(offsetof(JitState, cycle_budget_limit) == 96, "cycle_budget_limit offset mismatch");
 static_assert(sizeof(JitState) == 128, "JitState size mismatch");
@@ -137,7 +139,8 @@ public:
 
     // Try to translate a block starting at PC. Returns true on success.
     bool translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
-                   u16 sreg_address = 0x5F, u16 io_base = 0x20);
+                   u16 sreg_address = 0x5F, u16 io_base = 0x20,
+                   u16 spmcsr_address = 0);
 
     // Execute a cached block. JitState is pre-populated with current CPU state.
     void execute(uint32_t start_pc, JitState* state);
@@ -182,7 +185,13 @@ private:
     uint32_t flash_size_{0};
     u16 sreg_address_{0x5F};
     u16 io_base_{0x20};
+    u16 spmcsr_address_{0};
     bool is_avr8l_{false};
+
+    struct EarlyExitPatch {
+        CodeBuffer::Label label;
+        uint32_t insn_count;
+    };
 
     // Block translation context (set by translate() before calling translate_instruction)
     uint32_t block_start_pc_{0};
@@ -200,6 +209,9 @@ private:
     // must patch after emitting the next instruction (for SBIS/SBIC/SBRC/SBRS).
     uint32_t translate_instruction(CodeBuffer& buf, u16 opcode,
                                    uint32_t pc, bool& block_ended,
+                                   uint64_t& block_cycles,
+                                   uint32_t insn_count,
+                                   std::vector<EarlyExitPatch>& early_exits,
                                    CodeBuffer::Label* skip_patch_out = nullptr);
 
     struct CodeSlab {

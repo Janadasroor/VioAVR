@@ -58,7 +58,7 @@ void jit_logic_flags(JitState* state, uint8_t /*rd*/, uint8_t /*rr*/, uint8_t re
     state->sreg = (state->sreg & 0xE1) | sreg_to_byte(false, z, n, v, s, false, false, false);
 }
 
-// Sync pending block cycles to peripherals (call before I/O reads)
+// Sync pending block cycles to peripherals (call before I/O reads and writes)
 void jit_io_tick(JitState* state) {
     uint64_t block = state->jit_block_cycles;
     uint64_t synced = state->jit_synced_cycles;
@@ -66,7 +66,14 @@ void jit_io_tick(JitState* state) {
         uint64_t delta = block - synced;
         state->bus->tick_peripherals(delta, 0xFF);
         state->cycles += delta;
+        if (state->cpu_cycles_ptr != nullptr) {
+            *state->cpu_cycles_ptr = state->cycles;
+        }
         state->jit_synced_cycles = block;
+        if (((state->sreg & 0x80U) != 0U && state->bus->interrupts_dirty()) ||
+            (state->reset_triggered_ptr != nullptr && *state->reset_triggered_ptr)) {
+            state->cycle_budget_limit = 0;
+        }
     }
 }
 
@@ -78,27 +85,32 @@ void jit_block_end_tick(JitState* state, uint32_t insn_count) {
     state->jit_synced_cycles = 0;
 }
 
-// Memory access helpers for JIT-compiled LDD/STD/LDS/STS/IN/OUT
+// Memory access helpers for JIT-compiled LDD/STD/LDS/STS/IN/OUT/PUSH/POP/RCALL/RET/RETI
 uint8_t jit_read_data(JitState* state, uint16_t addr) {
     auto& dev = state->bus->device();
-    if (addr == dev.sreg_address) {
-        return state->sreg;
-    }
-    if (addr == dev.spl_address) {
-        return static_cast<uint8_t>(state->sp & 0xFF);
-    }
-    if (addr == dev.sph_address) {
-        return static_cast<uint8_t>((state->sp >> 8) & 0xFF);
-    }
+    // Check classic AVR GPR data-space mapping FIRST so sph_address == 0 never aliases R0.
     if (dev.io_range.begin != 0U) {
         auto reg_range = dev.register_file_range;
         if (addr >= reg_range.begin && addr <= reg_range.end) {
             return state->gpr[addr - reg_range.begin];
         }
     }
+    if (dev.sreg_address != 0U && addr == dev.sreg_address) {
+        return state->sreg;
+    }
+    if (dev.spl_address != 0U && addr == dev.spl_address) {
+        return static_cast<uint8_t>(state->sp & 0xFF);
+    }
+    if (dev.sph_address != 0U && addr == dev.sph_address) {
+        return static_cast<uint8_t>((state->sp >> 8) & 0xFF);
+    }
     auto sram = dev.sram_range();
     if (addr >= sram.begin && addr <= sram.end) {
         return state->bus->data_space()[addr];
+    }
+    const uint8_t ws = state->bus->get_wait_states(addr);
+    if (ws > 0U) {
+        state->jit_block_cycles += ws;
     }
     jit_io_tick(state);  // sync peripherals before reading
     return state->bus->read_data(addr);
@@ -106,24 +118,7 @@ uint8_t jit_read_data(JitState* state, uint16_t addr) {
 
 void jit_write_data(JitState* state, uint16_t addr, uint8_t value) {
     auto& dev = state->bus->device();
-    if (addr == dev.sreg_address) {
-        bool old_i = (state->sreg & 0x80) != 0;
-        bool new_i = (value & 0x80) != 0;
-        state->sreg = value;
-        if (new_i && !old_i)
-            state->interrupt_delay = 1;
-        return;
-    }
-    if (addr == dev.spl_address) {
-        state->sp = (state->sp & 0xFF00) | value;
-        state->bus->write_data(addr, value);
-        return;
-    }
-    if (addr == dev.sph_address) {
-        state->sp = (state->sp & 0x00FF) | (static_cast<uint16_t>(value) << 8);
-        state->bus->write_data(addr, value);
-        return;
-    }
+    // Check classic AVR GPR data-space mapping FIRST so sph_address == 0 never aliases R0.
     if (dev.io_range.begin != 0U) {
         auto reg_range = dev.register_file_range;
         if (addr >= reg_range.begin && addr <= reg_range.end) {
@@ -131,27 +126,57 @@ void jit_write_data(JitState* state, uint16_t addr, uint8_t value) {
             return;
         }
     }
+    if (dev.sreg_address != 0U && addr == dev.sreg_address) {
+        bool old_i = (state->sreg & 0x80) != 0;
+        bool new_i = (value & 0x80) != 0;
+        state->sreg = value;
+        if (new_i && !old_i) {
+            state->interrupt_delay = 1;
+            state->cycle_budget_limit = 0;
+        }
+        return;
+    }
+    if (dev.spl_address != 0U && addr == dev.spl_address) {
+        state->sp = (state->sp & 0xFF00) | value;
+        state->bus->write_data(addr, value);
+        return;
+    }
+    if (dev.sph_address != 0U && addr == dev.sph_address) {
+        state->sp = (state->sp & 0x00FF) | (static_cast<uint16_t>(value) << 8);
+        state->bus->write_data(addr, value);
+        return;
+    }
     auto sram = dev.sram_range();
     if (addr >= sram.begin && addr <= sram.end) {
         state->bus->data_space()[addr] = value;
         return;
     }
+    const uint8_t ws = state->bus->get_wait_states(addr);
+    if (ws > 0U) {
+        state->jit_block_cycles += ws;
+    }
+    jit_io_tick(state);  // sync peripherals and live CPU cycles before writing
     if (dev.spmcsr_address != 0U && addr == dev.spmcsr_address) {
         if ((value & 0x01U) != 0U) {
             state->spm_lock_timeout = 4U;
+            state->cycle_budget_limit = 0;
         }
     }
     state->bus->write_data(addr, value);
+    if ((state->reset_triggered_ptr != nullptr && *state->reset_triggered_ptr) ||
+        ((state->sreg & 0x80U) != 0U && state->bus->interrupts_dirty())) {
+        state->cycle_budget_limit = 0;
+    }
 }
 
 void jit_push(JitState* state, uint8_t value) {
-    state->bus->write_data(state->sp, value);
+    jit_write_data(state, state->sp, value);
     state->sp--;
 }
 
 uint8_t jit_pop(JitState* state) {
     state->sp++;
-    return state->bus->read_data(state->sp);
+    return jit_read_data(state, state->sp);
 }
 
 // Shift helpers
@@ -391,26 +416,26 @@ void jit_sbiw(JitState* state, uint8_t pair, uint8_t imm) {
 
 // Subroutine helpers
 void jit_rcall(JitState* state, uint32_t return_pc) {
-    state->bus->write_data(state->sp, static_cast<uint8_t>(return_pc & 0xFF));
+    jit_write_data(state, state->sp, static_cast<uint8_t>(return_pc & 0xFF));
     state->sp--;
-    state->bus->write_data(state->sp, static_cast<uint8_t>((return_pc >> 8) & 0xFF));
+    jit_write_data(state, state->sp, static_cast<uint8_t>((return_pc >> 8) & 0xFF));
     state->sp--;
 }
 
 void jit_ret(JitState* state) {
     state->sp++;
-    uint8_t high = state->bus->read_data(state->sp);
+    uint8_t high = jit_read_data(state, state->sp);
     state->sp++;
-    uint8_t low = state->bus->read_data(state->sp);
+    uint8_t low = jit_read_data(state, state->sp);
     state->pc = static_cast<uint32_t>(low) | (static_cast<uint32_t>(high) << 8);
 }
 
 void jit_reti(JitState* state) {
     // Pop PC from stack (same as RET)
     state->sp++;
-    uint8_t high = state->bus->read_data(state->sp);
+    uint8_t high = jit_read_data(state, state->sp);
     state->sp++;
-    uint8_t low = state->bus->read_data(state->sp);
+    uint8_t low = jit_read_data(state, state->sp);
     state->pc = static_cast<uint32_t>(low) | (static_cast<uint32_t>(high) << 8);
 
     // Set I-flag in SREG
@@ -670,6 +695,46 @@ static void emit_set_pc(CodeBuffer& buf, uint32_t pc) {
     buf.emit32(pc);
 }
 
+static inline void emit_flush_cycles(CodeBuffer& buf, uint64_t& block_cycles) {
+    if (block_cycles > 0) {
+        buf.add_membase_imm32(Reg64::r14, 80, static_cast<uint32_t>(block_cycles));
+        block_cycles = 0;
+    }
+}
+
+static constexpr bool is_avr8l_unsupported_opcode(const u16 op) noexcept {
+    if ((op & 0xFC00U) == 0x9C00U) return true; // MUL
+    if ((op & 0xFF00U) == 0x0200U) return true; // MULS
+    if ((op & 0xFF00U) == 0x0300U) return true; // MULSU/FMUL/FMULS/FMULSU
+    if ((op & 0xFE00U) == 0x9600U) return true; // ADIW/SBIW
+    if ((op & 0xFE0CU) == 0x940CU) return true; // JMP/CALL
+    if (op == 0x9419U || op == 0x9519U) return true; // EIJMP/EICALL
+    if (op == 0x95C8U || op == 0x95D8U || op == 0x95E8U || op == 0x95F8U) return true; // LPM/ELPM/SPM
+    if ((op & 0xFE0CU) == 0x9004U) return true; // LPM/ELPM Rd,Z(+)
+    if ((op & 0xFF0FU) == 0x940BU) return true; // DES
+    if ((op & 0xFF00U) == 0x0100U) return true; // MOVW
+    if ((op & 0xD000U) == 0x8000U && (op & 0x2C07U) != 0U) return true; // LDD/STD q!=0
+    if ((op & 0xFE0CU) == 0x9204U) return true; // XCH/LAS/LAC/LAT
+    if ((op & 0xFE0FU) == 0x9000U || (op & 0xFE0FU) == 0x9200U) return true; // 2-word LDS/STS
+    return false;
+}
+
+static constexpr bool is_2word_instruction(const u16 n, const bool is_avr8l) noexcept {
+    if (is_avr8l) return false;
+    return (n & 0xFE0FU) == 0x9000U ||
+           (n & 0xFE0FU) == 0x9200U ||
+           (n & 0xFE0EU) == 0x940CU ||
+           (n & 0xFE0EU) == 0x940EU;
+}
+
+static inline uint32_t wrap_pc(const int64_t target, const uint32_t flash_size) noexcept {
+    if (flash_size == 0U) return 0U;
+    const int64_t fs = static_cast<int64_t>(flash_size);
+    int64_t wrapped = target % fs;
+    if (wrapped < 0) wrapped += fs;
+    return static_cast<uint32_t>(wrapped);
+}
+
 // ---------------------------------------------------------------------------
 // translate_instruction: emit x86 code for one AVR instruction
 // pc = address of this instruction (word address)
@@ -677,7 +742,13 @@ static void emit_set_pc(CodeBuffer& buf, uint32_t pc) {
 // ---------------------------------------------------------------------------
 uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
                                        uint32_t pc, bool& block_ended,
+                                       uint64_t& block_cycles,
+                                       uint32_t insn_count,
+                                       std::vector<EarlyExitPatch>& early_exits,
                                        CodeBuffer::Label* skip_patch_out) {
+    if (is_avr8l_ && is_avr8l_unsupported_opcode(opcode)) {
+        return 0; // AVR8L unsupported opcodes execute as 1-cycle NOPs in interpreter
+    }
     u16 high = opcode & 0xF000;
 
     switch (high) {
@@ -863,6 +934,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         // re-enable, interrupt_depth decrement, and bus->on_reti() via jit_reti().
         if (opcode == 0x9508) {
             if (flash_size_ > 65536U) return 0; // 22-bit PC fallback to interpreter
+            emit_flush_cycles(buf, block_cycles);
             JIT_CALL_1ARG(&jit_ret);
             buf.add_membase_imm32(Reg64::r14, 80, 3);
             block_ended = true;
@@ -870,6 +942,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         }
         if (opcode == 0x9518) {
             if (flash_size_ > 65536U) return 0; // 22-bit PC fallback to interpreter
+            emit_flush_cycles(buf, block_cycles);
             JIT_CALL_1ARG(&jit_reti);
             buf.add_membase_imm32(Reg64::r14, 80, 3); // +3 here + 1 epilogue = 4 cycles (16-bit PC)
             block_ended = true;
@@ -884,6 +957,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xD208) == 0x8008) {
             uint8_t dest = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t q = static_cast<uint8_t>(((opcode >> 8) & 0x20) | ((opcode >> 7) & 0x18) | (opcode & 0x07));
+            emit_flush_cycles(buf, block_cycles);
             // Load Y pointer: Y = gpr[28] | (gpr[29] << 8)
             buf.movzx_membase(Reg64::rax, Reg64::r14, 28); // low byte
             buf.movzx_membase(Reg64::rcx, Reg64::r14, 29); // high byte
@@ -903,6 +977,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xD208) == 0x8000) {
             uint8_t dest = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t q = static_cast<uint8_t>(((opcode >> 8) & 0x20) | ((opcode >> 7) & 0x18) | (opcode & 0x07));
+            emit_flush_cycles(buf, block_cycles);
             buf.movzx_membase(Reg64::rax, Reg64::r14, 30);
             buf.movzx_membase(Reg64::rcx, Reg64::r14, 31);
             buf.shl32_imm(Reg32::ecx, 8);
@@ -919,6 +994,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xD208) == 0x8208) {
             uint8_t src = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t q = static_cast<uint8_t>(((opcode >> 8) & 0x20) | ((opcode >> 7) & 0x18) | (opcode & 0x07));
+            emit_flush_cycles(buf, block_cycles);
             buf.movzx_membase(Reg64::rax, Reg64::r14, 28);
             buf.movzx_membase(Reg64::rcx, Reg64::r14, 29);
             buf.shl32_imm(Reg32::ecx, 8);
@@ -942,6 +1018,12 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 #endif
             buf.add_membase_imm32(Reg64::r14, 80, 1);
             emit_set_pc(buf, pc + 1);
+            // If dynamic STD targeted SREG (I=1) or SPMCSR (SPMEN=1), exit block immediately
+            buf.movzx_membase(Reg64::rax, Reg64::r14, 65);
+            buf.movzx_membase(Reg64::rcx, Reg64::r14, 66);
+            buf.or8(Reg8::al, Reg8::cl);
+            buf.test8_imm(Reg8::al, 0xFF);
+            early_exits.push_back({buf.jnz_forward(), insn_count + 1});
             return 1;
         }
 
@@ -949,6 +1031,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xD208) == 0x8200) {
             uint8_t src = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t q = static_cast<uint8_t>(((opcode >> 8) & 0x20) | ((opcode >> 7) & 0x18) | (opcode & 0x07));
+            emit_flush_cycles(buf, block_cycles);
             buf.movzx_membase(Reg64::rax, Reg64::r14, 30);
             buf.movzx_membase(Reg64::rcx, Reg64::r14, 31);
             buf.shl32_imm(Reg32::ecx, 8);
@@ -971,6 +1054,11 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 #endif
             buf.add_membase_imm32(Reg64::r14, 80, 1);
             emit_set_pc(buf, pc + 1);
+            buf.movzx_membase(Reg64::rax, Reg64::r14, 65);
+            buf.movzx_membase(Reg64::rcx, Reg64::r14, 66);
+            buf.or8(Reg8::al, Reg8::cl);
+            buf.test8_imm(Reg8::al, 0xFF);
+            early_exits.push_back({buf.jnz_forward(), insn_count + 1});
             return 1;
         }
 
@@ -982,6 +1070,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             if (data_addr == sreg_address_) {
                 buf.movzx_membase(Reg64::rax, Reg64::r14, 38); // al = JitState.sreg
             } else {
+                emit_flush_cycles(buf, block_cycles);
                 JIT_CALL_2ARG(&jit_read_data, static_cast<int32_t>(data_addr));
             }
             buf.mov_membase8(Reg8::al, Reg64::r14, reg);        // gpr[reg] = al
@@ -994,6 +1083,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             uint8_t reg = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t io_offset = static_cast<uint8_t>(((opcode >> 5) & 0x30) | (opcode & 0x0F));
             uint16_t data_addr = io_base_ + io_offset;
+            emit_flush_cycles(buf, block_cycles);
 #ifdef _WIN32
             buf.movzx_membase(Reg64::r8, Reg64::r14, reg);
             buf.mov(Reg64::rcx, Reg64::r14);
@@ -1010,12 +1100,17 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             buf.call(Reg64::r11);
 #endif
             emit_set_pc(buf, pc + 1);
+            if (data_addr == sreg_address_ ||
+                (spmcsr_address_ != 0U && data_addr == spmcsr_address_)) {
+                block_ended = true;
+            }
             return 1;
         }
 
         // PUSH: (opcode & 0xFE0F) == 0x920F
         if ((opcode & 0xFE0F) == 0x920F) {
             uint8_t reg = static_cast<uint8_t>((opcode >> 4) & 0x1F);
+            emit_flush_cycles(buf, block_cycles);
 #ifdef _WIN32
             buf.movzx_membase(Reg64::rdx, Reg64::r14, reg);
             buf.mov(Reg64::rcx, Reg64::r14);
@@ -1037,6 +1132,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         // POP: (opcode & 0xFE0F) == 0x900F
         if ((opcode & 0xFE0F) == 0x900F) {
             uint8_t reg = static_cast<uint8_t>((opcode >> 4) & 0x1F);
+            emit_flush_cycles(buf, block_cycles);
             JIT_CALL_1ARG(&jit_pop);
             buf.mov_membase8(Reg8::al, Reg64::r14, reg);
             buf.add_membase_imm32(Reg64::r14, 80, 1);
@@ -1073,6 +1169,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             uint8_t rd = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             if (pc + 1 < flash_size_) {
                 uint16_t addr = flash_[pc + 1];
+                emit_flush_cycles(buf, block_cycles);
                 JIT_CALL_2ARG(&jit_read_data, static_cast<int32_t>(addr));
                 buf.mov_membase8(Reg8::al, Reg64::r14, rd);
                 buf.add_membase_imm32(Reg64::r14, 80, 1);
@@ -1087,6 +1184,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             uint8_t rr = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             if (pc + 1 < flash_size_) {
                 uint16_t addr = flash_[pc + 1];
+                emit_flush_cycles(buf, block_cycles);
 #ifdef _WIN32
                 buf.movzx_membase(Reg64::r8, Reg64::r14, rr);
                 buf.mov(Reg64::rcx, Reg64::r14);
@@ -1104,6 +1202,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 #endif
                 buf.add_membase_imm32(Reg64::r14, 80, 1);
                 emit_set_pc(buf, pc + 2);
+                if (addr == sreg_address_ ||
+                    (spmcsr_address_ != 0U && addr == spmcsr_address_)) {
+                    block_ended = true;
+                }
                 return 2;
             }
             return 0;
@@ -1153,6 +1255,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
                                second);
             if (target >= flash_size_) return 0;
             // Push return address
+            emit_flush_cycles(buf, block_cycles);
             uint32_t return_pc = pc + 2;
             JIT_CALL_2ARG(&jit_rcall, static_cast<int64_t>(return_pc));
             buf.add_membase_imm32(Reg64::r14, 80, 3);
@@ -1213,6 +1316,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xFF00) == 0x9A00) {
             uint8_t io_offset = static_cast<uint8_t>((opcode >> 3) & 0x1F);
             uint8_t bit_index = static_cast<uint8_t>(opcode & 0x07);
+            emit_flush_cycles(buf, block_cycles);
             JIT_CALL_3ARG(&jit_sbi, static_cast<int32_t>(io_offset), static_cast<int32_t>(bit_index));
             buf.add_membase_imm32(Reg64::r14, 80, 1);
             emit_set_pc(buf, pc + 1);
@@ -1223,6 +1327,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xFF00) == 0x9800) {
             uint8_t io_offset = static_cast<uint8_t>((opcode >> 3) & 0x1F);
             uint8_t bit_index = static_cast<uint8_t>(opcode & 0x07);
+            emit_flush_cycles(buf, block_cycles);
             JIT_CALL_3ARG(&jit_cbi, static_cast<int32_t>(io_offset), static_cast<int32_t>(bit_index));
             buf.add_membase_imm32(Reg64::r14, 80, 1);
             emit_set_pc(buf, pc + 1);
@@ -1234,25 +1339,18 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             uint8_t io_offset = static_cast<uint8_t>((opcode >> 3) & 0x1F);
             uint8_t bit_index = static_cast<uint8_t>(opcode & 0x07);
             uint16_t data_addr = static_cast<uint16_t>(io_base_ + io_offset);
-            bool next_2word = false;
-            if (pc + 1 < flash_size_) {
-                u16 n = flash_[pc + 1];
-                if ((n & 0xFE0F) == 0x9000 && (n & 0x0F) != 0x0F) next_2word = true;
-                else if ((n & 0xFE0F) == 0x9200 && (n & 0x0F) != 0x0F) next_2word = true;
-                else if ((n & 0xFE0E) == 0x940C) next_2word = true;
-                else if ((n & 0xFE0E) == 0x940E) next_2word = true;
-            }
+            bool next_2word = (pc + 1 < flash_size_) && is_2word_instruction(flash_[pc + 1], is_avr8l_);
+            emit_flush_cycles(buf, block_cycles);
             JIT_CALL_2ARG(&jit_read_data, static_cast<int32_t>(data_addr));
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1u << bit_index));
             auto taken = buf.jnz_forward(); // JNZ if bit SET → skip taken
+            buf.add_membase_imm32(Reg64::r14, 80, 1); // NOT TAKEN: 1 cycle
             emit_set_pc(buf, pc + 1); // NOT TAKEN: advance PC past skip
             auto done = buf.jmp_forward();  // NOT TAKEN: jump over taken path
             buf.patch_jnz(taken);
-            // TAKEN path
+            // TAKEN path: full skip cost (2 cycles for 1-word, 3 cycles for 2-word)
             emit_set_pc(buf, pc + 1 + (next_2word ? 2u : 1u));
-            // n-1: block_cycles includes the skipped instruction's base cycle,
-            // so we subtract 1 to avoid double-counting (n=1→0, n=2→1).
-            buf.add_membase_imm32(Reg64::r14, 80, next_2word ? 1u : 0u);
+            buf.add_membase_imm32(Reg64::r14, 80, next_2word ? 3u : 2u);
             buf.sub_membase_imm32(Reg64::r14, 72, 1);
             if (skip_patch_out) *skip_patch_out = buf.jmp_forward(); // skip next instr(s)
             buf.patch_jump(done);
@@ -1264,23 +1362,18 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             uint8_t io_offset = static_cast<uint8_t>((opcode >> 3) & 0x1F);
             uint8_t bit_index = static_cast<uint8_t>(opcode & 0x07);
             uint16_t data_addr = static_cast<uint16_t>(io_base_ + io_offset);
-            bool next_2word = false;
-            if (pc + 1 < flash_size_) {
-                u16 n = flash_[pc + 1];
-                if ((n & 0xFE0F) == 0x9000 && (n & 0x0F) != 0x0F) next_2word = true;
-                else if ((n & 0xFE0F) == 0x9200 && (n & 0x0F) != 0x0F) next_2word = true;
-                else if ((n & 0xFE0E) == 0x940C) next_2word = true;
-                else if ((n & 0xFE0E) == 0x940E) next_2word = true;
-            }
+            bool next_2word = (pc + 1 < flash_size_) && is_2word_instruction(flash_[pc + 1], is_avr8l_);
+            emit_flush_cycles(buf, block_cycles);
             JIT_CALL_2ARG(&jit_read_data, static_cast<int32_t>(data_addr));
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1u << bit_index));
             auto taken = buf.jz_forward();  // JZ if bit CLEAR → skip taken
+            buf.add_membase_imm32(Reg64::r14, 80, 1); // NOT TAKEN: 1 cycle
             emit_set_pc(buf, pc + 1); // NOT TAKEN: advance PC past skip
             auto done = buf.jmp_forward();  // NOT TAKEN: jump over taken path
             buf.patch_jz(taken);
-            // TAKEN path
+            // TAKEN path: full skip cost (2 cycles for 1-word, 3 cycles for 2-word)
             emit_set_pc(buf, pc + 1 + (next_2word ? 2u : 1u));
-            buf.add_membase_imm32(Reg64::r14, 80, next_2word ? 1u : 0u);
+            buf.add_membase_imm32(Reg64::r14, 80, next_2word ? 3u : 2u);
             buf.sub_membase_imm32(Reg64::r14, 72, 1);
             if (skip_patch_out) *skip_patch_out = buf.jmp_forward();
             buf.patch_jump(done);
@@ -1324,7 +1417,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xF000) != 0xC000) return 0;
         int16_t disp = static_cast<int16_t>(opcode & 0x0FFF);
         if (disp & 0x0800) disp |= 0xF000;
-        uint32_t target = pc + 1 + static_cast<uint32_t>(static_cast<int32_t>(disp));
+        uint32_t target = wrap_pc(static_cast<int64_t>(pc) + 1 + static_cast<int64_t>(disp), flash_size_);
         buf.add_membase_imm32(Reg64::r14, 80, 1);
         emit_set_pc(buf, target);
         block_ended = true;
@@ -1336,11 +1429,12 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         int16_t disp = static_cast<int16_t>(opcode & 0x0FFF);
         if (disp & 0x0800) disp |= 0xF000;
         uint32_t return_pc = pc + 1;
+        emit_flush_cycles(buf, block_cycles);
         // Push return address on stack
         JIT_CALL_2ARG(&jit_rcall, static_cast<int64_t>(return_pc));
         buf.add_membase_imm32(Reg64::r14, 80, 2);
         // Set PC to target
-        uint32_t target = return_pc + static_cast<uint32_t>(static_cast<int32_t>(disp));
+        uint32_t target = wrap_pc(static_cast<int64_t>(return_pc) + static_cast<int64_t>(disp), flash_size_);
         emit_set_pc(buf, target);
         block_ended = true;
         return 1;
@@ -1363,7 +1457,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             uint8_t bit = static_cast<uint8_t>(opcode & 0x07);
             int8_t disp = static_cast<int8_t>((opcode >> 3) & 0x7F);
             if (disp & 0x40) disp |= static_cast<int8_t>(0x80);
-            uint32_t target = pc + 1 + static_cast<uint32_t>(static_cast<int32_t>(disp));
+            uint32_t target = wrap_pc(static_cast<int64_t>(pc) + 1 + static_cast<int64_t>(disp), flash_size_);
 
             buf.movzx_membase(Reg64::rax, Reg64::r14, 38);
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1 << bit));
@@ -1381,7 +1475,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             uint8_t bit = static_cast<uint8_t>(opcode & 0x07);
             int8_t disp = static_cast<int8_t>((opcode >> 3) & 0x7F);
             if (disp & 0x40) disp |= static_cast<int8_t>(0x80);
-            uint32_t target = pc + 1 + static_cast<uint32_t>(static_cast<int32_t>(disp));
+            uint32_t target = wrap_pc(static_cast<int64_t>(pc) + 1 + static_cast<int64_t>(disp), flash_size_);
 
             buf.movzx_membase(Reg64::rax, Reg64::r14, 38);
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1 << bit));
@@ -1399,23 +1493,18 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xFE08) == 0xFC00) {
             uint8_t rd = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t bit = static_cast<uint8_t>(opcode & 0x07);
-            bool next_2word = false;
-            if (pc + 1 < flash_size_) {
-                u16 n = flash_[pc + 1];
-                if ((n & 0xFE0F) == 0x9000 && (n & 0x0F) != 0x0F) next_2word = true;
-                else if ((n & 0xFE0F) == 0x9200 && (n & 0x0F) != 0x0F) next_2word = true;
-                else if ((n & 0xFE0E) == 0x940C) next_2word = true;
-                else if ((n & 0xFE0E) == 0x940E) next_2word = true;
-            }
+            bool next_2word = (pc + 1 < flash_size_) && is_2word_instruction(flash_[pc + 1], is_avr8l_);
+            emit_flush_cycles(buf, block_cycles);
             buf.movzx_membase(Reg64::rax, Reg64::r14, rd);
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1 << bit));
             auto taken = buf.jz_forward();  // JZ if bit CLEAR → skip taken
+            buf.add_membase_imm32(Reg64::r14, 80, 1); // NOT TAKEN: 1 cycle
             emit_set_pc(buf, pc + 1); // NOT TAKEN: advance PC past skip
             auto done = buf.jmp_forward();  // NOT TAKEN: jump over taken path
             buf.patch_jz(taken);
-            // TAKEN path
+            // TAKEN path: full skip cost (2 cycles for 1-word, 3 cycles for 2-word)
             emit_set_pc(buf, pc + 1 + (next_2word ? 2u : 1u));
-            buf.add_membase_imm32(Reg64::r14, 80, next_2word ? 1u : 0u);
+            buf.add_membase_imm32(Reg64::r14, 80, next_2word ? 3u : 2u);
             buf.sub_membase_imm32(Reg64::r14, 72, 1);
             if (skip_patch_out) *skip_patch_out = buf.jmp_forward();
             buf.patch_jump(done);
@@ -1425,23 +1514,18 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         if ((opcode & 0xFE08) == 0xFE00) {
             uint8_t rd = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t bit = static_cast<uint8_t>(opcode & 0x07);
-            bool next_2word = false;
-            if (pc + 1 < flash_size_) {
-                u16 n = flash_[pc + 1];
-                if ((n & 0xFE0F) == 0x9000 && (n & 0x0F) != 0x0F) next_2word = true;
-                else if ((n & 0xFE0F) == 0x9200 && (n & 0x0F) != 0x0F) next_2word = true;
-                else if ((n & 0xFE0E) == 0x940C) next_2word = true;
-                else if ((n & 0xFE0E) == 0x940E) next_2word = true;
-            }
+            bool next_2word = (pc + 1 < flash_size_) && is_2word_instruction(flash_[pc + 1], is_avr8l_);
+            emit_flush_cycles(buf, block_cycles);
             buf.movzx_membase(Reg64::rax, Reg64::r14, rd);
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1 << bit));
             auto taken = buf.jnz_forward(); // JNZ if bit SET → skip taken
+            buf.add_membase_imm32(Reg64::r14, 80, 1); // NOT TAKEN: 1 cycle
             emit_set_pc(buf, pc + 1); // NOT TAKEN: advance PC past skip
             auto done = buf.jmp_forward();  // NOT TAKEN: jump over taken path
             buf.patch_jnz(taken);
-            // TAKEN path
+            // TAKEN path: full skip cost (2 cycles for 1-word, 3 cycles for 2-word)
             emit_set_pc(buf, pc + 1 + (next_2word ? 2u : 1u));
-            buf.add_membase_imm32(Reg64::r14, 80, next_2word ? 1u : 0u);
+            buf.add_membase_imm32(Reg64::r14, 80, next_2word ? 3u : 2u);
             buf.sub_membase_imm32(Reg64::r14, 72, 1);
             if (skip_patch_out) *skip_patch_out = buf.jmp_forward();
             buf.patch_jump(done);
@@ -1459,11 +1543,12 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 // translate: build a basic block starting at start_pc
 // ---------------------------------------------------------------------------
 bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
-                       u16 sreg_address, u16 io_base) {
+                       u16 sreg_address, u16 io_base, u16 spmcsr_address) {
     flash_ = flash;
     flash_size_ = flash_size;
     sreg_address_ = sreg_address;
     io_base_ = io_base;
+    spmcsr_address_ = spmcsr_address;
     translate_count_++;
     CodeBuffer buf;
 
@@ -1487,6 +1572,7 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
     block_start_pc_ = start_pc;
     block_start_offset_ = buf.size();
     std::vector<CodeBuffer::Label> loop_yield_patches;
+    std::vector<EarlyExitPatch> early_exits;
 
     while (pc < flash_size && !block_ended && insn_count < MAX_INSTRUCTIONS) {
         u16 opcode = flash[pc];
@@ -1497,7 +1583,7 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
             uint8_t bit = static_cast<uint8_t>(opcode & 0x07);
             int8_t disp = static_cast<int8_t>((opcode >> 3) & 0x7F);
             if (disp & 0x40) disp |= static_cast<int8_t>(0x80);
-            uint32_t target = pc + 1 + static_cast<uint32_t>(static_cast<int32_t>(disp));
+            uint32_t target = wrap_pc(static_cast<int64_t>(pc) + 1 + static_cast<int64_t>(disp), flash_size_);
             if (target == block_start_pc_) {
                 // Emit inline loop: test SREG bit, loop back if condition true
                 // block_cycles/insn_count do not include this branch instruction yet
@@ -1561,21 +1647,28 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
 
         CodeBuffer::Label skip_patch_out;
         uint32_t words = translate_instruction(buf, opcode, pc, block_ended,
-                                               &skip_patch_out);
+                                               block_cycles, insn_count,
+                                               early_exits, &skip_patch_out);
         if (words == 0) {
             break;
         }
-        // If a previous skip patch is pending, patch it now — the position is
-        // right after the skipped instruction's code (the skip target).
+        const bool is_skip_insn = (skip_patch_out.resolved || skip_patch_out.patch_offset > 0);
+        // If a previous skip patch is pending, flush this skipped instruction's own
+        // base cycle BEFORE patching the skip target so the TAKEN path never receives it.
         if (has_pending_skip) {
+            if (!is_skip_insn) {
+                block_cycles += 1;
+                emit_flush_cycles(buf, block_cycles);
+            }
             buf.patch_jump(pending_skip_patch);
             has_pending_skip = false;
+        } else if (!is_skip_insn) {
+            block_cycles += 1;
         }
-        block_cycles += 1;
         pc += words;
         insn_count++;
-        // Store new skip patch from this instruction (e.g. SBIS)
-        if (skip_patch_out.resolved || skip_patch_out.patch_offset > 0) {
+        // Store new skip patch from this instruction (e.g. SBIS/SBIC/SBRC/SBRS)
+        if (is_skip_insn) {
             pending_skip_patch = skip_patch_out;
             has_pending_skip = true;
         }
@@ -1584,13 +1677,11 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
     if (insn_count == 0 && loop_yield_patches.empty()) return false;
 
     // If a skip patch is still pending (block ended early before the skip target),
-    // patch it BEFORE cycle/instruction accounting so taken skips don't drop ticks.
+    // patch it BEFORE cycle/instruction accounting. Both NOT TAKEN (+1) and TAKEN (+2/+3)
+    // already added their cycles to [r14+80]; only cancel the TAKEN path's -1 insn adjustment.
     if (has_pending_skip) {
         auto skip_done = buf.jmp_forward();
         buf.patch_jump(pending_skip_patch);
-        // Taken path at block end never ran the skipped instruction's block_cycles/insn_count:
-        // add its base cycle (+1) and cancel the -1 insn adjustment (+1).
-        buf.add_membase_imm32(Reg64::r14, 80, 1);
         buf.add_membase_imm32(Reg64::r14, 72, 1);
         buf.patch_jump(skip_done);
         has_pending_skip = false;
@@ -1612,6 +1703,16 @@ bool AvrJit::translate(uint32_t start_pc, const u16* flash, uint32_t flash_size,
         }
         emit_set_pc(buf, block_start_pc_);
         JIT_CALL_2ARG(&jit_block_end_tick, 0);
+        buf.pop(Reg64::r14);
+        buf.ret();
+    }
+
+    // Cold early-exit stubs (e.g. dynamic STD targeting SREG with I=1 or SPMCSR).
+    // The STD already flushed prior cycles and added +1 extra cycle; add +1 base cycle here.
+    for (auto& ee : early_exits) {
+        buf.patch_jnz(ee.label);
+        buf.add_membase_imm32(Reg64::r14, 80, 1);
+        JIT_CALL_2ARG(&jit_block_end_tick, static_cast<int32_t>(ee.insn_count));
         buf.pop(Reg64::r14);
         buf.ret();
     }

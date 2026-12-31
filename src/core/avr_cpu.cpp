@@ -22,6 +22,14 @@ namespace vioavr::core {
 
 static constexpr bool is_avr8l_unsupported_opcode(const u16 op) noexcept;
 
+static inline u32 wrap_pc_words(const i64 target, const size_t flash_size) noexcept {
+    if (flash_size == 0U) return 0U;
+    const i64 fs = static_cast<i64>(flash_size);
+    i64 wrapped = target % fs;
+    if (wrapped < 0) wrapped += fs;
+    return static_cast<u32>(wrapped);
+}
+
 AvrCpu::AvrCpu(MemoryBus& bus) noexcept
     : bus_(&bus),
       control_regs_(std::make_unique<CpuControl>(*this, bus.device())),
@@ -268,10 +276,13 @@ void AvrCpu::run(const u64 cycle_budget)
             jit_state.spm_lock_timeout = spm_lock_timeout_;
             jit_state.jit_block_cycles = 0;
             jit_state.jit_synced_cycles = 0;
+            jit_state.cpu_cycles_ptr = &cycles_;
+            jit_state.reset_triggered_ptr = &reset_triggered_;
 
             bool ran_any_jit = false;
             const u16 sreg_addr = bus_->device().sreg_address;
             const u16 io_base = bus_->device().io_range.begin;
+            const u16 spmcsr_addr = bus_->device().spmcsr_address;
             while (state_ == CpuState::running &&
                    jit_state.cycles < cycle_target &&
                    !interrupt_pending_ &&
@@ -282,7 +293,7 @@ void AvrCpu::run(const u64 cycle_budget)
                    !bus_->should_stall_cpu(jit_state.pc)) {
                 jit::JitBlock* block = jit_->lookup_block(jit_state.pc);
                 if (!block) {
-                    if (!jit_->translate(jit_state.pc, flash, static_cast<u32>(bus_->device().flash_words), sreg_addr, io_base)) {
+                    if (!jit_->translate(jit_state.pc, flash, static_cast<u32>(bus_->device().flash_words), sreg_addr, io_base, spmcsr_addr)) {
                         break;
                     }
                     block = jit_->lookup_block(jit_state.pc);
@@ -794,7 +805,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 if ((displacement & 0x0800) != 0) {
                     displacement -= 0x1000;
                 }
-                pc = static_cast<u32>(static_cast<i32>(pc) + 1 + displacement);
+                pc = wrap_pc_words(static_cast<i64>(pc) + 1 + displacement, flash_size);
                 pending_cycles += 2;
                 break;
             }
@@ -821,10 +832,11 @@ void AvrCpu::run(const u64 cycle_budget)
                         state_ = CpuState::halted; break;
                     }
                     const u16 next_opcode = flash[pc + 1U];
-                    const bool is_2word = (next_opcode & 0xFE0EU) == 0x940CU ||
-                                          (next_opcode & 0xFE0EU) == 0x940EU ||
-                                          (next_opcode & 0xFE0FU) == 0x9000U ||
-                                          (next_opcode & 0xFE0FU) == 0x9200U;
+                    const bool is_2word = !is_avr8l &&
+                                          ((next_opcode & 0xFE0EU) == 0x940CU ||
+                                           (next_opcode & 0xFE0EU) == 0x940EU ||
+                                           (next_opcode & 0xFE0FU) == 0x9000U ||
+                                           (next_opcode & 0xFE0FU) == 0x9200U);
                     pc += is_2word ? 3U : 2U;
                     pending_cycles += is_2word ? 3U : 2U;
                 } else {
@@ -838,7 +850,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 if (sreg_bit(kSregZ)) {
                     i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                     if (d & 0x40) d -= 0x80;
-                    pc = static_cast<u32>(static_cast<i32>(pc) + 1 + d);
+                    pc = wrap_pc_words(static_cast<i64>(pc) + 1 + d, flash_size);
                     pending_cycles += 2;
                 } else {
                     pc += 1U;
@@ -849,7 +861,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 if (!sreg_bit(kSregZ)) {
                     i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                     if (d & 0x40) d -= 0x80;
-                    pc = static_cast<u32>(static_cast<i32>(pc) + 1 + d);
+                    pc = wrap_pc_words(static_cast<i64>(pc) + 1 + d, flash_size);
                     pending_cycles += 2;
                 } else {
                     pc += 1U;
@@ -860,7 +872,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 if (sreg_bit(kSregC)) {
                     i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                     if (d & 0x40) d -= 0x80;
-                    pc = static_cast<u32>(static_cast<i32>(pc) + 1 + d);
+                    pc = wrap_pc_words(static_cast<i64>(pc) + 1 + d, flash_size);
                     pending_cycles += 2;
                 } else {
                     pc += 1U;
@@ -871,7 +883,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 if (!sreg_bit(kSregC)) {
                     i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                     if (d & 0x40) d -= 0x80;
-                    pc = static_cast<u32>(static_cast<i32>(pc) + 1 + d);
+                    pc = wrap_pc_words(static_cast<i64>(pc) + 1 + d, flash_size);
                     pending_cycles += 2;
                 } else {
                     pc += 1U;
@@ -1740,7 +1752,7 @@ void AvrCpu::step()
         if (__builtin_expect((opcode & 0xF000) == 0xC000, 1)) {
             i32 displacement = static_cast<i32>(opcode & 0x0FFFU);
             if ((displacement & 0x0800) != 0) displacement -= 0x1000;
-            program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + displacement);
+            program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + displacement, flash_size);
             advance_cycles(2U); return;
         }
         break;
@@ -1763,10 +1775,11 @@ void AvrCpu::step()
                     state_ = CpuState::halted; return;
                 }
                 const u16 next_opcode = flash[program_counter_ + 1U];
-                const bool is_2word = (next_opcode & 0xFE0EU) == 0x940CU ||
-                                      (next_opcode & 0xFE0EU) == 0x940EU ||
-                                      (next_opcode & 0xFE0FU) == 0x9000U ||
-                                      (next_opcode & 0xFE0FU) == 0x9200U;
+                const bool is_2word = !is_avr8l &&
+                                      ((next_opcode & 0xFE0EU) == 0x940CU ||
+                                       (next_opcode & 0xFE0EU) == 0x940EU ||
+                                       (next_opcode & 0xFE0FU) == 0x9000U ||
+                                       (next_opcode & 0xFE0FU) == 0x9200U);
                 program_counter_ += is_2word ? 3U : 2U;
                 advance_cycles(is_2word ? 3U : 2U);
             } else {
@@ -1780,7 +1793,7 @@ void AvrCpu::step()
             if (sreg_bit(kSregZ)) {
                 i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                 if (d & 0x40) d -= 0x80;
-                program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + d);
+                program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + d, flash_size);
                 advance_cycles(2U);
             } else {
                 program_counter_ += 1U;
@@ -1791,7 +1804,7 @@ void AvrCpu::step()
             if (!sreg_bit(kSregZ)) {
                 i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                 if (d & 0x40) d -= 0x80;
-                program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + d);
+                program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + d, flash_size);
                 advance_cycles(2U);
             } else {
                 program_counter_ += 1U;
@@ -1802,7 +1815,7 @@ void AvrCpu::step()
             if (sreg_bit(kSregC)) {
                 i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                 if (d & 0x40) d -= 0x80;
-                program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + d);
+                program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + d, flash_size);
                 advance_cycles(2U);
             } else {
                 program_counter_ += 1U;
@@ -1813,7 +1826,7 @@ void AvrCpu::step()
             if (!sreg_bit(kSregC)) {
                 i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                 if (d & 0x40) d -= 0x80;
-                program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + d);
+                program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + d, flash_size);
                 advance_cycles(2U);
             } else {
                 program_counter_ += 1U;
@@ -3672,7 +3685,7 @@ void AvrCpu::execute_rcall(const DecodedInstruction& instruction)
         displacement -= 0x1000;
     }
     push_pc(instruction.word_address + 1U);
-    program_counter_ = static_cast<u32>(static_cast<i32>(instruction.word_address) + 1 + displacement);
+    program_counter_ = wrap_pc_words(static_cast<i64>(instruction.word_address) + 1 + displacement, bus_->flash_size_words());
     advance_cycles(bus_->device().pc_width_bytes() == 3U ? 4U : 3U);
 }
 
@@ -3683,7 +3696,7 @@ void AvrCpu::execute_rjmp(const DecodedInstruction& instruction)
         displacement -= 0x1000;
     }
     program_counter_ =
-        static_cast<u32>(static_cast<i32>(instruction.word_address) + 1 + displacement);
+        wrap_pc_words(static_cast<i64>(instruction.word_address) + 1 + displacement, bus_->flash_size_words());
     advance_cycles(2U);
 }
 
@@ -3900,7 +3913,7 @@ void AvrCpu::execute_brbc(const DecodedInstruction& instruction)
     const bool taken = !flag(decode_branch_sreg_bit(instruction.opcode));
     if (taken) {
         const i32 displacement = decode_relative_offset(instruction.opcode, 7U);
-        program_counter_ = static_cast<u32>(static_cast<i32>(instruction.word_address) + 1 + displacement);
+        program_counter_ = wrap_pc_words(static_cast<i64>(instruction.word_address) + 1 + displacement, bus_->flash_size_words());
         advance_cycles(2U);
         return;
     }
@@ -3914,7 +3927,7 @@ void AvrCpu::execute_brbs(const DecodedInstruction& instruction)
     const bool taken = flag(decode_branch_sreg_bit(instruction.opcode));
     if (taken) {
         const i32 displacement = decode_relative_offset(instruction.opcode, 7U);
-        program_counter_ = static_cast<u32>(static_cast<i32>(instruction.word_address) + 1 + displacement);
+        program_counter_ = wrap_pc_words(static_cast<i64>(instruction.word_address) + 1 + displacement, bus_->flash_size_words());
         advance_cycles(2U);
         return;
     }
