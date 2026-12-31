@@ -35,13 +35,16 @@ private:
     u8 ctrlb_{0};
     u8 status_{0};
     u8 data_{0};
-    u16 checksum_{0};
+    u32 checksum_{0};
     
     bool busy_{false};
     u64 remaining_cycles_{0};
     
     void start_scan() noexcept;
-    u16 calculate_crc16(std::span<const u16> data) noexcept;
+    void reset_checksum_seed() noexcept;
+    void feed_byte(u8 byte) noexcept;
+    [[nodiscard]] bool is_crc32() const noexcept { return ((ctrlb_ >> 4U) & 0x03U) == 0x02U; }
+    u32 calculate_crc(std::span<const u16> data) const noexcept;
 };
 
 } // namespace vioavr::core

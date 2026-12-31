@@ -77,7 +77,13 @@ void LcdController::write(u16 address, u8 value) noexcept
             interrupt_pending_ = false;
         }
         const u8 old_lcdcra = lcdcra_;
-        lcdcra_ = (lcdcra_ & 0x70U) | (value & 0x8FU); // Preserve reserved bits 5-6, kLcdif handled above
+        // Preserve read-only/reserved bits 5 (LCDAB is bit 6 R/W, LCDIF is bit 4 W1C) (LCD-01).
+        lcdcra_ = (lcdcra_ & 0x30U) | (value & 0xCFU);
+        if ((lcdcra_ & kLcdif) && (lcdcra_ & kLcdie)) {
+            interrupt_pending_ = true;
+        } else if (!(lcdcra_ & kLcdie)) {
+            interrupt_pending_ = false;
+        }
         
         if ((old_lcdcra ^ lcdcra_) & kLcden) {
             update_pin_ownership();
@@ -161,27 +167,27 @@ void LcdController::update_pin_ownership() noexcept
 
 void LcdController::recalculate_timing() noexcept
 {
-    // Duty denominator D (LCDMUX bits 5:4 in LCDCRB)
+    // Duty multiplier K = 2 * duty (LCDMUX bits 5:4 in LCDCRB) (LCD-02).
     const u8 mux = (lcdcrb_ >> 4) & 0x03U;
-    u8 D = 1;
+    u8 duty = 1;
     switch (mux) {
-        case 0: D = 1; break; // Static
-        case 1: D = 2; break; // 1/2 Duty
-        case 2: D = 3; break; // 1/3 Duty
-        case 3: D = 4; break; // 1/4 Duty
+        case 0: duty = 1; break; // Static
+        case 1: duty = 2; break; // 1/2 Duty
+        case 2: duty = 3; break; // 1/3 Duty
+        case 3: duty = 4; break; // 1/4 Duty
     }
+    const u16 K = static_cast<u16>(duty * 2U);
 
-    // Prescaler P (LCDPS bits 6:4 in LCDFRR)
+    // Prescaler N (LCDPS bits 6:4 in LCDFRR)
     const u8 ps = (lcdfrr_ >> 4) & 0x07U;
     static constexpr u16 kPrescalers[] = {16, 64, 128, 256, 512, 1024, 2048, 4096};
-    const u16 P = kPrescalers[ps];
+    const u16 N = kPrescalers[ps];
 
-    // Clock Divider K (LCDCD bits 2:0 in LCDFRR) — hardware uses 2^(LCDCD+1)
-    const u16 K = static_cast<u16>(1U << ((lcdfrr_ & 0x07U) + 1U));
+    // Clock Divider D (LCDCD bits 2:0 in LCDFRR) = LCDCD + 1 (LCD-02).
+    const u16 D = static_cast<u16>((lcdfrr_ & 0x07U) + 1U);
 
-    // Frame frequency = f_clk / (P * K * D)
-    // So cycles per frame (in LCD clock cycles) = P * K * D
-    u64 lcd_cycles = static_cast<u64>(P) * K * D;
+    // Frame frequency = f_clk / (N * K * D)
+    u64 lcd_cycles = static_cast<u64>(N) * K * D;
 
     if (lcdcrb_ & 0x80U) { // LCDCS: Asynchronous Clock Select (32.768 kHz)
         cycles_per_frame_ = static_cast<u64>(static_cast<double>(lcd_cycles) * (static_cast<double>(cpu_frequency_) / 32768.0));

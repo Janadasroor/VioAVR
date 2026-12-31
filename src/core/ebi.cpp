@@ -82,7 +82,8 @@ std::span<const AddressRange> Ebi::mapped_ranges() const noexcept {
 void Ebi::update_cs_range(u8 cs_index) noexcept {
     if (cs_index >= 4) return;
     auto& cs = cs_[cs_index];
-    if (!(ctrl_ & 0x01) || cs.ctrla_ == 0) {
+    const u8 mode = cs.ctrla_ & 0x03U;
+    if (!(ctrl_ & 0x01U) || mode == 0U) {
         cs.enabled_ = false;
         return;
     }
@@ -91,15 +92,11 @@ void Ebi::update_cs_range(u8 cs_index) noexcept {
         cs.enabled_ = false;
         return;
     }
-    u32 size;
-    u8 mode = cs.ctrla_ & 0x07U;
-    switch (mode) {
-        case 0: size = 0x10000; break;
-        case 1: size = 0x20000; break;
-        default: size = 0x10000; break;
-    }
+    const u8 asize = (cs.ctrla_ >> 2U) & 0x0FU;
+    const u32 raw_size = (asize == 0U) ? 0x10000U : (256U << asize);
+    const u32 size = std::min<u32>(raw_size, kExternalMemorySize);
     cs.start_ = static_cast<u16>(base);
-    u32 end32 = base + size - 1;
+    u32 end32 = base + size - 1U;
     cs.end_ = (end32 > 0xFFFFU) ? 0xFFFFU : static_cast<u16>(end32);
     cs.enabled_ = true;
 }
@@ -160,11 +157,12 @@ u8 Ebi::read(u16 address) noexcept {
         u16 ca = cs_ctrla_address(desc_, i);
         if (!ca) continue;
         u16 ba = cs_baseaddr_address(desc_, i);
-        if (address < ca || address > ba + 1) continue;
+        if (!ba) continue;
+        if (address < ca || address > static_cast<u16>(ba + 1U)) continue;
         if (address == ca)          return cs_[i].ctrla_;
         if (address == cs_ctrlb_address(desc_, i)) return cs_[i].ctrlb_;
         if (address == ba)          return static_cast<u8>(cs_[i].baseaddr_);
-        if (address == ba + 1)      return static_cast<u8>(cs_[i].baseaddr_ >> 8);
+        if (address == static_cast<u16>(ba + 1U)) return static_cast<u8>(cs_[i].baseaddr_ >> 8);
     }
     return 0;
 }
@@ -208,7 +206,8 @@ void Ebi::write(u16 address, u8 value) noexcept {
             u16 ca = cs_ctrla_address(desc_, i);
             if (!ca) continue;
             u16 ba = cs_baseaddr_address(desc_, i);
-            if (address < ca || address > ba + 1) continue;
+            if (!ba) continue;
+            if (address < ca || address > static_cast<u16>(ba + 1U)) continue;
             auto& cs = cs_[i];
             if (address == ca) {
                 cs.ctrla_ = value;
@@ -218,7 +217,7 @@ void Ebi::write(u16 address, u8 value) noexcept {
             } else if (address == ba) {
                 cs.baseaddr_ = (cs.baseaddr_ & 0xFF00) | value;
                 update_cs_range(i);
-            } else if (address == ba + 1) {
+            } else if (address == static_cast<u16>(ba + 1U)) {
                 cs.baseaddr_ = (cs.baseaddr_ & 0x00FF) | (static_cast<u16>(value) << 8);
                 update_cs_range(i);
             }
@@ -231,20 +230,28 @@ u8 Ebi::get_wait_states() const noexcept {
     u8 max_ws = 0;
     for (const auto& cs : cs_) {
         if (cs.enabled_) {
-            u8 ws = cs.ctrlb_ & 0x0FU;
+            u8 ws = cs.ctrlb_ & 0x07U;
             if (ws > max_ws) max_ws = ws;
         }
     }
     return max_ws;
 }
 
+u8 Ebi::get_wait_states(u16 address) const noexcept {
+    for (const auto& cs : cs_) {
+        if (cs.enabled_ && address >= cs.start_ && address <= cs.end_) {
+            return cs.ctrlb_ & 0x07U;
+        }
+    }
+    return 0;
+}
+
 u8 Ebi::external_read(u16 address) noexcept {
     for (const auto& cs : cs_) {
         if (cs.enabled_ && address >= cs.start_ && address <= cs.end_) {
-            std::size_t offset = static_cast<std::size_t>(address) - static_cast<std::size_t>(cs.start_);
-            if (offset < memory_.size()) {
-                if (bus_) bus_->request_cpu_stall(cs.ctrlb_ & 0x0FU);
-                return memory_[offset];
+            if (address < memory_.size()) {
+                if (bus_) bus_->request_cpu_stall(cs.ctrlb_ & 0x07U);
+                return memory_[address];
             }
         }
     }
@@ -254,10 +261,9 @@ u8 Ebi::external_read(u16 address) noexcept {
 void Ebi::external_write(u16 address, u8 value) noexcept {
     for (const auto& cs : cs_) {
         if (cs.enabled_ && address >= cs.start_ && address <= cs.end_) {
-            std::size_t offset = static_cast<std::size_t>(address) - static_cast<std::size_t>(cs.start_);
-            if (offset < memory_.size()) {
-                if (bus_) bus_->request_cpu_stall(cs.ctrlb_ & 0x0FU);
-                memory_[offset] = value;
+            if (address < memory_.size()) {
+                if (bus_) bus_->request_cpu_stall(cs.ctrlb_ & 0x07U);
+                memory_[address] = value;
             }
             return;
         }

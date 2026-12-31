@@ -182,9 +182,6 @@ void Usb::write(u16 address, u8 value) noexcept {
     }
     else if (address == desc_.usbcon_address) {
         usbcon_ = value;
-        // ATmega32U4 hardware: DETACH bit (0x10) is auto-cleared when VBUS is present
-        if (usbsta_ & 0x01U)
-            usbcon_ &= ~0x10U;
         if (bus_) bus_->set_interrupts_dirty();
     }
     else if (address == desc_.usbsta_address) {
@@ -202,10 +199,12 @@ void Usb::write(u16 address, u8 value) noexcept {
         if (bus_) bus_->set_interrupts_dirty();
     }
     else if (address == desc_.udint_address) {
-        bool had_sofi = (udint_ & desc_.udint_sofi_mask) != 0;
-        udint_ = 0; // ATmega32U4 (and others): any write clears all flags
-        // Reset SOF counter so CPU gets the full interval before next SOF
-        if (had_sofi && pll_cycles_per_sof_ > 0) cycle_accumulator_ = 0;
+        // UDINT is W0C: writing 0 clears a bit, writing 1 leaves it unchanged (USB-02).
+        const u8 cleared = static_cast<u8>(udint_ & ~value);
+        udint_ &= value;
+        if ((cleared & desc_.udint_sofi_mask) && pll_cycles_per_sof_ > 0) {
+            cycle_accumulator_ = 0;
+        }
     }
     else if (address == desc_.udien_address) {
         udien_ = value;
@@ -235,7 +234,12 @@ void Usb::write(u16 address, u8 value) noexcept {
     auto& ep = endpoints_[ep_idx];
 
     if (address == desc_.ueconx_address) {
-        ep.control = value;
+        // UECONX: bit 5 = STALLRQ (set), bit 4 = STALLRQC (clear STALLRQ), bit 3 = RSTDT (reset toggle) (USB-01)
+        const bool prev_stall = (ep.control & 0x20U) != 0U;
+        ep.control = static_cast<u8>((value & 0x01U) | (prev_stall ? 0x20U : 0U));
+        if (value & 0x20U) ep.control |= 0x20U;
+        if (value & 0x10U) ep.control &= static_cast<u8>(~0x20U);
+        if (value & 0x08U) ep.data_toggle = false;
         if (value & 0x01U) { // EPEN
             ep.interrupt_flags |= desc_.ueintx_txini_mask; // TXINI - Ready to be loaded
             update_ueint();
@@ -265,11 +269,15 @@ void Usb::write(u16 address, u8 value) noexcept {
         }
         ep.cpu_bank = 0;
         ep.sie_bank = 0;
+        // CFGOK (bit 7) is reported in UESTA0X when ALLOC (bit 1) is set (USB-03).
+        if (value & 0x02U) {
+            ep.status0 |= 0x80U;
+        } else {
+            ep.status0 &= static_cast<u8>(~0x80U);
+        }
     }
     else if (address == desc_.ueintx_address) {
         u8 old_flags = ep.interrupt_flags;
-        if (ep_idx == 0 && bus_) {
-        }
         // ATmega32U4 UEINTX is W0C: writing 0 clears a bit, writing 1 leaves it unchanged.
         // RWAL (bit 5) is read-only. FIFOCON (bit 7) has special bank-commit semantics.
         // Apply W0C to bits 0-4, 6 (TXINI, STALLEDI, RXOUTI, RXSTPI, NAKOUTI, NAKINI).
@@ -288,14 +296,13 @@ void Usb::write(u16 address, u8 value) noexcept {
                          !(ep.interrupt_flags & desc_.ueintx_rxstpi_mask);
         if (in_commit) {
             auto& current_bank = ep.banks[ep.cpu_bank];
-            // Direction: OUT if no data and RXOUTI was pending, else IN commit.
-            bool out_phase = fifocon_cleared && (current_bank.byte_count == 0 &&
-                             (old_flags & desc_.ueintx_rxouti_mask));
+            // Direction: OUT for non-IN endpoints, or EP0/control when RXOUTI was pending (USB-04).
+            const bool is_ctrl = (ep_idx == 0U) || (((ep.config0 >> 6U) & 0x03U) == 0x01U);
+            const bool out_phase = fifocon_cleared &&
+                (!is_in_endpoint(ep) || (is_ctrl && (old_flags & desc_.ueintx_rxouti_mask)));
             if (!out_phase) {
                 // IN direction: firmware committed data (including ZLP) for host to read
                 current_bank.busy = true;
-                if (ep_idx == 0 && bus_) {
-                }
                 // Switch CPU to next bank if available
                 if (ep.bank_count > 1) {
                     u8 next_bank = (ep.cpu_bank + 1) % ep.bank_count;
@@ -332,14 +339,13 @@ void Usb::write(u16 address, u8 value) noexcept {
         }
         if (cleared_bits & desc_.ueintx_rxouti_mask) {
             ep.banks[ep.cpu_bank].busy = false;
-            if (ep_idx == 0 || ((ep.config0 >> 6) & 0x03U) == 0) {
+            // Gate TXINI assertion on control-stage transition (EP0 or EPTYPE=01) (USB-04).
+            if (ep_idx == 0U || ((ep.config0 >> 6U) & 0x03U) == 0x01U) {
                 ep.interrupt_flags |= desc_.ueintx_txini_mask;
             }
         }
 
         update_ueint();
-        if (ep_idx == 0 && bus_) {
-        }
         if (bus_) bus_->set_interrupts_dirty();
     }
     else if (address == desc_.ueienx_address) {
@@ -360,18 +366,10 @@ void Usb::write(u16 address, u8 value) noexcept {
         }
     }
     else if (address == desc_.uesta1x_address) {
-        // UESTA1X: mostly read-only. Bits 0 (CFGOK) cleared by writing 1.
-        ep.status1 &= ~value;
+        // UESTA1X (CURRBK / CTRLDIR) is read-only (USB-03).
     }
-    else if (address == desc_.uebclx_address) {
-        // UEBCLX: lower byte of byte count — writable for test/debug
-        u16 count = ep.banks[ep.cpu_bank].byte_count;
-        ep.banks[ep.cpu_bank].byte_count = static_cast<u16>((count & 0xFF00U) | value);
-    }
-    else if (address == desc_.uebchx_address) {
-        // UEBCHX: upper byte of byte count — writable for test/debug
-        u16 count = ep.banks[ep.cpu_bank].byte_count;
-        ep.banks[ep.cpu_bank].byte_count = static_cast<u16>((count & 0x00FFU) | (static_cast<u16>(value) << 8U));
+    else if (address == desc_.uebclx_address || address == desc_.uebchx_address) {
+        // UEBCLX / UEBCHX are read-only hardware byte counters (USB-07).
     }
     else if (address == desc_.uedatx_address) {
         // Only allow writes for IN endpoints with TXINI set
@@ -422,8 +420,11 @@ bool Usb::pending_interrupt_request(InterruptRequest& request) const noexcept {
         gen_check |= desc_.udint_sofi_mask;
     if (udint_ & desc_.udint_eorsti_mask && udien_ & desc_.udien_eorste_mask)
         gen_check |= desc_.udint_eorsti_mask;
-    u8 vbusti_check = usbint_ & 0x03U;
-    if (gen_check || vbusti_check == 0x03U) {
+    const u8 other_udint_mask = static_cast<u8>(~(desc_.udint_sofi_mask | desc_.udint_eorsti_mask));
+    const u8 other_udien_mask = static_cast<u8>(~(desc_.udien_sofe_mask | desc_.udien_eorste_mask));
+    gen_check |= static_cast<u8>((udint_ & other_udint_mask) & (udien_ & other_udien_mask));
+    const bool vbusti_pending = ((usbint_ & 0x01U) != 0U) && ((usbcon_ & 0x01U) != 0U);
+    if (gen_check || vbusti_pending) {
         request.vector_index = desc_.gen_vector_index;
         return true;
     }
@@ -475,8 +476,6 @@ void Usb::simulate_usb_reset() noexcept {
 void Usb::simulate_vbus_event(bool high) noexcept {
     if (high) {
         usbsta_ |= 0x01U; // VBUS bit
-        // Real ATmega32U4 hardware: VBUS detection auto-clears DETACH (USBCON bit 4)
-        usbcon_ &= ~0x10U; // Clear DETACH
     } else {
         usbsta_ &= ~0x01U;
     }

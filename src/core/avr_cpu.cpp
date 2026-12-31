@@ -71,6 +71,7 @@ AvrCpu::AvrCpu(MemoryBus& bus) noexcept
                 xclk->set_ccp_check_callback([this]() noexcept { return cpu_control().is_ccp_unlocked(); });
             } else if (auto* nvm = dynamic_cast<NvmCtrl*>(peripheral)) {
                 nvm->set_ccp_check_callback([this]() noexcept { return cpu_control().is_ccp_spm_unlocked(); });
+                nvm->set_ccp_ioreg_check_callback([this]() noexcept { return cpu_control().is_ccp_unlocked(); });
             } else if (auto* slp = dynamic_cast<SlpCtrl*>(peripheral)) {
                 slp_ctrl_ = slp;
             } else if (auto* rst = dynamic_cast<RstCtrl*>(peripheral)) {

@@ -48,6 +48,8 @@ public:
     [[nodiscard]] u8 ep0_data_dir() const noexcept { return ep0_data_dir_; }
     [[nodiscard]] u16 ep0_wLength() const noexcept { return ep0_wLength_; }
 
+    void set_memory_bus(MemoryBus* bus) noexcept override { bus_ = bus; }
+
 private:
     struct EndpointState {
         u8 type {};
@@ -62,10 +64,11 @@ private:
     void update_interrupt_state() noexcept;
     void detect_setup_packet() noexcept;
     void handle_bus_state_change(u8 old_state, u8 new_state) noexcept;
-    u8 get_ep_type() const noexcept { return epptr_ & 0x07U; }
-    u8 get_ep_number() const noexcept { return (epptr_ >> 4) & 0x07U; }
+    u8 get_ep_type() const noexcept { return static_cast<u8>(epptr_ & 0x07U); }
+    u8 get_ep_number() const noexcept { return static_cast<u8>((epptr_ >> 4) & 0x07U); }
 
     Usb8xDescriptor desc_;
+    MemoryBus* bus_{nullptr};
     std::array<AddressRange, 1> ranges_{};
 
     u8 ctrla_{0};
@@ -74,7 +77,7 @@ private:
     u8 addr_{0};
     u8 fifowp_{0};
     u8 fiforp_{0};
-    u8 epptr_{0};
+    u16 epptr_{0};
     u8 intctrla_{0};
     u8 intctrlb_{0};
     u8 intflagsa_{0};
@@ -84,6 +87,11 @@ private:
     u8 fifo_buf_[64]{};
     u8 fifo_wp_{0};
     u8 fifo_rp_{0};
+    // Separate OUT/SETUP buffer so IN tokens cannot drain unread SETUP/OUT data (USB8X-02).
+    u8 out_fifo_count_{0};
+    u8 out_fifo_buf_[64]{};
+    u8 out_fifo_wp_{0};
+    u8 out_fifo_rp_{0};
 
     u64 sof_cycle_counter_{0};
     u64 sof_frame_cycles_{0};

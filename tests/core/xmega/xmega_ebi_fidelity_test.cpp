@@ -149,9 +149,9 @@ TEST_CASE("XMEGA EBI — External memory read/write through EBI") {
     CHECK(ebi.external_read(0x8100) == 0xAAU);
     CHECK(ebi.external_read(0x8000) == 0x55U);
 
-    // Internal memory buffer preserved values
-    CHECK(ebi.memory()[0x0100] == 0xAAU);
-    CHECK(ebi.memory()[0x0000] == 0x55U);
+    // Internal memory buffer preserved values at non-aliasing addresses
+    CHECK(ebi.memory()[0x8100] == 0xAAU);
+    CHECK(ebi.memory()[0x8000] == 0x55U);
 }
 
 TEST_CASE("XMEGA EBI — External memory returns 0xFF when disabled") {
@@ -212,9 +212,9 @@ TEST_CASE("XMEGA EBI — Wait states from CS0_CTRLB") {
     ebi.write(d.cs0_ctrlb_address, 0x03U);
     CHECK(ebi.get_wait_states() == 3);
 
-    // Set 15 wait states
+    // Wait-state field is 3 bits (0x07 max)
     ebi.write(d.cs0_ctrlb_address, 0x0FU);
-    CHECK(ebi.get_wait_states() == 15);
+    CHECK(ebi.get_wait_states() == 7);
 
     // Disable EBI → 0 wait states
     ebi.write(d.ctrl_address, 0x00U);
@@ -324,12 +324,12 @@ TEST_CASE("XMEGA EBI — Wait states from multiple CS ranges") {
     ebi.write(d.cs1_ctrlb_address, 0x07U);
     CHECK(ebi.get_wait_states() == 7);
 
-    // Set CS2 wait states to 15 — enable CS2 first
+    // Set CS2 wait states to 0x0F (3-bit field masks to 7) — enable CS2 first
     ebi.write(d.cs2_ctrla_address, 0x01U);
     ebi.write(d.cs2_baseaddr_address, 0x00U);
     ebi.write(d.cs2_baseaddr_address + 1, 0xC0U);
     ebi.write(d.cs2_ctrlb_address, 0x0FU);
-    CHECK(ebi.get_wait_states() == 15);
+    CHECK(ebi.get_wait_states() == 7);
 
     // CS0 not valid when disabled
     ebi.write(d.ctrl_address, 0x00U);

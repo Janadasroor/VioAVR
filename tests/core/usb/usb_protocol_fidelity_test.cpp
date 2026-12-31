@@ -91,9 +91,9 @@ TEST_CASE("USB Protocol Fidelity - STALL Handshake")
     usb.reset();
     bus.write_data(atmega32u4.usbs[0].usbcon_address, 0x80); // USBE=1
 
-    // 1. Configure EP1 as IN and set STALLRQ
+    // 1. Configure EP1 as IN and set STALLRQ (bit 5)
     bus.write_data(atmega32u4.usbs[0].uenum_address, 1);
-    bus.write_data(atmega32u4.usbs[0].ueconx_address, 0x03); // EPEN=1, STALLRQ=1
+    bus.write_data(atmega32u4.usbs[0].ueconx_address, 0x21); // EPEN=1 (bit 0), STALLRQ=1 (bit 5)
 
     // 2. Host sends IN token
     host.receive_in_packet(1);

@@ -19,6 +19,9 @@ NvmCtrl::NvmCtrl(const NvmCtrlDescriptor& desc) : desc_(desc) {
         if (desc_.addr_address != 0U) {
             addrs.push_back(desc_.addr_address);
             addrs.push_back(static_cast<u16>(desc_.addr_address + 1U));
+            if (desc_.family == NvmFamily::Dx || desc_.family == NvmFamily::Ex) {
+                addrs.push_back(static_cast<u16>(desc_.addr_address + 2U));
+            }
         }
         std::sort(addrs.begin(), addrs.end());
         
@@ -55,6 +58,10 @@ u8 NvmCtrl::read(u16 address) noexcept {
     if (desc_.addr_address != 0U) {
         if (address == desc_.addr_address) return static_cast<u8>(addr_ & 0xFFU);
         if (address == static_cast<u16>(desc_.addr_address + 1U)) return static_cast<u8>((addr_ >> 8U) & 0xFFU);
+        if ((desc_.family == NvmFamily::Dx || desc_.family == NvmFamily::Ex) &&
+            address == static_cast<u16>(desc_.addr_address + 2U)) {
+            return static_cast<u8>((addr_ >> 16U) & 0xFFU);
+        }
     }
 
     return 0x00;
@@ -63,6 +70,7 @@ u8 NvmCtrl::read(u16 address) noexcept {
 void NvmCtrl::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
         if (ccp_check_ && !ccp_check_()) return; // CCP=SPM (0x9D) required
+        if (busy()) return; // Ignore command writes while busy (NVM-04)
         ctrla_ = value & 0x7FU; // Only CMD bits are writable in CTRLA for now
         if (ctrla_ != 0) {
             // Family-aware busy model (see NvmFamily in device.hpp).
@@ -142,11 +150,13 @@ void NvmCtrl::write(u16 address, u8 value) noexcept {
             }
             set_busy(flash_busy, ee_busy);
             if (bus_) {
+                busy_cycles_ = 0U; // MemoryBus::catch_up_to() owns the unified busy timer (NVM-01)
                 bus_->execute_nvm_command(ctrla_, addr_, data_);
             }
         }
     } else if (address == desc_.ctrlb_address) {
-        if (ccp_check_ && !ccp_check_()) return; // CCP protected
+        auto check = ccp_ioreg_check_ ? ccp_ioreg_check_ : ccp_check_;
+        if (check && !check()) return; // CCP=IOREG (0xD8) required (NVM-02)
         ctrlb_ = value;
     } else if (address == desc_.status_address) {
         // Status bits are usually read-only or cleared by HW
@@ -161,13 +171,19 @@ void NvmCtrl::write(u16 address, u8 value) noexcept {
     } else if (desc_.data_address != 0U && address == static_cast<u16>(desc_.data_address + 1U)) {
         data_ = (data_ & 0x00FFU) | (static_cast<u16>(value) << 8U);
     } else if (desc_.addr_address != 0U && address == desc_.addr_address) {
-        addr_ = (addr_ & 0xFF00U) | value;
+        addr_ = (addr_ & 0xFFFFFF00U) | value;
     } else if (desc_.addr_address != 0U && address == static_cast<u16>(desc_.addr_address + 1U)) {
-        addr_ = (addr_ & 0x00FFU) | (static_cast<u16>(value) << 8U);
+        addr_ = (addr_ & 0xFFFF00FFU) | (static_cast<u32>(value) << 8U);
+    } else if (desc_.addr_address != 0U &&
+               (desc_.family == NvmFamily::Dx || desc_.family == NvmFamily::Ex) &&
+               address == static_cast<u16>(desc_.addr_address + 2U)) {
+        addr_ = (addr_ & 0xFF00FFFFU) | (static_cast<u32>(value) << 16U);
     }
 }
 
 void NvmCtrl::tick(u64 cycles) noexcept {
+    // When attached to MemoryBus, MemoryBus::catch_up_to() is the single busy timer (NVM-01).
+    if (bus_) return;
     if (busy_cycles_ > 0U) {
         if (cycles >= busy_cycles_) {
             busy_cycles_ = 0U;
@@ -190,6 +206,7 @@ void NvmCtrl::reset() noexcept {
     addr_ = 0;
     data_ = 0;
     busy_cycles_ = 0;
+    set_interrupt_pending(false);
 }
 
 bool NvmCtrl::pending_interrupt_request(InterruptRequest& request) const noexcept {
@@ -201,8 +218,8 @@ bool NvmCtrl::pending_interrupt_request(InterruptRequest& request) const noexcep
 }
 
 bool NvmCtrl::consume_interrupt_request(InterruptRequest& request) noexcept {
+    // INTFLAGS.EEREADY is W1C — do not auto-clear on vector dispatch (NVM-06).
     if (!pending_interrupt_request(request)) return false;
-    intflags_ &= ~0x01U; // Clear EE Ready flag only, preserve error flags
     update_interrupt_state();
     return true;
 }

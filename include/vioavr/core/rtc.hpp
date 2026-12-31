@@ -59,7 +59,10 @@ private:
     std::array<AddressRange, 4> ranges_ {};
 
     // Internal logic
-    u32 sync_busy_cycles_rtc_ {0};
+    u32 sync_busy_cycles_ctrla_ {0};
+    u32 sync_busy_cycles_per_ {0};
+    u32 sync_busy_cycles_cmp_ {0};
+    u32 sync_busy_cycles_cnt_ {0};
     u32 sync_busy_cycles_pit_ {0};
     u64 internal_ticks_ {0};
     u64 pit_ticks_ {0};

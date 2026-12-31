@@ -180,18 +180,24 @@ void Eeprom::update_interrupt_pending() noexcept {
 bool Eeprom::consume_interrupt_request(InterruptRequest& request) noexcept
 {
     if (pending_interrupt_request(request)) {
-        set_interrupt_pending(false);
+        // EERIE is level-triggered: stays asserted while EERIE == 1 && write_cycles_left_ == 0 (EEP-03).
+        update_interrupt_pending();
         return true;
     }
+    set_interrupt_pending(false);
     return false;
 }
 
 void Eeprom::update_eecr(const u8 value) noexcept
 {
+    const bool had_eempe = (eecr_ & kEempe) != 0U;
+
     // EERE: Read Enable
     if ((value & kEere) != 0U) {
-        if (write_cycles_left_ == 0U) {
-            const u16 addr = static_cast<u16>(eear_ % size_);
+        if (write_cycles_left_ == 0U && size_ > 0U) {
+            const u16 addr = (size_ & (size_ - 1U)) == 0U
+                ? static_cast<u16>(eear_ & (size_ - 1U))
+                : static_cast<u16>(eear_ % size_);
             eedr_ = storage_[addr];
             if (bus_) bus_->request_cpu_stall(4U);
         }
@@ -209,9 +215,9 @@ void Eeprom::update_eecr(const u8 value) noexcept
         }
     }
 
-    // EEPE: Write Enable
+    // EEPE: Write Enable — gated on had_eempe so simultaneous EEMPE|EEPE does not start a write (EEP-01).
     if ((value & kEepe) != 0U) {
-        if ((eecr_ & kEempe) != 0U && write_cycles_left_ == 0U) {
+        if (had_eempe && write_cycles_left_ == 0U) {
             start_write();
             // 2-cycle stall per ATmega datasheet (timed via separate step() calls).
             if (bus_) bus_->request_cpu_stall(2U);
@@ -225,8 +231,10 @@ void Eeprom::update_eecr(const u8 value) noexcept
         eecr_ &= static_cast<u8>(~kEerie);
     }
 
-    // EEPM: Programming Mode
-    eecr_ = static_cast<u8>((eecr_ & 0xCFU) | (value & 0x30U));
+    // EEPM: Programming Mode — ignore changes while write is in progress (EEP-04).
+    if (write_cycles_left_ == 0U) {
+        eecr_ = static_cast<u8>((eecr_ & 0xCFU) | (value & 0x30U));
+    }
 }
 
 void Eeprom::start_write() noexcept
@@ -254,8 +262,10 @@ void Eeprom::complete_write() noexcept
             storage_[mapped_write_offset_] = mapped_write_value_;
         }
         mapped_write_pending_ = false;
-    } else {
-        const u16 addr = static_cast<u16>(eear_ % size_);
+    } else if (size_ > 0U) {
+        const u16 addr = (size_ & (size_ - 1U)) == 0U
+            ? static_cast<u16>(eear_ & (size_ - 1U))
+            : static_cast<u16>(eear_ % size_);
 
         if (eepm_mode_ == 0x01U) { // Erase only
             storage_[addr] = 0xFFU;
@@ -272,7 +282,10 @@ void Eeprom::complete_write() noexcept
 
 void Eeprom::commit_page(u32 address, std::span<const u8> data) noexcept
 {
-    const u16 start = static_cast<u16>(address % size_);
+    if (size_ == 0U) return;
+    const u16 start = (size_ & (size_ - 1U)) == 0U
+        ? static_cast<u16>(address & (size_ - 1U))
+        : static_cast<u16>(address % size_);
     Logger::debug("Eeprom '" + std::string(name_) + "': Commit page at address 0x" + std::to_string(address) + " (offset " + std::to_string(start) + "), data size " + std::to_string(data.size()));
     for (size_t i = 0; i < data.size() && (start + i) < storage_.size(); ++i) {
         if (i < 8) Logger::debug("  data[" + std::to_string(i) + "] = 0x" + std::to_string(data[i]));

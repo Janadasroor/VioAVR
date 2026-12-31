@@ -720,6 +720,21 @@ void MemoryBus::execute_nvm_command(u8 command, u32 address, u16 data) noexcept 
             flash_busy = false;
             ee_busy = true;
         }
+    } else if (family == NvmFamily::Xmega) {
+        if (command == 0x00U || command == 0x26U || command == 0x36U) { // NOOP / erase page buffer
+            cycles = 1U;
+            if (command == 0x26U) clear_flash_buf();
+            if (command == 0x36U) clear_ee_buf();
+            flash_busy = false;
+            ee_busy = false;
+        } else if (command == 0x40U) { // CHIPERASE
+            cycles = 1600000U;
+            flash_busy = true;
+            ee_busy = true;
+        } else if (command >= 0x30U && command <= 0x35U) { // EEPROM commands
+            flash_busy = false;
+            ee_busy = true;
+        }
     } else {
         // Legacy megaAVR-0/tiny mapping (unchanged behavior).
         if (command == 0x05) { // CHER (Chip Erase)

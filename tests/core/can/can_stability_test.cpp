@@ -64,20 +64,21 @@ TEST_CASE("CAN Stability & Error States")
     SUBCASE("Error State Transitions") {
         can.write(0xD8, 0x02); // ENA=1
         
-        // Initial: Error Active
-        CHECK((can.read(0xD9) & 0x02) != 0); // ERRA=1
+        // Initial: Error Active & Enabled (ENFG=bit 2, ERRP=0, BOFF=0)
+        CHECK((can.read(0xD9) & 0x04) != 0); // ENFG=1
+        CHECK((can.read(0xD9) & 0x03) == 0); // ERRP=0, BOFF=0
         
         // Simulate errors until TEC >= 128
         for (int i = 0; i < 16; ++i) can.simulate_bus_error(); // 8 * 16 = 128
         
-        CHECK((can.read(0xD9) & 0x04) != 0); // ERRP=1
-        CHECK(((can.read(0xD9) & 0x02) == 0)); // ERRA=0
+        CHECK((can.read(0xD9) & 0x01) != 0); // ERRP=1 (bit 0)
+        CHECK((can.read(0xD9) & 0x02) == 0); // BOFF=0
         
-        // Simulate more errors until TEC > 255
-        for (int i = 0; i < 17; ++i) can.simulate_bus_error(); // 128 + 8*17 = 264
+        // Simulate more errors until TEC saturates at 255 (bus off)
+        for (int i = 0; i < 17; ++i) can.simulate_bus_error();
         
-        CHECK((can.read(0xD9) & 0x08) != 0); // BOFF=1
-        CHECK(((can.read(0xD8) & 0x02) == 0)); // ENA=0 (disabled on bus off)
+        CHECK((can.read(0xD9) & 0x02) != 0); // BOFF=1 (bit 1)
+        CHECK((can.read(0xD8) & 0x02) == 0); // ENA=0 (disabled on bus off)
     }
 
     SUBCASE("Priority Arbitration (CANHPMOB)") {

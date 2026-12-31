@@ -88,7 +88,7 @@ TEST_CASE("CAN Protocol Fidelity - Interrupt Logic & Status Clearing")
     const auto& desc = at90can128.cans[0];
     can.reset();
     can.write(desc.cangcon_address, 0x02);
-    can.write(desc.cangie_address, 0x01); // ENIT=1
+    can.write(desc.cangie_address, 0x90); // ENIT=0x80 | ENTX=0x10
     can.write(desc.canie2_address, 0x01); // MOb 0 interrupt enable
     
     // Trigger TXOK
@@ -103,8 +103,7 @@ TEST_CASE("CAN Protocol Fidelity - Interrupt Logic & Status Clearing")
     CHECK(can.pending_interrupt_request(req) == true);
     CHECK(req.vector_index == desc.canit_vector_index);
     
-    // Clear TXOK by writing 0 to bit 6 (standard CAN) or bit-masking in AVR?
-    // In AT90CAN, you clear flags by writing 0 to that specific bit.
+    // Clear TXOK by writing 0 to bit 6 (standard CAN)
     can.write(desc.canstmob_address, 0xBF); // Clear bit 6
     
     CHECK(can.pending_interrupt_request(req) == false);
@@ -126,5 +125,5 @@ TEST_CASE("CAN Protocol Fidelity - Timer Timing")
     
     can.tick(1); // Overflow!
     CHECK(can.read(desc.cantim_address) == 0); // Overflow
-    CHECK((can.read(desc.cangit_address) & 0x10) != 0); // OVRIT (bit 4)
+    CHECK((can.read(desc.cangit_address) & 0x20) != 0); // OVRTIM (bit 5)
 }

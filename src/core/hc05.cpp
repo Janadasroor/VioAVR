@@ -66,6 +66,14 @@ void Hc05::reset() {
     ext_rx_head_ = 0;
     ext_rx_tail_ = 0;
     ext_rx_count_ = 0;
+    if (paired_) {
+        if (paired_->state_ == State::CONNECTED) {
+            paired_->state_ = State::INIT;
+        }
+        if (paired_->paired_ == this) {
+            paired_->paired_ = nullptr;
+        }
+    }
     state_ = State::AT_MODE;
     paired_ = nullptr;
 }
@@ -138,7 +146,7 @@ void Hc05::rx_byte(u8 byte) {
         return;
     }
 
-    if (at_buffer_pos_ >= AT_BUF_SIZE) {
+    if (at_buffer_pos_ >= AT_BUF_SIZE - 1) {
         at_buffer_pos_ = 0;
         send_response("ERROR");
         return;
@@ -225,7 +233,7 @@ void Hc05::process_at_command() {
             if (*cmd == '=') {
                 cmd++;
                 int b = 0, s = 0, p = 0;
-                if (std::sscanf(cmd, "%d,%d,%d", &b, &s, &p) >= 1) {
+                if (std::sscanf(cmd, "%d,%d,%d", &b, &s, &p) >= 1 && b > 0) {
                     baud_ = static_cast<u32>(b);
                     send_response("OK");
                     return;
@@ -303,7 +311,7 @@ void Hc05::process_at_command() {
             return;
         }
 
-        if (std::strncmp(cmd, "CONN", 4) == 0) {
+        if (std::strcmp(cmd, "CONN") == 0) {
             at_connect();
             return;
         }
@@ -325,16 +333,12 @@ void Hc05::process_at_command() {
         return;
     }
 
-    send_response("OK");
+    send_response("ERROR");
 }
 
 void Hc05::at_init() {
     if (state_ == State::AT_MODE) {
-        if (paired_) {
-            state_ = State::INIT;
-        } else {
-            state_ = State::CONNECTED;
-        }
+        state_ = State::INIT;
         send_response("OK");
     } else {
         send_response("ERROR");
@@ -374,9 +378,7 @@ void Hc05::at_disconnect() {
 
 void Hc05::forward_to_paired(u8 byte) {
     if (paired_ && paired_->state_ == State::CONNECTED) {
-        paired_->ext_rx_fifo_[paired_->ext_rx_head_] = byte;
-        paired_->ext_rx_head_ = (paired_->ext_rx_head_ + 1) % FIFO_SIZE;
-        paired_->ext_rx_count_++;
+        fifo_push(paired_->ext_rx_fifo_, paired_->ext_rx_head_, paired_->ext_rx_count_, byte);
     } else {
         // No paired device — echo back to sender (loopback mode)
         send_byte(byte);

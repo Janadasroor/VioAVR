@@ -657,6 +657,7 @@ void Machine::initialize_peripherals()
         const auto& desc = device_.nvm_ctrls[i];
         auto nvm = std::make_unique<NvmCtrl>(desc);
         nvm->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_spm_unlocked(); });
+        nvm->set_ccp_ioreg_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_unlocked(); });
         nvm->set_bus(*bus_);
         if (i == 0) bus_->set_nvm_ctrl(nvm.get());
         bus_->attach_peripheral(*nvm);

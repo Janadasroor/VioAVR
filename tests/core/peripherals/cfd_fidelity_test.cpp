@@ -60,6 +60,8 @@ TEST_CASE("CFD: Interrupt on failure") {
     CHECK(cfd.pending_interrupt_request(req));
     CHECK(req.vector_index == 30);
     CHECK(cfd.consume_interrupt_request(req));
+    CHECK(cfd.pending_interrupt_request(req));
+    cfd.write(0x01C2, 0x02); // W1C
     CHECK(!cfd.pending_interrupt_request(req));
 }
 

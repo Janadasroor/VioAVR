@@ -115,6 +115,9 @@ TEST_CASE("USB8x — Interrupt dispatch") {
     CHECK(usb.consume_interrupt_request(req));
     CHECK(req.vector_index == d.gen_vector_index);
 
+    // Sticky W1C: remains pending until firmware writes 1 to clear
+    CHECK(usb.pending_interrupt_request(req));
+    usb.write(d.intflagsb_address, 0x02U);
     CHECK(!usb.pending_interrupt_request(req));
 }
 
@@ -439,8 +442,8 @@ TEST_CASE("USB8x — SIE enumeration flow (SETUP + IN + STATUS)") {
     CHECK(usb.ep0_data_dir() == 1);
     CHECK(usb.ep0_wLength() == 0x12);
 
-    // 2. Firmware reads the 8 setup bytes from FIFO (consuming them)
-    CHECK(usb.fifo_count() == 8);
+    // 2. Firmware reads the 8 setup bytes from dedicated OUT/SETUP FIFO (isolated from IN fifo_count)
+    CHECK(usb.fifo_count() == 0);
     for (int i = 0; i < 8; ++i) usb.read(d.fiforp_address);
     CHECK(usb.fifo_count() == 0);
 

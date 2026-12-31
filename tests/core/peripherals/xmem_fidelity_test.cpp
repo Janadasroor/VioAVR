@@ -70,21 +70,15 @@ TEST_CASE("XMEM: Address Masking (XMM)") {
     // Reading 0xB000 (0x3000 | 0x8000) should return the same value if masked
     CHECK(bus.read_data(0xB000) == 0x55);
     
-    // Change XMM to 7 (release PC7..1 -> top 7 bits masked)
-    // 0xFFFF >> 7 = 0x01FF.
+    // Change XMM to 7 (release PC7..0 -> top 8 bits masked -> 0x00FF)
     bus.write_data(devices::atmega2560.xmem.xmcrb_address, 0x07);
     
     bus.write_data(0x2345, 0xAA);
-    // Masked to 0x2345 & 0x01FF = 0x0145.
-    // Wait! 0x2345 & 0x01FF = 0x0145.
-    // So writing to 0x2345 should be same as writing to 0x2145?
-    // Internal SRAM ends at 0x21FF on 2560.
-    // So 0x2345 is external.
     CHECK(bus.read_data(0x2345) == 0xAA);
-    CHECK(bus.read_data(0x2545) == 0xAA); // Masked to same
+    CHECK(bus.read_data(0x2445) == 0xAA); // Masked to same 0x0045
 }
 
-TEST_CASE("XMEM: Banking (XMBK)") {
+TEST_CASE("XMEM: Bus Keeper (XMBK) does not bank-shift addresses") {
     MemoryBus bus {devices::atmega2560};
     AvrCpu cpu {bus};
     Xmem xmem {devices::atmega2560, cpu.control()};
@@ -94,21 +88,18 @@ TEST_CASE("XMEM: Banking (XMBK)") {
     // Enable XMEM
     bus.write_data(devices::atmega2560.xmem.xmcra_address, 0x80);
     
-    // Bank 0 (XMBK=0)
+    // Write with XMBK=0
     bus.write_data(0x4000, 0x11);
     CHECK(bus.read_data(0x4000) == 0x11);
     
-    // Switch to Bank 1 (XMBK=0x80)
+    // XMBK=1 enables the bus keeper only; it does NOT shift to a second bank
     bus.write_data(devices::atmega2560.xmem.xmcrb_address, 0x80);
-    
-    // Should be different memory
-    CHECK(bus.read_data(0x4000) == 0x00);
+    CHECK(bus.read_data(0x4000) == 0x11);
     bus.write_data(0x4000, 0x22);
     CHECK(bus.read_data(0x4000) == 0x22);
     
-    // Switch back to Bank 0
     bus.write_data(devices::atmega2560.xmem.xmcrb_address, 0x00);
-    CHECK(bus.read_data(0x4000) == 0x11);
+    CHECK(bus.read_data(0x4000) == 0x22);
 }
 
 TEST_CASE("XMEM: XMCRB.XMM Port C Released Pin Mask (ATmega2560 Table 9-4)") {
@@ -133,5 +124,5 @@ TEST_CASE("XMEM: XMCRB.XMM Port C Released Pin Mask (ATmega2560 Table 9-4)") {
     CHECK(xmem.released_portc_mask() == 0xC0U); // PC7..PC6
 
     bus.write_data(devices::atmega2560.xmem.xmcrb_address, 0x07U);
-    CHECK(xmem.released_portc_mask() == 0xFEU); // PC7..PC1 (PC0 stays A8)
+    CHECK(xmem.released_portc_mask() == 0xFFU); // PC7..PC0 all released
 }
