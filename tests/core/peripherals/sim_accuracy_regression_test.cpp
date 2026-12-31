@@ -962,12 +962,16 @@ TEST_CASE("Regression: classic UART receives frames from the RXD pin")
     CHECK(bus.read_data(D.udr_address) == 0xA3U);
     CHECK((bus.read_data(D.ucsra_address) & 0x90U) == 0U);
 
-    // A second frame while RXC is still set loses data: DOR.
+    // 2-level RX FIFO: second frame queues without DOR; third frame overflows (DOR).
     send_frame(0x11U, true);
     CHECK((bus.read_data(D.ucsra_address) & 0x80U) != 0U);
     send_frame(0x22U, true);
+    CHECK((bus.read_data(D.ucsra_address) & 0x88U) == 0x80U); // RXC, no DOR yet
+    send_frame(0x33U, true);
     CHECK((bus.read_data(D.ucsra_address) & 0x88U) == 0x88U); // RXC | DOR
     CHECK(bus.read_data(D.udr_address) == 0x11U); // first byte kept
+    CHECK((bus.read_data(D.ucsra_address) & 0x80U) != 0U); // second byte still queued
+    CHECK(bus.read_data(D.udr_address) == 0x22U);
     CHECK((bus.read_data(D.ucsra_address) & 0x8CU) == 0U);
 
     // Even parity: a wrong parity bit sets UPE.
@@ -2285,7 +2289,8 @@ TEST_CASE("Regression: classic UART shared UCSRC/UBRRH (URSEL) and real UBRRL ad
     uart.write(udesc.ubrrh_address, 0x02U); // URSEL=0 -> UBRRH
     uart.write(udesc.ucsrc_address, 0x86U); // URSEL=1 -> UCSRC (8N1)
     CHECK(uart.read(udesc.ubrrl_address) == 0x67U);
-    CHECK(uart.read(udesc.ucsrc_address) == 0x86U);
+    CHECK(uart.read(udesc.ubrrh_address) == 0x02U); // First read returns UBRRH
+    CHECK(uart.read(udesc.ucsrc_address) == 0x86U); // Second consecutive read returns UCSRC
     // Verify UBRRH was not overwritten by the URSEL=1 write:
     // UBRR = (0x02 << 8) | 0x67 = 615 -> TX bit duration = 16 * 616 = 9856 cycles.
     // Over 2000 cycles, a byte must NOT finish transmitting yet.

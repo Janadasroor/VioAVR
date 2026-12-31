@@ -65,7 +65,7 @@ void Twi8x::reset() noexcept {
     last_intended_sda_ = PinLevel::high;
 
     cycle_counter_ = 0;
-    bit_duration_ = 20; // Default for MBAUD=0
+    bit_duration_ = 10; // Default for MBAUD=0 (10 + 2*0)
     bits_left_ = 0;
     host_phase_ = TwiPhase::idle;
     update_interrupt_state();
@@ -108,7 +108,7 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
                 if (prev_sda_ == PinLevel::high && sda == PinLevel::low) {
                     if (slave_phase_ == TwiSlavePhase::idle) {
                         slave_phase_ = TwiSlavePhase::addr;
-                        slave_bits_left_ = 8;
+                        slave_bits_left_ = 7;
                         slave_shift_register_ = 0;
                         address_ack_ = false;
                         sstatus_ |= SSTATUS_AP;
@@ -149,10 +149,12 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
                                 slave_phase_ = TwiSlavePhase::idle; 
                                 sstatus_ &= ~SSTATUS_AP;
                             }
-                            } else if (slave_phase_ == TwiSlavePhase::rx_data) {
-                                sdata_ = slave_shift_register_;
-                                sstatus_ |= (SSTATUS_DIF | SSTATUS_CLKHOLD);
-                            }
+                        } else if (slave_phase_ == TwiSlavePhase::rx_data) {
+                            sdata_ = slave_shift_register_;
+                            sstatus_ |= (SSTATUS_DIF | SSTATUS_CLKHOLD);
+                        }
+                    } else {
+                        --slave_bits_left_;
                     }
                 }
  else if (slave_phase_ == TwiSlavePhase::ack_setup) {
@@ -165,21 +167,11 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
                 }
             } else if (prev_scl_ == PinLevel::high && scl == PinLevel::low) {
                 // Falling: Prep/Decrement
-                if (slave_phase_ == TwiSlavePhase::addr || slave_phase_ == TwiSlavePhase::rx_data || slave_phase_ == TwiSlavePhase::tx_data) {
+                if (slave_phase_ == TwiSlavePhase::tx_data) {
                     if (slave_bits_left_ > 0) slave_bits_left_--;
-                    else {
-                        // Pulse 8 Falling
-                        if (slave_phase_ == TwiSlavePhase::addr) {
-                            // Already transitioned maybe, but just in case
-                            slave_phase_ = TwiSlavePhase::ack_setup;
-                        } else if (slave_phase_ == TwiSlavePhase::rx_data) {
-                            if (sstatus_ & SSTATUS_DIF) {
-                                slave_phase_ = TwiSlavePhase::ack_setup;
-                            }
-                        } else if (slave_phase_ == TwiSlavePhase::tx_data) {
-                            slave_phase_ = TwiSlavePhase::ack_setup;
-                        }
-                    }
+                    else slave_phase_ = TwiSlavePhase::ack_setup;
+                } else if (slave_phase_ == TwiSlavePhase::rx_data && slave_bits_left_ == 0 && (sstatus_ & SSTATUS_DIF)) {
+                    slave_phase_ = TwiSlavePhase::ack_setup;
                 }
                 
                 if (slave_phase_ == TwiSlavePhase::ack_pulse) {
@@ -277,9 +269,13 @@ void Twi8x::tick_master_core() noexcept {
                 if (maddr_ & 0x01U) {
                     host_phase_ = TwiPhase::read_data;
                     bits_left_ = 9; // 8 data bits + 1 ACK bit
+                    cycle_counter_ = 0;
+                    data_read_accumulator_ = 0;
                 }
             } else if (host_phase_ == TwiPhase::read_data) {
                 mdata_ = data_read_accumulator_;
+                data_read_accumulator_ = 0;
+                cycle_counter_ = 0;
                 mstatus_ &= ~MSTATUS_WIF;
                 mstatus_ |= MSTATUS_RIF;
             }
@@ -311,7 +307,14 @@ u8 Twi8x::read(u16 address) noexcept {
     if (address == desc_.sctrlb_address) return sctrlb_;
     if (address == desc_.sstatus_address) return sstatus_;
     if (address == desc_.saddr_address) return saddr_;
-    if (address == desc_.sdata_address) return sdata_;
+    if (address == desc_.sdata_address) {
+        // TWI8X-03: SCTRLA.SMEN (bit 1) auto-clears DIF/CLKHOLD on SDATA read.
+        if ((sctrla_ & 0x02U) && (sstatus_ & SSTATUS_DIF)) {
+            sstatus_ &= static_cast<u8>(~(SSTATUS_DIF | SSTATUS_CLKHOLD));
+            update_interrupt_state();
+        }
+        return sdata_;
+    }
     if (address == desc_.saddrmask_address) return saddrmask_;
     if (address == desc_.dbgctrl_address) return dbgctrl_;
     return 0U;
@@ -349,6 +352,10 @@ void Twi8x::write(u16 address, u8 value) noexcept {
                 last_intended_sda_ = PinLevel::low;
             }
             mstatus_ &= ~(MSTATUS_WIF | MSTATUS_RIF | MSTATUS_CLKHOLD);
+            cycle_counter_ = 0;
+            bits_left_ = 0;
+            data_read_accumulator_ = 0;
+            host_phase_ = TwiPhase::idle;
         } else if (cmd == MCTRLB_MCMD_RECVTRANS) {
             mstatus_ &= ~(MSTATUS_RIF | MSTATUS_CLKHOLD);
             bits_left_ = 9;
@@ -358,32 +365,37 @@ void Twi8x::write(u16 address, u8 value) noexcept {
         }
     }
     else if (address == desc_.mstatus_address) {
-        // Only allow writing to BUSSTATE and flags
+        // Only allow writing to BUSSTATE and W1C flags
         mstatus_ = (mstatus_ & ~0x03U) | (value & 0x03U);
-        if (value & 0x80U) mstatus_ &= ~0x80U; // Clear RIF
-        if (value & 0x40U) mstatus_ &= ~0x40U; // Clear WIF
-        if (value & 0x20U) mstatus_ &= ~0x20U; // Clear CLKHOLD? Wait, MSTATUS.CLKHOLD is read-only or depends on RIF/WIF?
-        // Actually, in many AVRs, writing 1 to flag clears it. 
-        // And CLKHOLD is usually cleared when flags are cleared.
+        if (value & MSTATUS_RIF) mstatus_ &= ~MSTATUS_RIF;
+        if (value & MSTATUS_WIF) mstatus_ &= ~MSTATUS_WIF;
+        if (value & MSTATUS_CLKHOLD) mstatus_ &= ~MSTATUS_CLKHOLD;
+        if (value & MSTATUS_ARBLOST) mstatus_ &= ~MSTATUS_ARBLOST;
+        if (value & MSTATUS_BUSERR) mstatus_ &= ~MSTATUS_BUSERR;
         if (!(mstatus_ & (MSTATUS_RIF | MSTATUS_WIF))) mstatus_ &= ~MSTATUS_CLKHOLD;
     }
     else if (address == desc_.mbaud_address) {
         mbaud_ = value;
-        bit_duration_ = 2 * (10 + (u64)value);
+        bit_duration_ = 10ULL + 2ULL * static_cast<u64>(value);
     }
     else if (address == desc_.maddr_address) {
         maddr_ = value;
-        if (port_mux_) {
-            port_mux_->drive_twi_scl(desc_.index, PinLevel::high);
-            port_mux_->drive_twi_sda(desc_.index, PinLevel::low); // Start
-            last_intended_sda_ = PinLevel::low;
+        const u8 busstate = mstatus_ & MSTATUS_BUSSTATE_MASK;
+        // TWI8X-05: gate START on MCTRLA.ENABLE and BUSSTATE == IDLE (0x01) or OWNER (0x02).
+        if ((mctrla_ & MCTRLA_ENABLE) != 0U && (busstate == 0x01U || busstate == 0x02U)) {
+            if (port_mux_) {
+                port_mux_->drive_twi_scl(desc_.index, PinLevel::high);
+                port_mux_->drive_twi_sda(desc_.index, PinLevel::low); // Start
+                last_intended_sda_ = PinLevel::low;
+            }
+            mstatus_ &= ~(MSTATUS_BUSSTATE_MASK | MSTATUS_RIF | MSTATUS_WIF | MSTATUS_CLKHOLD);
+            mstatus_ |= 0x02U;
+            bits_left_ = 9;
+            cycle_counter_ = 0;
+            data_read_accumulator_ = 0;
+            shift_register_ = value;
+            host_phase_ = TwiPhase::address;
         }
-        mstatus_ &= ~(MSTATUS_BUSSTATE_MASK | MSTATUS_RIF | MSTATUS_WIF | MSTATUS_CLKHOLD);
-        mstatus_ |= 0x02U;
-        bits_left_ = 9;
-        cycle_counter_ = 0;
-        shift_register_ = value;
-        host_phase_ = TwiPhase::address;
     }
     else if (address == desc_.mdata_address) {
         mdata_ = value;
@@ -400,13 +412,43 @@ void Twi8x::write(u16 address, u8 value) noexcept {
         }
     }
     else if (address == desc_.sctrla_address) sctrla_ = value;
-    else if (address == desc_.sctrlb_address) sctrlb_ = value;
+    else if (address == desc_.sctrlb_address) {
+        sctrlb_ = value;
+        const u8 scmd = value & SCTRLB_SCMD_MASK;
+        if (scmd == SCTRLB_SCMD_COMPTRANS) {
+            sstatus_ &= static_cast<u8>(~(SSTATUS_DIF | SSTATUS_APIF | SSTATUS_CLKHOLD | SSTATUS_AP));
+            slave_phase_ = TwiSlavePhase::idle;
+            address_ack_ = false;
+        } else if (scmd == 0x03U) { // RESPONSE
+            sstatus_ &= static_cast<u8>(~(SSTATUS_DIF | SSTATUS_APIF | SSTATUS_CLKHOLD));
+            if (slave_phase_ == TwiSlavePhase::ack_setup) {
+                // Stay in ack_setup so the 9th SCL rising/falling edge drives ACK
+                // and transitions to rx_data/tx_data cleanly.
+            } else if (sstatus_ & SSTATUS_DIR) {
+                slave_phase_ = TwiSlavePhase::tx_data;
+                slave_bits_left_ = 8;
+                slave_shift_register_ = sdata_;
+            } else {
+                slave_phase_ = TwiSlavePhase::rx_data;
+                slave_bits_left_ = 7;
+                slave_shift_register_ = 0;
+            }
+        }
+    }
     else if (address == desc_.sstatus_address) {
-        if (value & 0x80U) sstatus_ &= ~0x80U;
-        if (value & 0x40U) sstatus_ &= ~0x40U;
+        if (value & SSTATUS_DIF) sstatus_ &= ~SSTATUS_DIF;
+        if (value & SSTATUS_APIF) sstatus_ &= ~SSTATUS_APIF;
+        if (value & SSTATUS_COLL) sstatus_ &= ~SSTATUS_COLL;
+        if (value & SSTATUS_BUSERR) sstatus_ &= ~SSTATUS_BUSERR;
+        if (!(sstatus_ & (SSTATUS_DIF | SSTATUS_APIF))) sstatus_ &= ~SSTATUS_CLKHOLD;
     }
     else if (address == desc_.saddr_address) saddr_ = value;
-    else if (address == desc_.sdata_address) sdata_ = value;
+    else if (address == desc_.sdata_address) {
+        sdata_ = value;
+        if ((sctrla_ & 0x02U) && (sstatus_ & SSTATUS_DIF)) {
+            sstatus_ &= static_cast<u8>(~(SSTATUS_DIF | SSTATUS_CLKHOLD));
+        }
+    }
     else if (address == desc_.saddrmask_address) saddrmask_ = value;
     else if (address == desc_.dbgctrl_address) dbgctrl_ = value;
     update_interrupt_state();

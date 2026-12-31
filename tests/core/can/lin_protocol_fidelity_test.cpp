@@ -51,9 +51,9 @@ TEST_CASE("LIN Protocol Fidelity")
         lin.simulate_rx_byte(0x55);
         CHECK(lin.read(0xCF) == 0x55); // LINDAT
         
-        // 7. Simulate Checksum
-        // Sum = 0xAA + 0x55 = 0xFF. Checksum = ~0xFF = 0x00
-        lin.simulate_rx_byte(0x00);
+        // 7. Simulate LIN 2.x enhanced checksum
+        // Sum = 0x10 + 0xAA + 0x55 = 0x10F -> 0x10 -> ~0x10 = 0xEF
+        lin.simulate_rx_byte(0xEF);
         
         // Check LRXOK
         CHECK((lin.read(0xC9) & 0x01) != 0); // LRXOK=1

@@ -130,7 +130,13 @@ void Twi::write(const u16 address, const u8 value) noexcept
     if (address == desc_.twbr_address) twbr_ = value;
     else if (address == desc_.twsr_address) twsr_ = (twsr_ & 0xF8U) | (value & 0x03U);
     else if (address == desc_.twar_address) twar_ = value;
-    else if (address == desc_.twdr_address) twdr_ = value;
+    else if (address == desc_.twdr_address) {
+        if ((twcr_ & desc_.twen_mask) != 0U && !interrupt_pending_) {
+            twcr_ |= 0x08U; // TWWC
+        } else {
+            twdr_ = value;
+        }
+    }
     else if (address == desc_.twcr_address) {
         // PinMux claims are per-owner, not per-instance: only a unit in a
         // slave role may release the shared TWI stretch hold (a master never
@@ -142,6 +148,7 @@ void Twi::write(const u16 address, const u8 value) noexcept
         // TWINT is cleared by writing 1
         if (value & desc_.twint_mask) {
             interrupt_pending_ = false;
+            twcr_ &= static_cast<u8>(~0x08U); // clear TWWC
             if (may_release) release_scl(); // Firmware resumes: stretch over.
 
             // Trigger next step if TWEN is set
@@ -157,7 +164,8 @@ void Twi::write(const u16 address, const u8 value) noexcept
         if (may_release && (twcr_ & desc_.twen_mask) != 0U && (value & desc_.twen_mask) == 0U) {
             release_scl();
         }
-        twcr_ = value & ~desc_.twint_mask; // Clear TWINT internally
+        const u8 keep_twwc = (value & desc_.twint_mask) ? 0U : (twcr_ & 0x08U);
+        twcr_ = static_cast<u8>((value & ~(desc_.twint_mask | 0x08U)) | keep_twwc); // Clear TWINT internally
     }
     else if (address == desc_.twamr_address) twamr_ = value;
     update_interrupt_state();
@@ -191,7 +199,7 @@ void Twi::complete_step() noexcept
         general_call_matched_ = false;
         const Mode prev_mode = mode_;
         mode_ = Mode::master_tx;
-        twsr_ = (prev_mode == Mode::idle) ? kStatusStart : kStatusRepStart;
+        set_status((prev_mode == Mode::idle) ? kStatusStart : kStatusRepStart);
         twcr_ &= ~desc_.twsta_mask; // STA is not automatically cleared in hardware until next action? 
         // Actually, STA remains set until SLA+W/R is sent if I recall. 
         // But for simulation, we'll clear it after the start condition is recorded.
@@ -202,10 +210,11 @@ void Twi::complete_step() noexcept
         master_target_self_ = false;
         sla_matched_ = false;
         general_call_matched_ = false;
-        twsr_ = kStatusNoInfo;
+        set_status(kStatusNoInfo);
         twcr_ &= ~desc_.twsto_mask;
         if (bus_) bus_->twi_stop_broadcast();
-        // Fall through to set TWINT (interrupt_pending_)
+        update_interrupt_state();
+        return; // TWI-01: TWSTO does NOT set TWINT.
     } else {
         // Normal data/addr transfer
         switch (mode_) {
@@ -234,7 +243,8 @@ void Twi::complete_step() noexcept
 
 void Twi::handle_master_step() noexcept
 {
-    if (twsr_ == kStatusStart || twsr_ == kStatusRepStart) {
+    const u8 status = twsr_ & 0xF8U;
+    if (status == kStatusStart || status == kStatusRepStart) {
         // SLA+W/R just sent
         const bool is_read = (twdr_ & 0x01U);
         // Loopback: this instance's own address (single-device self test).
@@ -243,10 +253,10 @@ void Twi::handle_master_step() noexcept
         
         if (is_read) {
             mode_ = Mode::master_rx;
-            twsr_ = acked ? kStatusMasterRxAddrAck : kStatusMasterRxAddrNack;
+            set_status(acked ? kStatusMasterRxAddrAck : kStatusMasterRxAddrNack);
         } else {
             mode_ = Mode::master_tx;
-            twsr_ = acked ? kStatusMasterTxAddrAck : kStatusMasterTxAddrNack;
+            set_status(acked ? kStatusMasterTxAddrAck : kStatusMasterTxAddrNack);
         }
     } else if (mode_ == Mode::master_tx) {
         // Data byte just sent — check for slave ACK.
@@ -255,42 +265,44 @@ void Twi::handle_master_step() noexcept
         if (!acked && master_target_self_) {
             acked = (twcr_ & desc_.twea_mask) != 0U;
         }
-        twsr_ = acked ? kStatusMasterTxDataAck : kStatusMasterTxDataNack;
+        set_status(acked ? kStatusMasterTxDataAck : kStatusMasterTxDataNack);
         if (acked) tx_buffer_.push_back(twdr_);
     } else if (mode_ == Mode::master_rx) {
         // Data byte just received
         if (rx_idx_ < rx_buffer_.size()) {
             twdr_ = rx_buffer_[rx_idx_++];
-            twsr_ = (twcr_ & desc_.twea_mask) ? kStatusMasterRxDataAck : kStatusMasterRxDataNack;
+            set_status((twcr_ & desc_.twea_mask) ? kStatusMasterRxDataAck : kStatusMasterRxDataNack);
         } else {
-            twsr_ = kStatusMasterRxDataNack;
+            set_status(kStatusMasterRxDataNack);
         }
     }
 }
 
 void Twi::on_twi_match(u8 address) noexcept
 {
-    // Datasheet: address is recognized even with TWEA=0, but a NACK is
-    // returned. Latch the match so the slave sees TWINT — but not when this
-    // instance is itself the active master (single-instance loopback): the
-    // master flow owns mode_/twsr_ in that case, only the ACK matters.
     sla_acked_ = (twcr_ & desc_.twea_mask) != 0U;
     if (mode_ == Mode::master_tx || mode_ == Mode::master_rx) {
         return;
     }
+    // TWI-04: when TWEA=0, slave does not ACK and does not enter addressed state.
+    if (!sla_acked_) {
+        sla_matched_ = false;
+        general_call_matched_ = false;
+        return;
+    }
     if (address & 0x01U) {
         mode_ = Mode::slave_tx;
-        twsr_ = sla_acked_ ? kStatusSlaveTxAddrAck : kStatusSlaveTxDataNack;
+        set_status(kStatusSlaveTxAddrAck);
     } else {
         mode_ = Mode::slave_rx;
-        if (address == 0) {
-            twsr_ = sla_acked_ ? kStatusSlaveRxGenAck : kStatusSlaveRxGenDataNack;
+        if (address == 0U) {
+            set_status(kStatusSlaveRxGenAck);
         } else {
-            twsr_ = sla_acked_ ? kStatusSlaveRxAddrAck : kStatusSlaveRxDataNack;
+            set_status(kStatusSlaveRxAddrAck);
         }
     }
     sla_matched_ = true;
-    general_call_matched_ = (address == 0);
+    general_call_matched_ = (address == 0U);
     interrupt_pending_ = true;
     hold_scl(); // Addressed slave stretches SCL until TWINT is cleared.
     update_interrupt_state();
@@ -304,7 +316,7 @@ void Twi::on_twi_stop() noexcept
     if (mode_ == Mode::slave_rx || mode_ == Mode::slave_tx) {
         release_scl();
         mode_ = Mode::idle;
-        twsr_ = kStatusSlaveStop;
+        set_status(kStatusSlaveStop);
         sla_matched_ = false;
         general_call_matched_ = false;
         master_target_self_ = false;
@@ -316,7 +328,7 @@ void Twi::on_twi_stop() noexcept
 void Twi::force_arbitration_lost() noexcept
 {
     mode_ = Mode::idle;
-    twsr_ = kStatusArbitrationLost;
+    set_status(kStatusArbitrationLost);
     interrupt_pending_ = true;
     hold_scl(); // Unit drops to slave role and stretches until TWINT clears.
     update_interrupt_state();
@@ -325,21 +337,28 @@ void Twi::force_arbitration_lost() noexcept
 void Twi::force_bus_error() noexcept
 {
     mode_ = Mode::idle;
-    twsr_ = kStatusBusError;
+    set_status(kStatusBusError);
     interrupt_pending_ = true;
     update_interrupt_state();
 }
 
 void Twi::handle_slave_step() noexcept
 {
+    const bool twea = (twcr_ & desc_.twea_mask) != 0U;
     if (mode_ == Mode::slave_rx) {
-        if (twcr_ & desc_.twea_mask) tx_buffer_.push_back(twdr_);
-        twsr_ = (twcr_ & desc_.twea_mask) ? kStatusSlaveRxDataAck : kStatusSlaveRxDataNack;
+        if (twea) tx_buffer_.push_back(twdr_);
+        if (general_call_matched_) {
+            set_status(twea ? kStatusSlaveRxGenDataAck : kStatusSlaveRxGenDataNack);
+        } else {
+            set_status(twea ? kStatusSlaveRxDataAck : kStatusSlaveRxDataNack);
+        }
     } else if (mode_ == Mode::slave_tx) {
         if (rx_idx_ < rx_buffer_.size()) {
             twdr_ = rx_buffer_[rx_idx_++];
+            set_status(twea ? kStatusSlaveTxDataAck : kStatusSlaveTxLastDataAck);
+        } else {
+            set_status(kStatusSlaveTxDataNack);
         }
-        twsr_ = (twcr_ & desc_.twea_mask) ? kStatusSlaveTxDataAck : kStatusSlaveTxDataNack;
     }
 }
 
@@ -351,32 +370,33 @@ bool Twi::on_twi_data(u8 data) noexcept
     // overwrites the mode after on_twi_match sets it to slave_rx.
     // Use sla_matched_ instead of mode_ to determine if we're the active slave.
     twdr_ = data;
-    if (twcr_ & desc_.twea_mask) {
+    const bool twea = (twcr_ & desc_.twea_mask) != 0U;
+    if (twea) {
         tx_buffer_.push_back(data);
+    }
+    if (general_call_matched_) {
+        set_status(twea ? kStatusSlaveRxGenDataAck : kStatusSlaveRxGenDataNack);
+    } else {
+        set_status(twea ? kStatusSlaveRxDataAck : kStatusSlaveRxDataNack);
     }
     interrupt_pending_ = true;
     hold_scl(); // Slave stretches after each ACKed byte until TWINT clears.
     update_interrupt_state();
-    return (twcr_ & desc_.twea_mask) != 0;
+    return twea;
 }
 
 bool Twi::check_twi_address(u8 address) const noexcept
 {
-    u8 my_addr = (twar_ >> 1U);
-    u8 mask = (twamr_ >> 1U);
-    u8 target = (address >> 1U);
-    
+    const u8 target = static_cast<u8>(address >> 1U);
+    // TWI-03: General Call (7-bit address 0) must be checked first.
+    if (target == 0U) {
+        return (address == 0U) && ((twar_ & 0x01U) != 0U);
+    }
+
+    const u8 my_addr = static_cast<u8>(twar_ >> 1U);
+    const u8 mask = static_cast<u8>(twamr_ >> 1U);
     // bits set in TWAMR mask out comparison
-    if ((target & ~mask) == (my_addr & ~mask)) {
-        return true;
-    }
-    
-    // General call?
-    if (address == 0 && (twar_ & 0x01U)) {
-        return true;
-    }
-    
-    return false;
+    return (target & ~mask) == (my_addr & ~mask);
 }
 
 void Twi::set_rx_buffer(const std::vector<u8>& data) noexcept

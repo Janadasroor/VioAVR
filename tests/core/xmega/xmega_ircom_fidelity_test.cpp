@@ -36,6 +36,7 @@ TEST_CASE("XMEGA IRCOM — Modulator toggles with TX enabled") {
 
     ircom.write(0x11, 3U);
     ircom.write(0x10, 0x01U);
+    ircom.set_tx_input(false); // active-low USART TX bit drives IR pulses
 
     CHECK(!ircom.modulator_state());
     ircom.tick(3);
@@ -50,6 +51,7 @@ TEST_CASE("XMEGA IRCOM — Short pulse length (1 cycle)") {
 
     ircom.write(0x11, 1U);
     ircom.write(0x10, 0x01U);
+    ircom.set_tx_input(false);
 
     CHECK(!ircom.modulator_state());
     ircom.tick(1);
@@ -64,6 +66,7 @@ TEST_CASE("XMEGA IRCOM — TX disabled stops modulator") {
 
     ircom.write(0x11, 3U);
     ircom.write(0x10, 0x01U);
+    ircom.set_tx_input(false);
     ircom.tick(3);
     CHECK(ircom.modulator_state());
 
@@ -92,6 +95,7 @@ TEST_CASE("XMEGA IRCOM — PinMux output driven when enabled") {
     // Enable with TXPLCTRL=3
     ircom.write(0x11, 3U);
     ircom.write(0x10, 0x01U);
+    ircom.set_tx_input(false);
 
     // First tick should drive HIGH via PinMux
     ircom.tick(3);
@@ -115,7 +119,7 @@ TEST_CASE("XMEGA IRCOM — Disable releases PinMux pin") {
     PinMux pin_mux(6);
     pin_mux.register_port(0x404, 0);
     bool pin_changed = false;
-    pin_mux.set_callback([&](u8, u8, const PinState& s) {
+    pin_mux.set_callback([&](u8, u8, const PinState&) {
         pin_changed = true;
     });
 
@@ -126,6 +130,7 @@ TEST_CASE("XMEGA IRCOM — Disable releases PinMux pin") {
 
     ircom.write(0x11, 3U);
     ircom.write(0x10, 0x01U);
+    ircom.set_tx_input(false);
     ircom.tick(3);
     CHECK(ircom.modulator_state());
 
@@ -162,6 +167,7 @@ TEST_CASE("XMEGA IRCOM — Default pulse length is 1 when TXPLCTRL=0") {
 
     // Enable without setting TXPLCTRL (default 0)
     ircom.write(0x10, 0x01U);
+    ircom.set_tx_input(false);
 
     CHECK(!ircom.modulator_state());
     ircom.tick(1);
@@ -178,17 +184,19 @@ TEST_CASE("XMEGA IRCOM — RX basic pulse detection") {
     ircom.write(0x12, 5U);
     ircom.write(0x10, 0x02U);
 
-    // Advance time, then simulate a pin change after 10 cycles
+    // Rising edge starts pulse measurement; falling edge after 10 cycles qualifies (10 >= 5)
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::high);
+    CHECK(ircom.rx_pulse_counter() == 0);
     ircom.tick(10);
-    ircom.on_external_pin_change(0x404, 5, PinLevel::high);
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::low);
 
-    // Pulse should be detected (10 >= 5)
     CHECK(ircom.rx_pulse_counter() == 1);
     CHECK(ircom.rx_busy());
 
-    // Second pulse after 3 cycles (below threshold)
+    // Second pulse of width 3 cycles (below threshold)
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::high);
     ircom.tick(3);
-    ircom.on_external_pin_change(0x404, 5, PinLevel::low);
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::low);
 
     CHECK(ircom.rx_pulse_counter() == 1); // not counted
 }
@@ -200,8 +208,9 @@ TEST_CASE("XMEGA IRCOM — RX disabled ignores pin changes") {
     ircom.write(0x12, 5U);
     // RX not enabled (CTRL bit 1 = 0)
 
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::high);
     ircom.tick(10);
-    ircom.on_external_pin_change(0x404, 5, PinLevel::high);
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::low);
 
     CHECK(ircom.rx_pulse_counter() == 0);
     CHECK(!ircom.rx_busy());
@@ -214,8 +223,9 @@ TEST_CASE("XMEGA IRCOM — RX wrong pin address ignored") {
     ircom.write(0x12, 5U);
     ircom.write(0x10, 0x02U);
 
+    (void)ircom.on_external_pin_change(0x400, 5, PinLevel::high); // wrong address
     ircom.tick(10);
-    ircom.on_external_pin_change(0x400, 5, PinLevel::high); // wrong address
+    (void)ircom.on_external_pin_change(0x400, 5, PinLevel::low);
 
     CHECK(ircom.rx_pulse_counter() == 0);
 }
@@ -225,11 +235,11 @@ TEST_CASE("XMEGA IRCOM — RX interrupt dispatch") {
     Ircom ircom("IRCOM", d);
     ircom.reset();
 
-    // No vector index → no interrupt
     ircom.write(0x12, 5U);
     ircom.write(0x10, 0x02U);
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::high);
     ircom.tick(10);
-    ircom.on_external_pin_change(0x404, 5, PinLevel::high);
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::low);
 
     InterruptRequest req;
     CHECK(ircom.pending_interrupt_request(req));
@@ -247,8 +257,9 @@ TEST_CASE("XMEGA IRCOM — RX reset clears state") {
 
     ircom.write(0x12, 5U);
     ircom.write(0x10, 0x02U);
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::high);
     ircom.tick(10);
-    ircom.on_external_pin_change(0x404, 5, PinLevel::high);
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::low);
     CHECK(ircom.rx_pulse_counter() == 1);
 
     ircom.reset();
@@ -262,8 +273,9 @@ TEST_CASE("XMEGA IRCOM — RX disable on CTRL write clears busy") {
 
     ircom.write(0x12, 5U);
     ircom.write(0x10, 0x02U);
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::high);
     ircom.tick(10);
-    ircom.on_external_pin_change(0x404, 5, PinLevel::high);
+    (void)ircom.on_external_pin_change(0x404, 5, PinLevel::low);
     CHECK(ircom.rx_busy());
 
     // Disable RX
@@ -278,6 +290,7 @@ TEST_CASE("XMEGA IRCOM — Reset clears modulator state") {
 
     ircom.write(0x11, 3U);
     ircom.write(0x10, 0x01U);
+    ircom.set_tx_input(false);
     ircom.tick(3);
     CHECK(ircom.modulator_state());
 

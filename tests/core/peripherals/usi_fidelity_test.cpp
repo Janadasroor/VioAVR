@@ -105,9 +105,10 @@ TEST_CASE("USI: Interrupt on counter overflow") {
     CHECK(usi.consume_interrupt_request(req));
     CHECK(req.vector_index == 14);
 
-    // Flag should be cleared
-    u8 sr = usi.read(desc.usisr_address);
-    CHECK((sr & 0x40) == 0);
+    // W1C flag remains set after vector dispatch until cleared by software.
+    CHECK((usi.read(desc.usisr_address) & 0x40) != 0);
+    usi.write(desc.usisr_address, 0x40);
+    CHECK((usi.read(desc.usisr_address) & 0x40) == 0);
 }
 
 TEST_CASE("USI: Write-1-to-clear interrupt flags") {

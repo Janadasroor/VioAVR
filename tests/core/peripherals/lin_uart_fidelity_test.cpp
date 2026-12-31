@@ -39,7 +39,7 @@ TEST_CASE("LIN: Reset clears registers") {
     lin.write(0x00CC, 0x55);
     lin.reset();
     CHECK(lin.read(0x00C8) == 0);
-    CHECK(lin.read(0x00CC) == 0);
+    CHECK(lin.read(0x00CC) == 0x20);
 }
 
 TEST_CASE("LIN: LSWRES resets state") {
@@ -77,7 +77,8 @@ TEST_CASE("LIN: RX frame complete") {
     CHECK((lin.read(0x00C9) & 0x04) == 0x04);
     lin.simulate_rx_byte(0xAA);
     lin.simulate_rx_byte(0xBB);
-    lin.simulate_rx_byte(0x99);
+    // LIN 2.x enhanced checksum: 0x12 + 0xAA + 0xBB = 0x177 -> 0x78 -> ~0x78 = 0x87
+    lin.simulate_rx_byte(0x87);
     CHECK((lin.read(0x00C9) & 0x01) != 0);
     CHECK((lin.read(0x00C9) & 0x10) == 0);
 }
@@ -96,7 +97,7 @@ TEST_CASE("LIN: Interrupt on RX OK") {
     lin.simulate_rx_byte(0x12);
     lin.simulate_rx_byte(0xAA);
     lin.simulate_rx_byte(0xBB);
-    lin.simulate_rx_byte(0x99);
+    lin.simulate_rx_byte(0x87);
     InterruptRequest req;
     CHECK(lin.pending_interrupt_request(req));
     CHECK(req.vector_index == 18);
@@ -110,9 +111,11 @@ TEST_CASE("LIN: Interrupt consume") {
     lin.simulate_rx_byte(0x12);
     lin.simulate_rx_byte(0xAA);
     lin.simulate_rx_byte(0xBB);
-    lin.simulate_rx_byte(0x99);
+    lin.simulate_rx_byte(0x87);
     InterruptRequest req;
     CHECK(lin.consume_interrupt_request(req));
+    CHECK(lin.pending_interrupt_request(req)); // W1C flag stays set until cleared
+    lin.write(0x00C9, 0x01);
     CHECK(!lin.pending_interrupt_request(req));
 }
 

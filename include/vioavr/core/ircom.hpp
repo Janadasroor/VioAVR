@@ -36,6 +36,7 @@ public:
         port_idx_ = port_idx;
         bit_idx_ = bit_idx;
     }
+    void set_tx_input(bool level) noexcept { tx_input_level_ = level; }
     void set_memory_bus(MemoryBus* bus) noexcept override { bus_ = bus; }
 
     [[nodiscard]] ClockDomain clock_domain() const noexcept override { return ClockDomain::io; }
@@ -67,6 +68,8 @@ private:
     u32 modulator_counter_{};
     bool modulator_high_{};
     bool last_driven_level_{false};
+    bool tx_input_level_{true};
+    bool tx_pin_claimed_{false};
 
     // RX state
     u64 rx_current_cycle_{};

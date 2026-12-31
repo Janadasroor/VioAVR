@@ -62,6 +62,11 @@ void Uart::reset() noexcept
     ucsrc_ = desc_.ucsrc_reset;
     ubrrh_ = 0U;
     ubrrl_ = 0U;
+    ucsrc_read_next_ = false;
+    rx_fifo_.fill({});
+    rx_fifo_read_idx_ = 0U;
+    rx_fifo_write_idx_ = 0U;
+    rx_fifo_count_ = 0U;
     tx_active_ = false;
     rx_active_ = false;
     rx_pin_state_ = RxPinState::idle;
@@ -122,7 +127,6 @@ void Uart::tick(const u64 elapsed_cycles) noexcept
     }
 
     if (tx_active_) {
-        u64 old_accum = tx_cycle_accumulator_;
         tx_cycle_accumulator_ += elapsed_cycles;
         u16 ubrr = (static_cast<u16>(ubrrh_) << 8) | ubrrl_;
         u32 bit_duration = ((ucsra_ & desc_.u2x_mask) ? 8U : 16U) * (ubrr + 1U);
@@ -219,9 +223,10 @@ void Uart::tick(const u64 elapsed_cycles) noexcept
         case RxPinState::start:
         case RxPinState::data:
         case RxPinState::parity:
-        case RxPinState::stop:
-            rx_sample_in_ -= (rx_sample_in_ > elapsed_cycles) ? elapsed_cycles : rx_sample_in_;
-            while (rx_pin_state_ != RxPinState::idle && rx_sample_in_ == 0U) {
+        case RxPinState::stop: {
+            u64 remaining = elapsed_cycles;
+            while (rx_pin_state_ != RxPinState::idle && remaining >= rx_sample_in_) {
+                remaining -= rx_sample_in_;
                 if (rx_pin_state_ == RxPinState::start ||
                     rx_pin_state_ == RxPinState::data) {
                     if (level && rx_bit_index_ < 16U) {
@@ -257,15 +262,12 @@ void Uart::tick(const u64 elapsed_cycles) noexcept
                         rx_stop_bits_--;
                         rx_sample_in_ = bit_cycles;
                     } else {
-                        // A second byte while RXC is still set sets DOR and drops the new byte/flags.
-                        if ((ucsra_ & desc_.rxc_mask) != 0U) {
-                            ucsra_ |= kDorMask;
-                        } else {
-                            udr_rx_ = rx_shift_reg_;
-                            ucsrb_ = static_cast<u8>((ucsrb_ & ~0x02U) | ((rx_shift_reg_ >> 7) & 0x02U));
-                            if (rx_frame_error_) ucsra_ |= kFeMask;
-                            if (rx_parity_error_) ucsra_ |= kUpeMask;
-                            ucsra_ |= desc_.rxc_mask;
+                        // UART-01: enforce MPCM 9-bit filtering on physical RXD path.
+                        const bool use_9bit = (ucsrb_ & 0x04U) != 0U;
+                        const bool bit9 = ((rx_shift_reg_ >> 8U) & 0x01U) != 0U;
+                        if (!((ucsra_ & desc_.mpcm_mask) != 0U && use_9bit && !bit9)) {
+                            push_rx_fifo(rx_shift_reg_, rx_frame_error_,
+                                         rx_parity_error_ && (ucsrc_ & 0x30U) != 0U);
                         }
                         rx_frame_error_ = false;
                         rx_parity_error_ = false;
@@ -274,7 +276,11 @@ void Uart::tick(const u64 elapsed_cycles) noexcept
                     }
                 }
             }
+            if (rx_pin_state_ != RxPinState::idle) {
+                rx_sample_in_ -= remaining;
+            }
             break;
+        }
         }
         rx_pin_last_ = level;
     }
@@ -290,12 +296,11 @@ void Uart::tick(const u64 elapsed_cycles) noexcept
         const u64 limit = bit_duration * (1ULL + data_bits + parity_bits + stop_bits);
         if (rx_cycle_accumulator_ >= limit) {
             rx_active_ = false;
-            ucsra_ |= desc_.rxc_mask;
             // Error flags latch together with RXC. UPE applies only when the
             // mode enables parity (UPM1:0 != 00); without a parity bit there
             // is nothing to check.
-            if (rx_frame_error_) ucsra_ |= kFeMask;
-            if (rx_parity_error_ && (ucsrc_ & 0x30U) != 0U) ucsra_ |= kUpeMask;
+            push_rx_fifo(rx_shift_reg_, rx_frame_error_,
+                         rx_parity_error_ && (ucsrc_ & 0x30U) != 0U);
             rx_frame_error_ = false;
             rx_parity_error_ = false;
         }
@@ -308,14 +313,38 @@ void Uart::tick(const u64 elapsed_cycles) noexcept
 
 u8 Uart::read(const u16 address) noexcept
 {
+    const bool shared_ucsrc_ubrrh =
+        desc_.ucsrc_address != 0U && desc_.ucsrc_address == desc_.ubrrh_address;
+    if (!shared_ucsrc_ubrrh || address != desc_.ucsrc_address) {
+        ucsrc_read_next_ = false;
+    }
     if (address == desc_.udr_address) {
-        ucsra_ &= ~(desc_.rxc_mask | kDorMask | kFeMask | kUpeMask);
+        u8 result = static_cast<u8>(udr_rx_ & 0xFFU);
+        if (rx_fifo_count_ > 0U) {
+            result = static_cast<u8>(rx_fifo_[rx_fifo_read_idx_].data & 0xFFU);
+            rx_fifo_read_idx_ = static_cast<u8>((rx_fifo_read_idx_ + 1U) % rx_fifo_.size());
+            --rx_fifo_count_;
+        }
+        if (rx_fifo_count_ > 0U) {
+            load_front_rx_entry();
+            ucsra_ = static_cast<u8>((ucsra_ & ~kDorMask) | desc_.rxc_mask);
+        } else {
+            ucsra_ &= ~(desc_.rxc_mask | kDorMask | kFeMask | kUpeMask);
+        }
         update_interrupt_state();
         if (partner_ != nullptr) partner_->on_receive_buffer_read();
-        return static_cast<u8>(udr_rx_ & 0xFFU);
+        return result;
     }
     if (address == desc_.ucsra_address) return ucsra_;
     if (address == desc_.ucsrb_address) return ucsrb_;
+    if (shared_ucsrc_ubrrh && address == desc_.ucsrc_address) {
+        if (ucsrc_read_next_) {
+            ucsrc_read_next_ = false;
+            return ucsrc_;
+        }
+        ucsrc_read_next_ = true;
+        return ubrrh_;
+    }
     if (address == desc_.ucsrc_address) return ucsrc_;
     if (address == desc_.ubrrl_address) return ubrrl_;
     if (address == desc_.ubrrh_address) return ubrrh_;
@@ -324,7 +353,6 @@ u8 Uart::read(const u16 address) noexcept
 
 void Uart::write(const u16 address, const u8 value) noexcept
 {
-    const u8 old_ucsra = ucsra_;
     if (address == desc_.udr_address) {
         if (partner_ != nullptr && partner_->on_transmit_data(value)) return;
         udr_tx_ = value;
@@ -411,20 +439,45 @@ bool Uart::inject_received_byte(const u16 data, const bool frame_error,
     const bool bit9 = ((data >> 8U) & 0x01U) != 0U;
     if ((ucsra_ & desc_.mpcm_mask) != 0U && use_9bit && !bit9) return false;
 
-    if ((ucsra_ & desc_.rxc_mask) != 0U || rx_active_) {
+    if (rx_fifo_count_ >= rx_fifo_.size() || rx_active_) {
         ucsra_ |= kDorMask;
+        update_interrupt_state();
         return false;
     }
 
     rx_shift_reg_ = data;
-    udr_rx_ = data & 0xFFU;
-    ucsrb_ = static_cast<u8>((ucsrb_ & ~0x02U) | ((data >> 7) & 0x02U));
     rx_frame_error_ = frame_error;
     rx_parity_error_ = parity_error;
     rx_cycle_accumulator_ = 0;
     rx_active_ = true;
     update_interrupt_state();
     return true;
+}
+
+void Uart::push_rx_fifo(const u16 data, const bool fe, const bool upe) noexcept
+{
+    if (rx_fifo_count_ >= rx_fifo_.size()) {
+        ucsra_ |= kDorMask;
+        return;
+    }
+    const bool bit9 = ((data >> 8U) & 0x01U) != 0U;
+    rx_fifo_[rx_fifo_write_idx_] = RxFifoEntry{data, bit9, fe, upe};
+    rx_fifo_write_idx_ = static_cast<u8>((rx_fifo_write_idx_ + 1U) % rx_fifo_.size());
+    ++rx_fifo_count_;
+    if (rx_fifo_count_ == 1U) {
+        load_front_rx_entry();
+    }
+    ucsra_ |= desc_.rxc_mask;
+}
+
+void Uart::load_front_rx_entry() noexcept
+{
+    const RxFifoEntry& front = rx_fifo_[rx_fifo_read_idx_];
+    udr_rx_ = front.data;
+    ucsrb_ = static_cast<u8>((ucsrb_ & ~0x02U) | (front.bit9 ? 0x02U : 0x00U));
+    ucsra_ = static_cast<u8>(ucsra_ & ~(kFeMask | kUpeMask));
+    if (front.fe) ucsra_ |= kFeMask;
+    if (front.upe) ucsra_ |= kUpeMask;
 }
 
 bool Uart::consume_transmitted_byte(u16& data) noexcept

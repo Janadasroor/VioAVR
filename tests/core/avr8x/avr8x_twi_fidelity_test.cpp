@@ -33,12 +33,12 @@ TEST_CASE("AVR8X TWI - Master Address Timing") {
     CHECK((bus.read_data(twi0_mstatus) & 0x03) == 0x02); // BUSSTATE = OWNER
     CHECK((bus.read_data(twi0_mstatus) & 0x60) == 0x00); // No WIF/RIF
     
-    // Expected duration: 2 * (10 + MBAUD) per bit. 
-    // Total 9 bits (Addr + ACK) = 9 * 2 * (10 + 10) = 360 cycles.
-    bus.tick_peripherals(300);
+    // Expected duration: (10 + 2 * MBAUD) per bit per ATmega4809 datasheet.
+    // Total 9 bits (Addr + ACK) = 9 * (10 + 20) = 270 cycles.
+    bus.tick_peripherals(240);
     CHECK((bus.read_data(twi0_mstatus) & 0x60) == 0x00);
     
-    bus.tick_peripherals(100);
+    bus.tick_peripherals(60);
     CHECK((bus.read_data(twi0_mstatus) & 0x40) != 0); // WIF (Write Interrupt Flag)
     CHECK((bus.read_data(twi0_mstatus) & 0x20) != 0); // CLKHOLD
 }
@@ -330,7 +330,7 @@ TEST_CASE("AVR8X TWI - Slave Full Data Reception") {
     CHECK((bus.read_data(twi0_sstatus) & 0x40) != 0); // APIF set
 
     // 3. Slave Software responds to APIF
-    bus.write_data(twi0_sctrlb, 0x02); // SCMD=COMPTRANS, ACKACT=ACK
+    bus.write_data(twi0_sctrlb, 0x03); // SCMD=RESPONSE, ACKACT=ACK
     
     // 4. Drive 9th SCL pulse (ACK phase)
     machine.pin_mux().update_pin(0, 3, PinOwner::gpio, true, false, true);
@@ -394,7 +394,7 @@ TEST_CASE("AVR8X TWI - Slave Full Data Transmission") {
     
     // 2. ACK the address and load data
     bus.write_data(twi0_sdata, 0xAA); 
-    bus.write_data(twi0_sctrlb, 0x02); // COMPTRANS + ACK
+    bus.write_data(twi0_sctrlb, 0x03); // SCMD=RESPONSE, ACKACT=ACK
 
     // 3. 9th SCL pulse (ACK phase)
     machine.pin_mux().update_pin(0, 3, PinOwner::gpio, true, false, true); 

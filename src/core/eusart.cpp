@@ -54,8 +54,23 @@ void Eusart::reset() noexcept {
     mubrrh_ = 0;
     tx_queue_.clear();
     rx_queue_.clear();
+    cycles_to_next_bit_ = 0;
+    tx_active_ = false;
+    tx_bit_count_ = 0;
+    tx_shift_reg_ = 0;
+    tx_half_bit_ = false;
+    tx_accumulator_ = 0;
+    tx_temp_ = 0;
     rx_uart_state_ = RxUartState::idle;
     rx_active_ = false;
+    rx_bit_count_ = 0;
+    rx_shift_reg_ = 0;
+    rx_cycles_to_sample_ = 0;
+    rx_last_pin_level_ = true;
+    rx_half_bit_ = false;
+    rx_waiting_for_start_ = false;
+    rx_temp_sampled_ = false;
+    rx_temp_ = 0;
     rx_accumulator_ = 0;
     frame_error_count_ = 0;
     man_state_ = ManState::data;
@@ -81,19 +96,16 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
     bool manchester = (eucsrb_ & desc_.emch_mask);
     u64 cycles_per_half = cycles_per_bit / 2;
 
+    const u8 tx_stop_bits = (eucsrb_ & desc_.eusbs_mask) ? 2U : 1U;
+
     auto update_pin = [&]() {
         if (desc_.txd_pin_address && tx_active_) {
             if (bus_ && bus_->pin_mux()) bus_->pin_mux()->claim_pin_by_address(desc_.txd_pin_address, desc_.txd_pin_bit, PinOwner::uart);
             
-            bool current_bit_val;
-            if (eucsrb_ & desc_.bodr_mask) { // BODR: MSB first
-                current_bit_val = (tx_shift_reg_ >> (tx_bit_count_ - 1)) & 1;
-            } else { // LSB first
-                current_bit_val = tx_shift_reg_ & 1;
-            }
+            const bool current_bit_val = (tx_shift_reg_ & 1U) != 0U;
 
             bool output_level;
-            if (manchester) {
+            if (manchester && tx_bit_count_ > tx_stop_bits) {
                 if (current_bit_val) {
                     output_level = tx_half_bit_; // First half LOW, second half HIGH
                 } else {
@@ -136,20 +148,22 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
         u32 data = tx_queue_.front();
         tx_queue_.pop_front();
         
-        u8 data_bits = get_char_size(true);
-        // Build frame: Start(1) + Data + Stop(s)
-        // For Manchester, we simulate this by setting up the shift reg
-        // and a bit counter that includes start/stop.
-        tx_shift_reg_ = data;
-        if (manchester) {
-            // Manchester usually just sends the data bits if no explicit start/stop bit is defined,
-            // but the AT90PWM316 says "Start Bit is a logic 1".
-            // We'll prepend it.
-            tx_shift_reg_ = (data << 1) | 0x01; 
-            tx_bit_count_ = data_bits + 1; // +1 for Start
-        } else {
-            tx_bit_count_ = data_bits;
+        const u8 data_bits = get_char_size(true);
+        const bool msb_first = (eucsrb_ & desc_.bodr_mask) != 0U;
+        // Build pre-ordered frame emitted from bit 0 upward:
+        // start bit (1 in Manchester, 0 in standard) + data + stop bit(s) (1).
+        u32 frame = manchester ? 1U : 0U;
+        for (u8 i = 0; i < data_bits; ++i) {
+            const u8 src = msb_first ? static_cast<u8>(data_bits - 1U - i) : i;
+            if ((data >> src) & 1U) {
+                frame |= (1U << (1U + i));
+            }
         }
+        for (u8 s = 0; s < tx_stop_bits; ++s) {
+            frame |= (1U << (1U + data_bits + s));
+        }
+        tx_shift_reg_ = frame;
+        tx_bit_count_ = static_cast<u8>(1U + data_bits + tx_stop_bits);
         
         tx_half_bit_ = false;
         cycles_to_next_bit_ = manchester ? cycles_per_half : cycles_per_bit;
@@ -163,13 +177,12 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
         while (tx_active_ && tx_accumulator_ >= cycles_to_next_bit_) {
             tx_accumulator_ -= cycles_to_next_bit_;
             
-            if (manchester && !tx_half_bit_) {
+            if (manchester && !tx_half_bit_ && tx_bit_count_ > tx_stop_bits) {
                 tx_half_bit_ = true;
                 cycles_to_next_bit_ = cycles_per_half;
             } else {
                 tx_half_bit_ = false;
-                if (!(eucsrb_ & desc_.bodr_mask)) tx_shift_reg_ >>= 1; // LSB first
-                else tx_shift_reg_ <<= 1; // MSB first
+                tx_shift_reg_ >>= 1;
                 
                 tx_bit_count_--;
                 
@@ -181,7 +194,7 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
                     }
                     cycles_to_next_bit_ = 0;
                 } else {
-                    cycles_to_next_bit_ = manchester ? cycles_per_half : cycles_per_bit;
+                    cycles_to_next_bit_ = (manchester && tx_bit_count_ > tx_stop_bits) ? cycles_per_half : cycles_per_bit;
                 }
             }
             update_pin();
@@ -342,7 +355,7 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
                 case RxUartState::start_bit:
                     rx_accumulator_ += elapsed_cycles;
                     if (rx_accumulator_ >= rx_cycles_to_sample_) {
-                        rx_accumulator_ = 0;
+                        rx_accumulator_ -= rx_cycles_to_sample_;
                         // Sample first data bit
                         bool bit_val = current_rx;
                         u8 total_bits = rx_bit_count_;
@@ -479,7 +492,8 @@ void Eusart::write(u16 address, u8 value) noexcept {
             // (datasheet 18.6.2).
             tx_temp_ = value;
         } else {
-            tx_temp_ = value;
+            tx_queue_.push_back((static_cast<u32>(tx_temp_) << 8U) | value);
+            tx_temp_ = 0U;
         }
     } else if (shared_usart_ == nullptr && address == desc_.eudr_address + 1) {
         tx_temp_ = value;
@@ -497,7 +511,8 @@ void Eusart::write(u16 address, u8 value) noexcept {
             bus_->pin_mux()->release_pin_by_address(desc_.rxd_pin_address, desc_.rxd_pin_bit, PinOwner::uart);
         }
     } else if (address == desc_.eucsrc_address) {
-        eucsrc_ = value;
+        const u8 ro_mask = static_cast<u8>(desc_.stp_mask | desc_.f1617_mask | desc_.fem_mask);
+        eucsrc_ = static_cast<u8>((eucsrc_ & ro_mask) | (value & ~ro_mask));
     } else if (address == desc_.mubrrl_address) {
         mubrrl_ = value;
     } else if (address == desc_.mubrrh_address) {

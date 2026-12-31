@@ -31,6 +31,8 @@ void Ircom::reset() noexcept {
     modulator_counter_ = 0;
     modulator_high_ = false;
     last_driven_level_ = false;
+    tx_input_level_ = true;
+    tx_pin_claimed_ = false;
     rx_current_cycle_ = 0;
     rx_last_cycle_ = 0;
     rx_last_level_ = false;
@@ -42,24 +44,27 @@ void Ircom::reset() noexcept {
 
 void Ircom::drive_output() noexcept {
     if (!pin_mux_ || port_idx_ >= 6 || bit_idx_ >= 8) return;
-    bool level = modulator_high_;
-    if (level == last_driven_level_) return;
-    last_driven_level_ = level;
-    if ((ctrl_ & 0x01)) {
-        pin_mux_->claim_pin(port_idx_, bit_idx_, PinOwner::ircom);
-        pin_mux_->update_pin(port_idx_, bit_idx_, PinOwner::ircom, true, level, false);
-    } else {
-        pin_mux_->release_pin(port_idx_, bit_idx_, PinOwner::ircom);
+    if ((ctrl_ & 0x01) == 0U) {
+        if (tx_pin_claimed_) {
+            pin_mux_->release_pin(port_idx_, bit_idx_, PinOwner::ircom);
+            tx_pin_claimed_ = false;
+        }
+        last_driven_level_ = false;
+        return;
     }
+    bool level = modulator_high_;
+    if (tx_pin_claimed_ && level == last_driven_level_) return;
+    last_driven_level_ = level;
+    pin_mux_->claim_pin(port_idx_, bit_idx_, PinOwner::ircom);
+    tx_pin_claimed_ = true;
+    pin_mux_->update_pin(port_idx_, bit_idx_, PinOwner::ircom, true, level, false);
 }
 
 void Ircom::check_rx_pulse() noexcept {
     if (!(ctrl_ & 0x02)) return;
-    u64 elapsed = rx_current_cycle_ - rx_last_cycle_;
-    rx_last_cycle_ = rx_current_cycle_;
-
+    u64 pulse_width = rx_current_cycle_ - rx_last_cycle_;
     u8 threshold = rxplctrl_ > 0 ? rxplctrl_ : 1;
-    if (elapsed >= static_cast<u64>(threshold)) {
+    if (pulse_width >= static_cast<u64>(threshold)) {
         ++rx_pulse_counter_;
         rx_busy_ = true;
     }
@@ -69,9 +74,16 @@ bool Ircom::on_external_pin_change(u16 pin_address, u8 bit_index, PinLevel level
     if (!(ctrl_ & 0x02)) return false;
     if (pin_address != desc_.pin_address || bit_index != desc_.pin_bit_index) return false;
 
-    check_rx_pulse();
+    const bool high = (level == PinLevel::high);
+    if (high && !rx_last_level_) {
+        // Rising edge starts the active IR pulse.
+        rx_last_cycle_ = rx_current_cycle_;
+    } else if (!high && rx_last_level_) {
+        // Falling edge ends the active pulse; measure pulse width.
+        check_rx_pulse();
+    }
 
-    rx_last_level_ = (level == PinLevel::high);
+    rx_last_level_ = high;
     return true;
 }
 
@@ -81,24 +93,30 @@ void Ircom::tick(u64 elapsed_cycles) noexcept {
     bool tx_enabled = (ctrl_ & 0x01) != 0;
     bool rx_enabled = (ctrl_ & 0x02) != 0;
 
-    // TX modulator
+    // TX modulator: emit IR pulse when linked USART TX drives low (active bit).
     if (tx_enabled) {
-        u8 pl = txplctrl_ > 0 ? txplctrl_ : 1;
-        u32 half_period = pl;
-        for (u64 i = 0; i < elapsed_cycles; ++i) {
-            ++modulator_counter_;
-            if (modulator_counter_ >= half_period) {
-                modulator_counter_ = 0;
-                modulator_high_ = !modulator_high_;
+        if (!tx_input_level_) {
+            u8 pl = txplctrl_ > 0 ? txplctrl_ : 1;
+            u32 pulse_len = pl;
+            for (u64 i = 0; i < elapsed_cycles; ++i) {
+                ++modulator_counter_;
+                if (modulator_counter_ >= pulse_len) {
+                    modulator_counter_ = 0;
+                    modulator_high_ = !modulator_high_;
+                    drive_output();
+                }
+            }
+        } else {
+            if (modulator_high_) {
+                modulator_high_ = false;
                 drive_output();
             }
+            modulator_counter_ = 0;
         }
     } else {
-        if (modulator_high_) {
-            modulator_high_ = false;
-            drive_output();
-        }
+        modulator_high_ = false;
         modulator_counter_ = 0;
+        drive_output();
     }
 
     // RX: if no pin change events came in, just track time via tick

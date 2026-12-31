@@ -60,9 +60,13 @@ ClockDomain Spi::clock_domain() const noexcept
 
 void Spi::reset() noexcept
 {
+    if (bus_) {
+        bus_->scheduler().cancel(spi_callback, this);
+        bus_->scheduler().cancel(spi_edge_callback, this);
+    }
     release_transfer_pins();
-    spcr_ = 0U;
-    spsr_ = 0U;
+    spcr_ = desc_.spcr_reset;
+    spsr_ = desc_.spsr_reset;
     spdr_ = 0U;
     shift_register_ = 0U;
     miso_buffer_ = 0U;
@@ -132,6 +136,18 @@ void Spi::slave_service_pins() noexcept {
         return;
     }
 
+    // SPI-05: when SS is mapped and driven high, deselect slave and release MISO.
+    if (desc_.ss_pin_address != 0U) {
+        const PinState ss = pin_mux_->get_state_by_address(desc_.ss_pin_address,
+                                                           desc_.ss_pin_bit);
+        if (ss.is_output && ss.drive_level) {
+            slave_release_miso();
+            slave_active_ = false;
+            slave_transfer_started_ = false;
+            return;
+        }
+    }
+
     const PinState sck = pin_mux_->get_state_by_address(desc_.sck_pin_address,
                                                         desc_.sck_pin_bit);
     if (!slave_active_) {
@@ -180,9 +196,9 @@ void Spi::slave_service_pins() noexcept {
         ++slave_bits_;
     }
 
-    // Present the next bit: CPHA=0 changes on the trailing edge (so it is
-    // stable before the next sample), CPHA=1 on the leading edge.
-    const bool output_edge = cpha ? sample_edge : !sample_edge;
+    // Present the next bit on the opposite edge to sampling:
+    // CPHA=0 changes on the trailing edge, CPHA=1 on the leading edge.
+    const bool output_edge = !sample_edge;
     if (output_edge) {
         const u8 bit_index = static_cast<u8>(slave_bits_ % 8U);
         const u8 next = (spcr_ & kSpiDord) != 0U
@@ -261,6 +277,7 @@ void Spi::write(const u16 address, const u8 value) noexcept
         // A slave is clocked by SCK edges from the pin, so it has to be in
         // the bus ticking list (which is built at attach time).
         update_active_state();
+        update_interrupt_pending();
         return;
     }
     if (address == desc_.spsr_address) {
@@ -268,20 +285,30 @@ void Spi::write(const u16 address, const u8 value) noexcept
         return;
     }
     if (address == desc_.spdr_address) {
+        // SPI-01: Clear SPIF/WCOL if SPSR was previously read with them set.
+        if ((spsr_ & desc_.spif_mask) != 0U && spsr_read_since_spif_) {
+            spsr_ &= static_cast<u8>(~desc_.spif_mask);
+            interrupt_pending_ = false;
+        }
+        if ((spsr_ & desc_.wcol_mask) != 0U && spsr_read_since_wcol_) {
+            spsr_ &= static_cast<u8>(~desc_.wcol_mask);
+        }
+        spsr_read_since_spif_ = false;
+        spsr_read_since_wcol_ = false;
+
         if ((spcr_ & desc_.spe_mask) == 0U) {
             spdr_ = value;
+            update_interrupt_pending();
             return;
         }
 
         if (transfer_cycles_left_ > 0U) {
             spsr_ |= desc_.wcol_mask;
+            update_interrupt_pending();
             return;
         }
 
         if ((spcr_ & desc_.mstr_mask) != 0U) {
-            // Start transfer — clear SPIF so it can be set again on completion
-            spsr_ &= ~desc_.spif_mask;
-            interrupt_pending_ = false;
             if (pins_mapped()) {
                 // Stepped master uses wire_pos to select LSB/MSB order directly.
                 shift_register_ = value;

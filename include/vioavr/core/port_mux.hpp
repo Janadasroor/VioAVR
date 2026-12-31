@@ -325,6 +325,27 @@ public:
         return pin_mux_->get_state(port_idx, pin_idx).drive_level ? PinLevel::high : PinLevel::low;
     }
 
+    [[nodiscard]] PinLevel get_spi_mosi_level(u8 spi_index) const noexcept {
+        if (!pin_mux_ || spi_index >= 2) return PinLevel::high;
+        auto [port_idx, pin_idx] = get_spi_pin(&SpiRouteGroup::mosi, spi_index);
+        if (port_idx >= 6) return PinLevel::high;
+        return pin_mux_->get_state(port_idx, pin_idx).drive_level ? PinLevel::high : PinLevel::low;
+    }
+
+    [[nodiscard]] PinLevel get_spi_sck_level(u8 spi_index) const noexcept {
+        if (!pin_mux_ || spi_index >= 2) return PinLevel::low;
+        auto [port_idx, pin_idx] = get_spi_pin(&SpiRouteGroup::sck, spi_index);
+        if (port_idx >= 6) return PinLevel::low;
+        return pin_mux_->get_state(port_idx, pin_idx).drive_level ? PinLevel::high : PinLevel::low;
+    }
+
+    [[nodiscard]] PinLevel get_spi_ss_level(u8 spi_index) const noexcept {
+        if (!pin_mux_ || spi_index >= 2) return PinLevel::high;
+        auto [port_idx, pin_idx] = get_spi_pin(&SpiRouteGroup::ss, spi_index);
+        if (port_idx >= 6) return PinLevel::high;
+        return pin_mux_->get_state(port_idx, pin_idx).drive_level ? PinLevel::high : PinLevel::low;
+    }
+
     void drive_twi_sda(u8 twi_index, PinLevel level, bool enabled = true) noexcept {
         if (!pin_mux_ || twi_index >= 2) return;
         auto [port_idx, pin_idx] = get_twi_pin(&TwiRouteGroup::sda, twi_index);

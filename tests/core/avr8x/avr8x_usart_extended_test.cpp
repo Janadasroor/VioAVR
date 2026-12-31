@@ -200,7 +200,7 @@ TEST_CASE("Uart8x — LBME loopback pushes TX to RX FIFO") {
 
     // Enable loopback: both TXEN and LBME
     f.uart.write(D.ctrla_address, 0x08U); // LBME=1 (bit 3 per ATDF)
-    f.uart.write(D.ctrlb_address, 0x40U); // TXEN
+    f.uart.write(D.ctrlb_address, 0xC0U); // TXEN | RXEN
     f.uart.write(D.baud_address, 100); f.uart.write(static_cast<u16>(D.baud_address + 1), 0);
 
     InterruptRequest req{};

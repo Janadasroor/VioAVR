@@ -122,6 +122,8 @@ private:
             && desc.rxdata_address < desc.ctrla_address;
     }
 
+    [[nodiscard]] double compute_bit_duration(bool for_rx) const noexcept;
+    [[nodiscard]] u8 char_size() const noexcept;
     void update_pin_ownership() noexcept;
     void actually_push_to_fifo(u8 data, bool bit9, bool frame_error = false,
                                bool parity_error = false) noexcept;

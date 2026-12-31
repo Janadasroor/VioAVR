@@ -19,7 +19,8 @@ void LinUART::reset() noexcept {
     linsir_ = 0;
     linenir_ = 0;
     linerr_ = 0;
-    linbtr_ = 0;
+    linbtr_ = 0x20U;
+    linbrr_ = 0;
     linidr_ = 0;
     lindat_ = 0;
     state_ = State::Idle;
@@ -42,9 +43,9 @@ void LinUART::reset() noexcept {
 
 void LinUART::tick(u64 elapsed_cycles) noexcept {
     if (power_reduction_enabled()) return;
-    u64 baud = 9600;
-    if ((linbtr_ & 0x7FU) > 0U) baud = 16'000'000 / (linbtr_ & 0x7FU);
-    u64 bit_duration = 16'000'000 / baud;
+    u64 lbt = linbtr_ & 0x3FU;
+    if (lbt == 0U) lbt = 32U;
+    u64 bit_duration = lbt * (static_cast<u64>(linbrr_) + 1ULL);
     if (bit_duration < 8) bit_duration = 8;
 
     if (tx_active_) {
@@ -59,23 +60,29 @@ void LinUART::tick(u64 elapsed_cycles) noexcept {
             }
             if (tx_pin_address_ && pin_mux_)
                 pin_mux_->update_pin_by_address(tx_pin_address_, tx_pin_bit_,
-                    PinOwner::uart, true, !bit_val);
+                    PinOwner::uart, true, bit_val);
             tx_bit_pos_++;
             if (tx_bit_pos_ >= 10) {
                 tx_active_ = false;
-                if (state_ == State::Idle && !fifo_.empty()) {
+                if (fifo_idx_ < fifo_.size()) {
+                    ++fifo_idx_;
+                }
+                if (fifo_idx_ >= fifo_.size()) {
+                    fifo_.clear();
+                    fifo_idx_ = 0;
                     linsir_ &= ~desc_.linsir_lbusy_mask;
                     linsir_ |= desc_.linsir_ltxok_mask;
+                    update_interrupt_pending();
                 }
             }
         }
     }
 
-    if (!(lincr_ & 0x08)) return;
+    if (!(lincr_ & desc_.lincr_lena_mask)) return;
     u8 lcmd = lincr_ & desc_.lincr_lcmd_mask;
-    if (lcmd == 0x01 && !tx_active_ && !fifo_.empty()) {
+    if (lcmd == 0x01 && !tx_active_ && fifo_idx_ < fifo_.size()) {
         u8 byte = fifo_[fifo_idx_];
-        tx_shift_reg_ = (0x0200) | (static_cast<u16>(byte) << 1);
+        tx_shift_reg_ = (0x0200U) | (static_cast<u16>(byte) << 1);
         tx_bit_pos_ = 0;
         tx_active_ = true;
         bit_timer_ = 0;
@@ -91,6 +98,7 @@ u8 LinUART::read(u16 address) noexcept {
         case 2: return linenir_;
         case 3: return linerr_;
         case 4: return linbtr_;
+        case 5: return linbrr_;
         case 6: return linidr_;
         case 7: return lindat_;
         default: return 0;
@@ -111,38 +119,57 @@ void LinUART::write(u16 address, u8 value) noexcept {
                 state_ = State::SyncBreak;
                 linsir_ |= desc_.linsir_lbusy_mask;
                 fifo_.clear();
+                fifo_idx_ = 0;
                 expected_data_len_ = get_frame_length();
             } else if (lcmd == 0x02) {
                 state_ = State::SyncBreak;
                 linsir_ |= desc_.linsir_lbusy_mask;
                 fifo_.clear();
+                fifo_idx_ = 0;
                 expected_data_len_ = get_frame_length();
             }
             break;
         }
-        case 1:
-            linsir_ &= ~(value & (desc_.linsir_lerr_mask | desc_.linsir_lidok_mask |
-                                  desc_.linsir_ltxok_mask | desc_.linsir_lrxok_mask));
+        case 1: {
+            const u8 clear_mask = value & (desc_.linsir_lerr_mask | desc_.linsir_lidok_mask |
+                                           desc_.linsir_ltxok_mask | desc_.linsir_lrxok_mask);
+            linsir_ &= static_cast<u8>(~clear_mask);
+            if (clear_mask & desc_.linsir_lerr_mask) {
+                linerr_ = 0U;
+            }
+            update_interrupt_pending();
             break;
-        case 2: linenir_ = value; break;
-        case 3: linerr_ = value; break;
-        case 4: linbtr_ = value; break;
+        }
+        case 2:
+            linenir_ = value;
+            update_interrupt_pending();
+            break;
+        case 3:
+            // LINERR is read-only; cleared when LINSIR.LERR is W1C-cleared.
+            break;
+        case 4:
+            linbtr_ = value;
+            break;
+        case 5:
+            linbrr_ = value;
+            break;
         case 6: {
             linidr_ = value;
             linsir_ &= ~desc_.linsir_lidst_mask;
-            linsir_ |= (value & 0x3FU) << 4;
+            linsir_ |= static_cast<u8>(((value & 0x3FU) << 4) & desc_.linsir_lidst_mask);
             break;
         }
         case 7: {
             lindat_ = value;
-            if (state_ == State::Data) {
+            if (state_ == State::Data || state_ == State::SyncBreak) {
                 fifo_.push_back(value);
                 calculate_checksum(value);
-                if (fifo_.size() >= expected_data_len_) {
+                if (state_ == State::Data && fifo_.size() >= expected_data_len_) {
                     state_ = State::Checksum;
                     linsir_ &= ~desc_.linsir_lbusy_mask;
                     linsir_ |= desc_.linsir_ltxok_mask;
                     state_ = State::Idle;
+                    update_interrupt_pending();
                 }
             } else if (state_ == State::Idle) {
                 fifo_.push_back(value);
@@ -171,7 +198,7 @@ bool LinUART::pending_interrupt_request(InterruptRequest& request) const noexcep
 bool LinUART::consume_interrupt_request(InterruptRequest& request) noexcept {
     if (int_pending_ && desc_.vector_index != 0xFF) {
         request.vector_index = desc_.vector_index;
-        int_pending_ = false;
+        // LINSIR flags are W1C; do not auto-clear int_pending_ on vector entry.
         return true;
     }
     return false;
@@ -195,7 +222,12 @@ void LinUART::simulate_rx_byte(u8 data) noexcept {
             expected_data_len_ = get_frame_length();
             state_ = State::Data;
             fifo_.clear();
+            fifo_idx_ = 0;
             checksum_ = 0;
+            // LIN 2.x enhanced checksum seeds with protected ID (PID) when LIN13==0 and ID < 0x3C.
+            if ((lincr_ & desc_.lincr_lin13_mask) == 0U && (linidr_ & 0x3FU) < 0x3CU) {
+                calculate_checksum(linidr_);
+            }
             break;
         case State::Data:
             fifo_.push_back(data);

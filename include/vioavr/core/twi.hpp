@@ -44,6 +44,7 @@ public:
     void force_bus_error() noexcept;
 
 private:
+    void set_status(u8 status) noexcept { twsr_ = static_cast<u8>((twsr_ & 0x03U) | (status & 0xF8U)); }
     void complete_step() noexcept;
     void handle_master_step() noexcept;
     void handle_slave_step() noexcept;
