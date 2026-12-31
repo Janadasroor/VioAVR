@@ -522,6 +522,7 @@ add_doctest_group(vioavr_wave_b_audit_regression wave_b_audit_regression_test.cp
 add_doctest_group(vioavr_wave_c_audit_regression wave_c_audit_regression_test.cpp)
 add_doctest_group(vioavr_wave_d_audit_regression wave_d_audit_regression_test.cpp)
 add_doctest_group(vioavr_golden_firmware_e2e_test golden_firmware_e2e_test.cpp)
+add_doctest_group(vioavr_cross_peripheral_cosim_stress_test cross_peripheral_cosim_stress_test.cpp)
 add_doctest_group(vioavr_tests ${ALL_DOCTEST_SRCS})
 target_precompile_headers(vioavr_tests PRIVATE
     "doctest.h"

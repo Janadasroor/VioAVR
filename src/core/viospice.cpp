@@ -1,5 +1,6 @@
 #include "vioavr/core/viospice.hpp"
 #include <cmath>
+#include <limits>
 #include "vioavr/core/logger.hpp"
 #include "vioavr/core/eeprom.hpp"
 #include "vioavr/core/timer8.hpp"
@@ -1139,10 +1140,17 @@ std::vector<double> VioSpice::get_analog_outputs() {
 void VioSpice::step_duration(double seconds) {
     if (!std::isfinite(seconds) || seconds <= 0.0) return;
     if (cpu_.state() == CpuState::halted || cpu_.state() == CpuState::paused) return;
-    if (has_frequency_override_ && frequency_ > 0.0) {
+    if (has_frequency_override_ && std::isfinite(frequency_) && frequency_ > 0.0) {
         cycle_accumulator_ += seconds * frequency_;
+        if (!std::isfinite(cycle_accumulator_)) {
+            cycle_accumulator_ = 0.0;
+            return;
+        }
         if (cycle_accumulator_ >= 1.0) {
-            const u64 budget = static_cast<u64>(cycle_accumulator_);
+            const double max_u64 = static_cast<double>(std::numeric_limits<u64>::max());
+            const u64 budget = (cycle_accumulator_ >= max_u64)
+                ? std::numeric_limits<u64>::max()
+                : static_cast<u64>(cycle_accumulator_);
             const u64 cycles_before = cpu_.cycles();
             cpu_.run(budget);
             const u64 executed = cpu_.cycles() - cycles_before;
@@ -1193,6 +1201,8 @@ void VioSpice::tick_timer2_async(u64 ticks) {
 void VioSpice::reset() {
     cycle_accumulator_ = 0.0;
     pending_pin_changes_.clear();
+    pcint_shared_state_.pcicr = 0U;
+    pcint_shared_state_.pcifr = 0U;
     cpu_.reset();
     pin_mux_.reset();
     for (auto& p : owned_peripherals_) {
@@ -1201,10 +1211,10 @@ void VioSpice::reset() {
 }
 
 void VioSpice::set_frequency(double hz) {
-    if (hz > 0.0) {
+    if (std::isfinite(hz) && hz > 0.0) {
         frequency_ = hz;
         has_frequency_override_ = true;
-    } else {
+    } else if (hz <= 0.0) {
         has_frequency_override_ = false;
     }
 }

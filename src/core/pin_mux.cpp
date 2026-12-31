@@ -2,6 +2,7 @@
 #include "vioavr/core/memory_bus.hpp"
 #include <stdexcept>
 #include <cstdio>
+#include <cmath>
 
 namespace vioavr::core {
 
@@ -127,10 +128,11 @@ void PinMux::update_analog_pin_by_address(u16 pin_address, u8 bit_index, PinOwne
     u8 port_idx = it->second;
     if (port_idx >= ports_.size() || bit_index >= 8) return;
 
+    const double sanitized = (!std::isfinite(voltage) || voltage < 0.0) ? 0.0 : voltage;
     PinEntry& entry = ports_[port_idx][bit_index];
-    entry.state.voltage = voltage;
+    entry.state.voltage = sanitized;
     if (callback_) callback_(port_idx, bit_index, entry.state);
-    if (bus_) bus_->propagate_analog_pin_change(pin_address, bit_index, voltage);
+    if (bus_) bus_->propagate_analog_pin_change(pin_address, bit_index, sanitized);
 }
 
 void PinMux::update_pullup_suppressed(bool suppressed) noexcept
@@ -165,6 +167,7 @@ void PinMux::set_callback(PinChangeCallback callback) noexcept
 }
 
 void PinMux::reset() noexcept {
+    pullup_suppressed_ = false;
     for (u8 p = 0; p < ports_.size(); ++p) {
         for (u8 b = 0; b < ports_[p].size(); ++b) {
             PinEntry& entry = ports_[p][b];
@@ -173,10 +176,10 @@ void PinMux::reset() noexcept {
             entry.output_mask = 0;
             entry.pullup_mask = 0;
             entry.wired_and_mask = 0;
+            entry.state.voltage = 0.0;
             reevaluate_ownership(p, b);
         }
     }
-    pullup_suppressed_ = false;
 }
 
 void PinMux::reevaluate_ownership(u8 port_idx, u8 bit_idx) noexcept

@@ -1,4 +1,5 @@
 #include "vioavr/core/gpio_port.hpp"
+#include <cmath>
 #include "vioavr/core/pin_mux.hpp"
 #include "vioavr/core/memory_bus.hpp"
 #include <algorithm>
@@ -494,7 +495,7 @@ void GpioPort::apply_pin_voltage(const u8 bit_index, const double voltage, const
 {
     if (bit_index >= 8) return;
     const u8 bit = static_cast<u8>(1U << bit_index);
-    const double clamped = (voltage < 0.0) ? 0.0 : (voltage > 1.0) ? 1.0 : voltage;
+    const double clamped = (!std::isfinite(voltage) || voltage < 0.0) ? 0.0 : (voltage > 1.0) ? 1.0 : voltage;
     const bool current_level = (external_levels_ & bit) != 0U;
     const bool next_level = apply_schmitt_threshold(current_level, clamped, threshold);
     

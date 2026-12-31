@@ -128,7 +128,8 @@ std::unique_ptr<Machine> Machine::create_for_device(std::string_view name)
 
 void Machine::reset(ResetCause cause) noexcept
 {
-    pcint_shared_state_ = {};
+    pcint_shared_state_.pcicr = 0U;
+    pcint_shared_state_.pcifr = 0U;
     cpu_->reset(cause);
     pin_mux_->reset();
     for (auto& p : owned_peripherals_) {
