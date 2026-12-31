@@ -79,9 +79,6 @@ jobs:
       - name: Test
         run: ctest --preset ci-release
 
-      - name: Reliability Gate (fast guardrails)
-        run: bash scripts/quality_gate.sh --fast
-
       - name: Verify SDK install & find_package(VioAVR)
         if: matrix.compiler == 'gcc'
         run: |

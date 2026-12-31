@@ -131,7 +131,10 @@ void PinMux::update_analog_pin_by_address(u16 pin_address, u8 bit_index, PinOwne
     const double sanitized = (!std::isfinite(voltage) || voltage < 0.0) ? 0.0 : voltage;
     PinEntry& entry = ports_[port_idx][bit_index];
     entry.state.voltage = sanitized;
-    if (callback_) callback_(port_idx, bit_index, entry.state);
+    if (callback_) {
+        entry.last_sent_state_.voltage = sanitized;
+        callback_(port_idx, bit_index, entry.state);
+    }
     if (bus_) bus_->propagate_analog_pin_change(pin_address, bit_index, sanitized);
 }
 
@@ -259,7 +262,7 @@ void PinMux::reevaluate_ownership(u8 port_idx, u8 bit_idx) noexcept
         auto& ls = entry.last_sent_state_;
         if (st.owner != ls.owner || st.drive_level != ls.drive_level ||
             st.is_output != ls.is_output || st.pullup_enabled != ls.pullup_enabled ||
-            st.is_wired_and != ls.is_wired_and) {
+            st.is_wired_and != ls.is_wired_and || st.voltage != ls.voltage) {
             ls = st;
             callback_(port_idx, bit_idx, st);
         }

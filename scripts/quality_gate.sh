@@ -3,7 +3,8 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${VIOAVR_BUILD_DIR:-${REPO_ROOT}/build}"
-JOBS="${VIOAVR_JOBS:-$(nproc 2>/dev/null || echo 2)}"
+JOBS="${VIOAVR_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)}"
+SANITIZER_TMP_DIR=""
 
 FAST_REGEX='^(vioavr_atdf_pack_audit|vioavr_peripheral_register_fuzzer_test|vioavr_cpu_jit_differential_fuzzer_test|vioavr_golden_firmware_e2e_test|vioavr_cross_peripheral_cosim_stress_test)$'
 ASAN_TARGETS=(
@@ -60,13 +61,19 @@ run_fast() {
     ctest --test-dir "${BUILD_DIR}" --output-on-failure -j "${JOBS}" -R "${FAST_REGEX}"
 }
 
-run_sanitizers() {
-    local tmp_dir
-    tmp_dir="$(mktemp -d -t vioavr-sanitizers-XXXXXX)"
-    trap 'rm -rf "${tmp_dir}"' EXIT
+cleanup_sanitizers() {
+    if [[ -n "${SANITIZER_TMP_DIR}" ]]; then
+        rm -rf "${SANITIZER_TMP_DIR}"
+        SANITIZER_TMP_DIR=""
+    fi
+}
 
-    local asan_dir="${tmp_dir}/build-asan"
-    local tsan_dir="${tmp_dir}/build-tsan"
+run_sanitizers() {
+    SANITIZER_TMP_DIR="$(mktemp -d -t vioavr-sanitizers-XXXXXX)"
+    trap cleanup_sanitizers EXIT
+
+    local asan_dir="${SANITIZER_TMP_DIR}/build-asan"
+    local tsan_dir="${SANITIZER_TMP_DIR}/build-tsan"
 
     echo "==> Configuring ASan+UBSan+LSan in ${asan_dir}"
     cmake -S "${REPO_ROOT}" -B "${asan_dir}" -G Ninja \
@@ -84,6 +91,7 @@ run_sanitizers() {
     echo "==> Running ASan+UBSan+LSan tests"
     ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 \
     UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+    VIOAVR_JIT_FUZZ_CASES="${VIOAVR_JIT_FUZZ_CASES:-60}" \
         ctest --test-dir "${asan_dir}" --output-on-failure -j "${JOBS}" -R "${asan_regex}"
 
     echo "==> Configuring TSan in ${tsan_dir}"
@@ -104,10 +112,11 @@ run_sanitizers() {
     local tsan_regex
     tsan_regex="^($(IFS='|'; echo "${TSAN_TARGETS[*]}"))$"
     echo "==> Running TSan tests"
-    if command -v setarch >/dev/null 2>&1; then
+    if command -v setarch >/dev/null 2>&1 && [[ "$(uname -m)" == "x86_64" ]]; then
         TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 \
             setarch x86_64 -R ctest --test-dir "${tsan_dir}" --output-on-failure -j "${JOBS}" -R "${tsan_regex}"
     else
+        echo "Warning: running TSan without 'setarch x86_64 -R' (may fail under ASLR on modern Linux kernels)" >&2
         TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 \
             ctest --test-dir "${tsan_dir}" --output-on-failure -j "${JOBS}" -R "${tsan_regex}"
     fi

@@ -229,7 +229,7 @@ std::vector<u16> generate_fuzz_program(SplitMix64& rng, const DeviceDescriptor& 
     std::vector<u16> p;
     const u16 sram_base = dev.sram_range().begin;
 
-    // Reserve r24 as loop counter (12 iterations so JIT compiles and executes hot loop)
+    // Reserve r23 as loop counter (12 iterations so JIT compiles and executes hot loop)
     // Reserve r26..r31 (X, Y, Z) initialized safely to sram_base + 16
     p.push_back(enc_ldi(23, 12));
     const u16 safe_ptr = static_cast<u16>(sram_base + 16U);
@@ -243,7 +243,7 @@ std::vector<u16> generate_fuzz_program(SplitMix64& rng, const DeviceDescriptor& 
     const size_t loop_start = p.size();
     const uint32_t body_len = 8U + rng.next_u32(14U);
 
-    // Helper: pick a scratch GPR in r0..r23 (never clobber loop counter r24 or X/Y/Z pointers r26..r31)
+    // Helper: pick a scratch GPR in r0..r22 (never clobber loop counter r23, r24..r25 helpers, or X/Y/Z pointers r26..r31)
     auto rand_reg = [&]() -> u8 { return static_cast<u8>(rng.next_u32(23U)); };
     auto rand_hi = [&]() -> u8 { return static_cast<u8>(16U + rng.next_u32(7U)); }; // r16..r22
     auto rand_even = [&]() -> u8 { return static_cast<u8>(rng.next_u32(11U) * 2U); }; // r0..r20 even
@@ -427,7 +427,7 @@ std::vector<u16> generate_fuzz_program(SplitMix64& rng, const DeviceDescriptor& 
         --push_balance;
     }
 
-    // Loop footer: SUBI r24, 1; BRNE loop_start; RJMP -1 (halt spin)
+    // Loop footer: SUBI r23, 1; BRNE loop_start; RJMP -1 (halt spin)
     p.push_back(enc_subi(23, 1));
     const int disp = static_cast<int>(loop_start) - static_cast<int>(p.size()) - 1;
     if (disp >= -64 && disp <= 63) {

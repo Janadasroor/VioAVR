@@ -982,13 +982,17 @@ TEST_CASE("Stress(e): Co-sim timestep boundaries, snapshot rollback, and dual-MC
         sim.step_duration(-std::numeric_limits<double>::infinity());
         CHECK(sim.cpu().cycles() == 0U);
 
-        // Non-finite frequency must be safely rejected (not poison cycle accumulator)
+        // Non-finite frequency (+inf, -inf, NaN) must be safely ignored without clearing override
+        sim.set_frequency(16000000.0);
         sim.set_frequency(std::numeric_limits<double>::infinity());
         sim.step_duration(1.0e-6);
-        CHECK(std::isfinite(sim.frequency()));
+        CHECK(sim.frequency() == doctest::Approx(16000000.0));
+
+        sim.set_frequency(-std::numeric_limits<double>::infinity());
+        CHECK(sim.frequency() == doctest::Approx(16000000.0));
 
         sim.set_frequency(std::numeric_limits<double>::quiet_NaN());
-        CHECK(std::isfinite(sim.frequency()));
+        CHECK(sim.frequency() == doctest::Approx(16000000.0));
 
         // Sub-cycle accumulation: 1e-9 s = 0.016 cycles @ 16 MHz -> 100 steps = 1.6 cycles
         sim.set_frequency(16000000.0);

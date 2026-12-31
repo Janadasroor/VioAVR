@@ -194,15 +194,22 @@ void AvrCpu::set_watchdog_timer(WatchdogTimer* watchdog_timer) noexcept
 
 void AvrCpu::run(const u64 cycle_budget)
 {
-    const CpuState entry_state = state_.load(std::memory_order_acquire);
+    CpuState entry_state = state_.load(std::memory_order_acquire);
     if (entry_state == CpuState::paused) {
         return;
     }
 
     reset_triggered_ = false;
 
-    if (entry_state != CpuState::sleeping) {
-        state_.store(CpuState::running, std::memory_order_release);
+    while (entry_state != CpuState::sleeping) {
+        if (entry_state == CpuState::paused) {
+            return;
+        }
+        if (state_.compare_exchange_weak(
+                entry_state, CpuState::running,
+                std::memory_order_acq_rel, std::memory_order_acquire)) {
+            break;
+        }
     }
     const u64 cycle_target = cycles_ + cycle_budget;
 
@@ -249,11 +256,11 @@ void AvrCpu::run(const u64 cycle_budget)
             refresh_interrupt_pending();
             if (interrupt_pending_) {
                 if (service_interrupt_if_needed()) {
-                    if (state_ != CpuState::running) break;
+                    if (state_.load(std::memory_order_relaxed) != CpuState::running) break;
                     continue;
                 }
             }
-            if (state_ != CpuState::running) break;
+            if (state_.load(std::memory_order_relaxed) != CpuState::running) break;
         }
 
         // Handle CPU Stall (e.g. during EEPROM write or SPM)
@@ -308,7 +315,7 @@ void AvrCpu::run(const u64 cycle_budget)
             const u16 sreg_addr = bus_->device().sreg_address;
             const u16 io_base = bus_->device().io_range.begin;
             const u16 spmcsr_addr = bus_->device().spmcsr_address;
-            while (state_ == CpuState::running &&
+            while (state_.load(std::memory_order_relaxed) == CpuState::running &&
                    jit_state.cycles < cycle_target &&
                    !interrupt_pending_ &&
                    !reset_triggered_ &&
@@ -972,7 +979,11 @@ void AvrCpu::run(const u64 cycle_budget)
     }
 
     // Fallback to standard step for complex states or pending interrupts
-    while ((state_ == CpuState::running || state_ == CpuState::sleeping) && !reset_triggered_ && cycles_ < cycle_target) {
+    while (!reset_triggered_ && cycles_ < cycle_target) {
+        const CpuState st = state_.load(std::memory_order_relaxed);
+        if (st != CpuState::running && st != CpuState::sleeping) {
+            break;
+        }
         step();
     }
 }

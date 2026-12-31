@@ -1214,7 +1214,7 @@ void VioSpice::set_frequency(double hz) {
     if (std::isfinite(hz) && hz > 0.0) {
         frequency_ = hz;
         has_frequency_override_ = true;
-    } else if (hz <= 0.0) {
+    } else if (std::isfinite(hz) && hz <= 0.0) {
         has_frequency_override_ = false;
     }
 }

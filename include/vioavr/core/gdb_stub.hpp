@@ -139,6 +139,7 @@ private:
     mutable std::mutex mutex_;
     mutable std::mutex send_mutex_;
     mutable std::mutex cpu_mutex_;
+    mutable std::mutex socket_mutex_;
 };
 
 } // namespace vioavr::core

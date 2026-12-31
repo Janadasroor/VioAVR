@@ -89,7 +89,7 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
             PinLevel target_sda = PinLevel::high;
             bool do_ack = (sstatus_ & SSTATUS_AP) != 0;
             if (slave_phase_ == TwiSlavePhase::tx_data) {
-                if (slave_bits_left_ > 0) {
+                if (slave_bits_left_ >= 1U && slave_bits_left_ <= 8U) {
                     target_sda = (slave_shift_register_ >> (slave_bits_left_ - 1)) & 1 ? PinLevel::high : PinLevel::low;
                 }
             } else {

@@ -36,32 +36,38 @@ void GdbStub::stop() {
     // Wake up any blocked accept()/poll()/read() in listen_thread_ via shutdown()
     // BEFORE joining; only close() descriptors after listen_thread_ has exited
     // to avoid concurrent close-vs-read/poll races on POSIX.
-    socket_t sfd = server_fd_.load();
-    if (sfd != kInvalidSocket) {
+    {
+        std::lock_guard<std::mutex> lock(socket_mutex_);
+        socket_t sfd = server_fd_.load();
+        if (sfd != kInvalidSocket) {
 #ifndef _WIN32
-        shutdown(sfd, SHUT_RDWR);
+            shutdown(sfd, SHUT_RDWR);
 #else
-        shutdown(sfd, SD_BOTH);
+            shutdown(sfd, SD_BOTH);
 #endif
-    }
-    socket_t cfd = client_fd_.load();
-    if (cfd != kInvalidSocket) {
+        }
+        socket_t cfd = client_fd_.load();
+        if (cfd != kInvalidSocket) {
 #ifndef _WIN32
-        shutdown(cfd, SHUT_RDWR);
+            shutdown(cfd, SHUT_RDWR);
 #else
-        shutdown(cfd, SD_BOTH);
+            shutdown(cfd, SD_BOTH);
 #endif
+        }
     }
     if (listen_thread_.joinable()) {
         listen_thread_.join();
     }
-    sfd = server_fd_.exchange(kInvalidSocket);
-    if (sfd != kInvalidSocket) {
-        socket_close(sfd);
-    }
-    cfd = client_fd_.exchange(kInvalidSocket);
-    if (cfd != kInvalidSocket) {
-        socket_close(cfd);
+    {
+        std::lock_guard<std::mutex> lock(socket_mutex_);
+        socket_t sfd = server_fd_.exchange(kInvalidSocket);
+        if (sfd != kInvalidSocket) {
+            socket_close(sfd);
+        }
+        socket_t cfd = client_fd_.exchange(kInvalidSocket);
+        if (cfd != kInvalidSocket) {
+            socket_close(cfd);
+        }
     }
 }
 
@@ -126,11 +132,17 @@ void GdbStub::listen_loop() {
 #endif
             socket_t cfd = accept(cur_sfd, nullptr, nullptr);
             if (is_valid_socket(cfd)) {
-                client_fd_.store(cfd);
+                {
+                    std::lock_guard<std::mutex> lock(socket_mutex_);
+                    client_fd_.store(cfd);
+                }
                 std::cout << "GDB Client connected" << std::endl;
                 client_loop();
-                socket_t old_cfd = client_fd_.exchange(kInvalidSocket);
-                if (old_cfd != kInvalidSocket) socket_close(old_cfd);
+                {
+                    std::lock_guard<std::mutex> lock(socket_mutex_);
+                    socket_t old_cfd = client_fd_.exchange(kInvalidSocket);
+                    if (old_cfd != kInvalidSocket) socket_close(old_cfd);
+                }
             }
         }
     }
