@@ -171,8 +171,8 @@ void PinMux::set_callback(PinChangeCallback callback) noexcept
 
 void PinMux::reset() noexcept {
     pullup_suppressed_ = false;
-    for (u8 p = 0; p < ports_.size(); ++p) {
-        for (u8 b = 0; b < ports_[p].size(); ++b) {
+    for (std::size_t p = 0; p < ports_.size(); ++p) {
+        for (std::size_t b = 0; b < ports_[p].size(); ++b) {
             PinEntry& entry = ports_[p][b];
             entry.active_claims = (1U << static_cast<u8>(PinOwner::gpio));
             entry.drive_levels = 0;
@@ -180,7 +180,7 @@ void PinMux::reset() noexcept {
             entry.pullup_mask = 0;
             entry.wired_and_mask = 0;
             entry.state.voltage = 0.0;
-            reevaluate_ownership(p, b);
+            reevaluate_ownership(static_cast<u8>(p), static_cast<u8>(b));
         }
     }
 }

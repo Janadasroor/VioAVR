@@ -350,7 +350,7 @@ void Adc::update_pin_ownership() noexcept {
     if (!pin_mux_) return;
 
     const bool enabled = (adcsra_ & desc_.aden_mask);
-    for (u8 i = 0; i < desc_.adc_pin_address.size(); ++i) {
+    for (std::size_t i = 0; i < desc_.adc_pin_address.size(); ++i) {
         const u16 pin_addr = desc_.adc_pin_address[i];
         const u8 pin_bit = desc_.adc_pin_bit[i];
         if (pin_addr == 0) continue;
@@ -376,7 +376,7 @@ void Adc::select_auto_trigger_source(AutoTriggerSource source) noexcept {
     auto_trigger_source_ = source;
     if (desc_.adts_mask == 0U) return;
     const unsigned shift = std::countr_zero(static_cast<unsigned>(desc_.adts_mask));
-    for (u8 i = 0; i < desc_.auto_trigger_map.size(); ++i) {
+    for (std::size_t i = 0; i < desc_.auto_trigger_map.size(); ++i) {
         if (desc_.auto_trigger_map[i] == source) {
             adcsrb_ = static_cast<u8>((adcsrb_ & ~desc_.adts_mask) | ((static_cast<unsigned>(i) << shift) & desc_.adts_mask));
             return;

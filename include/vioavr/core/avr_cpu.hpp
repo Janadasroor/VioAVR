@@ -245,6 +245,9 @@ public:
     }
     [[nodiscard]] bool jit_enabled() const noexcept { return jit_enabled_; }
     [[nodiscard]] jit::JitDebugStats jit_debug_stats() const noexcept;
+#else
+    void enable_jit(bool) noexcept {}
+    [[nodiscard]] bool jit_enabled() const noexcept { return false; }
 #endif
 
     [[nodiscard]] static constexpr u8 classify_word_size(u16 opcode, bool is_avr8l = false) noexcept

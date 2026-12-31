@@ -221,8 +221,8 @@ void Machine::initialize_peripherals()
         port_mux_ = pm.get();
         port_mux_->set_pin_mux(pin_mux_.get());
         // Register ports for signal routing helpers
-        for (u8 i = 0; i < ports_.size(); ++i) {
-            port_mux_->register_port(ports_[i]->port_address(), i);
+        for (std::size_t i = 0; i < ports_.size(); ++i) {
+            port_mux_->register_port(ports_[i]->port_address(), static_cast<u8>(i));
         }
         bus_->attach_peripheral(*pm);
         owned_peripherals_.push_back(std::move(pm));

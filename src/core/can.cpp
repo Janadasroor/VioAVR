@@ -385,7 +385,7 @@ void CanBus::find_high_priority_mob() noexcept {
             auto& mob = mobs_[best_idx];
             u8 dlc = mob.cancdmob & 0x0FU;
             bool ext_id = (mob.cancdmob & 0x10U) != 0;
-            tx_wait_cycles_ = compute_cycles_per_bit() * compute_frame_bits(dlc, ext_id);
+            tx_wait_cycles_ = static_cast<u64>(compute_cycles_per_bit()) * static_cast<u64>(compute_frame_bits(dlc, ext_id));
         }
     } else {
         canhpmob_ = 0;

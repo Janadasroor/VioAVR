@@ -40,7 +40,7 @@ public:
         return desc_.lvl1vec_address == 0U && desc_.ctrla_address == 0x00A2U;
     }
 
-    void on_reti() noexcept {
+    void on_reti() noexcept override {
         if (is_pmic() && (status_ & 0x04U) != 0) {
             status_ &= ~0x04U;
         } else if ((status_ & 0x02U) != 0) {
