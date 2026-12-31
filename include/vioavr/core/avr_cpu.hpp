@@ -240,8 +240,9 @@ public:
     [[nodiscard]] jit::JitDebugStats jit_debug_stats() const noexcept;
 #endif
 
-    [[nodiscard]] static constexpr u8 classify_word_size(u16 opcode) noexcept
+    [[nodiscard]] static constexpr u8 classify_word_size(u16 opcode, bool is_avr8l = false) noexcept
     {
+        if (is_avr8l) return 1U;
         if ((opcode & 0xFE0EU) == 0x940CU) return 2U;
         if ((opcode & 0xFE0EU) == 0x940EU) return 2U;
         if ((opcode & 0xFE0FU) == 0x9000U) return 2U;
@@ -549,7 +550,10 @@ inline void AvrCpu::write_data_bus(const u16 address, const u8 value) noexcept
     if (bus_->device().io_range.begin != 0U) {
         auto reg_range = bus_->device().register_file_range;
         if (address >= reg_range.begin && address <= reg_range.end) {
-            gpr_[address - reg_range.begin] = value;
+            const u8 reg_idx = static_cast<u8>(address - reg_range.begin);
+            if (!bus_->device().is_avr8l || reg_idx >= 16U) {
+                gpr_[reg_idx] = value;
+            }
             return;
         }
     }
@@ -566,7 +570,7 @@ inline void AvrCpu::write_data_bus(const u16 address, const u8 value) noexcept
         advance_cycles(static_cast<u64>(ws));
     }
 
-    if (address == bus_->device().spmcsr_address) {
+    if (bus_->device().spmcsr_address != 0U && address == bus_->device().spmcsr_address) {
         if ((value & 0x01U) != 0U) {
             spm_lock_timeout_ = 4U;
         }

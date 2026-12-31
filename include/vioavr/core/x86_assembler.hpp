@@ -65,6 +65,8 @@ public:
         if (prefix != 0x40) emit8(prefix);
     }
 
+
+
     void rexw() { rex(true, false, false, false); }
     void rexrb(Reg64 rm, Reg64 reg) {
         bool r = static_cast<uint8_t>(reg) >= 8;
@@ -110,7 +112,7 @@ public:
 
     // movabs r64, imm64
     void movabs(Reg64 dst, uint64_t imm) {
-        if (static_cast<uint8_t>(dst) >= 8) rex(true, false, false, true);
+        rex(true, false, false, static_cast<uint8_t>(dst) >= 8);
         emit8(static_cast<uint8_t>(0xB8 | (static_cast<uint8_t>(dst) & 7)));
         emit64(imm);
     }
@@ -150,7 +152,7 @@ public:
 
     // mov [base+offset], r8 (8-bit store)
     void mov_membase8(Reg8 src, Reg64 base, int32_t offset) {
-        rex(false, false, false, static_cast<uint8_t>(src) >= 8 || static_cast<uint8_t>(base) >= 8);
+        rex(false, static_cast<uint8_t>(src) >= 8, false, static_cast<uint8_t>(base) >= 8);
         emit8(0x88);
         encode_membase(static_cast<uint8_t>(src) & 7, base, offset);
     }
@@ -171,22 +173,6 @@ public:
     }
 
     // --- ALU instructions (r/m, r) ---
-    void alu_rm_r(uint8_t opcode_ext, Reg64 dst, Reg64 src) {
-        // opcode 01 /r : add/sub/and/or/xor/cmp r/m64, r64
-        rex_for_op(dst, src);
-        emit8(0x01 | (opcode_ext == 0 ? 0 : 0)); // Actually different opcodes...
-        // Wait, 01 + /r for ADD, 09 + /r for OR... 
-        // No: 
-        // ADD = 01 /r (or 03 /r for the reverse)
-        // OR  = 09 /r
-        // ADC = 11 /r
-        // SBB = 19 /r
-        // AND = 21 /r
-        // SUB = 29 /r
-        // XOR = 31 /r
-        // CMP = 39 /r
-    }
-
     void add(Reg64 dst, Reg64 src) {
         rex_for_op(dst, src);
         emit8(0x01);
@@ -238,21 +224,21 @@ public:
     // --- ALU with immediate ---
     // 83 /0 ib : ADD r/m64, imm8 (sign-extended)
     void add_imm8(Reg64 dst, int8_t imm) {
-        rexw();
+        rex(true, false, false, static_cast<uint8_t>(dst) >= 8);
         emit8(0x83);
         modrm(3, 0, static_cast<uint8_t>(dst) & 7);
         emit8(static_cast<uint8_t>(imm));
     }
 
     void sub_imm8(Reg64 dst, int8_t imm) {
-        rexw();
+        rex(true, false, false, static_cast<uint8_t>(dst) >= 8);
         emit8(0x83);
         modrm(3, 5, static_cast<uint8_t>(dst) & 7);
         emit8(static_cast<uint8_t>(imm));
     }
 
     void cmp_imm8(Reg64 dst, int8_t imm) {
-        rexw();
+        rex(true, false, false, static_cast<uint8_t>(dst) >= 8);
         emit8(0x83);
         modrm(3, 7, static_cast<uint8_t>(dst) & 7);
         emit8(static_cast<uint8_t>(imm));
@@ -610,13 +596,13 @@ public:
 
     // inc/dec r64
     void inc(Reg64 dst) {
-        rexw();
+        rex(true, false, false, static_cast<uint8_t>(dst) >= 8);
         emit8(0xFF);
         modrm(3, 0, static_cast<uint8_t>(dst) & 7);
     }
 
     void dec(Reg64 dst) {
-        rexw();
+        rex(true, false, false, static_cast<uint8_t>(dst) >= 8);
         emit8(0xFF);
         modrm(3, 1, static_cast<uint8_t>(dst) & 7);
     }

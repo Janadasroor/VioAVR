@@ -258,7 +258,7 @@ void MemoryBus::tick_peripherals(u64 elapsed_cycles, u8 active_domains) noexcept
     if (__builtin_expect(lpm_special_mode_timeout_ > 0U, 0)) {
         if (elapsed_cycles >= lpm_special_mode_timeout_) {
             lpm_special_mode_timeout_ = 0U;
-            if (device_.spmcsr_address < data_.size())
+            if (device_.spmcsr_address != 0U && device_.spmcsr_address < data_.size())
                 data_[device_.spmcsr_address] &= ~(device_.sigrd_mask | device_.blbset_mask);
         } else {
             lpm_special_mode_timeout_ -= static_cast<u8>(elapsed_cycles);
@@ -268,6 +268,23 @@ void MemoryBus::tick_peripherals(u64 elapsed_cycles, u8 active_domains) noexcept
     current_active_domains_ = active_domains;
     cpu_cycles_ += elapsed_cycles;
     const u64 target = scheduler_.current_cycle() + elapsed_cycles;
+
+    auto catch_up_to = [this](u64 event_cycle) {
+        for (auto* peripheral : active_ticking_peripherals_) {
+            const u64 start = peripheral->last_update_cycle_;
+            if (start < event_cycle) {
+                peripheral->last_update_cycle_ = event_cycle;
+                const u8 domain_bit = static_cast<u8>(peripheral->clock_domain());
+                if (domain_bit == 0U || (current_active_domains_ & domain_bit) != 0U) {
+                    peripheral->tick(event_cycle - start);
+                }
+            }
+        }
+    };
+
+    if (__builtin_expect(!scheduler_.empty() && scheduler_.next_event_cycle() <= target, 0)) {
+        scheduler_.advance_to(target, catch_up_to);
+    }
 
     if (__builtin_expect(active_domains == 0xFFU, 1)) {
         for (auto* peripheral : active_ticking_peripherals_) {
@@ -293,18 +310,7 @@ void MemoryBus::tick_peripherals(u64 elapsed_cycles, u8 active_domains) noexcept
     if (__builtin_expect(scheduler_.empty() || scheduler_.next_event_cycle() > target, 1)) {
         scheduler_.set_current_cycle(target);
     } else {
-        scheduler_.advance_to(target, [this](u64 event_cycle) {
-            for (auto* peripheral : active_ticking_peripherals_) {
-                const u64 start = peripheral->last_update_cycle_;
-                if (start < event_cycle) {
-                    peripheral->last_update_cycle_ = event_cycle;
-                    const u8 domain_bit = static_cast<u8>(peripheral->clock_domain());
-                    if (domain_bit == 0U || (current_active_domains_ & domain_bit) != 0U) {
-                        peripheral->tick(event_cycle - start);
-                    }
-                }
-            }
-        });
+        scheduler_.advance_to(target, catch_up_to);
     }
 
     if (__builtin_expect(spm_busy_cycles_left_ > 0U, 0)) {
@@ -1008,7 +1014,7 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
             const u8 lb = lockbit_ & 0x3FU;
             if ((lb & 0x03U) != 0x03U) {
                 Logger::warning("MemoryBus: Deferred NVM blocked by lockbits! Lock=0x" + std::to_string(lockbit_));
-                if (device_.spmcsr_address < data_.size()) {
+                if (device_.spmcsr_address != 0U && device_.spmcsr_address < data_.size()) {
                     data_[device_.spmcsr_address] &= ~0x1FU;
                 }
                 return;
@@ -1032,7 +1038,7 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
     }
 
     // Clear SPMCSR bits (Legacy)
-    if (device_.spmcsr_address < data_.size()) {
+    if (device_.spmcsr_address != 0U && device_.spmcsr_address < data_.size()) {
         data_[device_.spmcsr_address] &= ~0x1FU;
     }
 }
