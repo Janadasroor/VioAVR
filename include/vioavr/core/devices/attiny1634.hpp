@@ -43,6 +43,7 @@ inline constexpr DeviceDescriptor attiny1634 {
     .acs = {{
         {
             .acsr_address = 0x26U,
+            .vector_index = 13U,
         }
     }},
 

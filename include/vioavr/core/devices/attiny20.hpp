@@ -42,6 +42,7 @@ inline constexpr DeviceDescriptor attiny20 {
     .acs = {{
         {
             .acsr_address = 0x14U,
+            .vector_index = 12U,
         }
     }},
 
@@ -53,6 +54,9 @@ inline constexpr DeviceDescriptor attiny20 {
             .ocrb_address = 0x15U,
             .tccra_address = 0x19U,
             .tccrb_address = 0x18U,
+            .compare_a_vector_index = 9U,
+            .compare_b_vector_index = 10U,
+            .overflow_vector_index = 11U,
             .timer_index = 0U,
         }
     }},
@@ -69,6 +73,10 @@ inline constexpr DeviceDescriptor attiny20 {
             .tccra_address = 0x24U,
             .tccrb_address = 0x23U,
             .tccrc_address = 0x22U,
+            .capture_vector_index = 5U,
+            .compare_a_vector_index = 6U,
+            .compare_b_vector_index = 7U,
+            .overflow_vector_index = 8U,
             .compare_a_enable_mask = 0x10U,
             .compare_b_enable_mask = 0x20U,
         }

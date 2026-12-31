@@ -41,6 +41,7 @@ inline constexpr DeviceDescriptor attiny44a {
     .acs = {{
         {
             .acsr_address = 0x28U,
+            .vector_index = 12U,
         }
     }},
 
@@ -54,6 +55,9 @@ inline constexpr DeviceDescriptor attiny44a {
             .timsk_address = 0x59U,
             .tccra_address = 0x50U,
             .tccrb_address = 0x53U,
+            .compare_a_vector_index = 9U,
+            .compare_b_vector_index = 10U,
+            .overflow_vector_index = 11U,
             .timer_index = 0U,
         }
     }},
@@ -70,6 +74,10 @@ inline constexpr DeviceDescriptor attiny44a {
             .tccra_address = 0x4FU,
             .tccrb_address = 0x4EU,
             .tccrc_address = 0x42U,
+            .capture_vector_index = 5U,
+            .compare_a_vector_index = 6U,
+            .compare_b_vector_index = 7U,
+            .overflow_vector_index = 8U,
         }
     }},
 

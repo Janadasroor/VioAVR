@@ -41,6 +41,7 @@ inline constexpr DeviceDescriptor attiny841 {
     .ac_count = 1U,
     .acs = {{
         {
+            .vector_index = 12U,
         }
     }},
 
@@ -79,6 +80,16 @@ inline constexpr DeviceDescriptor attiny841 {
             .overflow_vector_index = 8U,
         },
         {
+            .tcnt_address = 0xC6U,
+            .ocra_address = 0xC4U,
+            .ocrb_address = 0xC2U,
+            .icr_address = 0xC0U,
+            .tifr_address = 0x30U,
+            .timsk_address = 0x31U,
+            .tccra_address = 0xCAU,
+            .tccrb_address = 0xC9U,
+            .tccrc_address = 0xC8U,
+            .timer_index = 2U,
             .capture_vector_index = 16U,
             .compare_a_vector_index = 17U,
             .compare_b_vector_index = 18U,

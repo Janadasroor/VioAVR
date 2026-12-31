@@ -38,6 +38,7 @@ inline constexpr DeviceDescriptor attiny26 {
     .acs = {{
         {
             .acsr_address = 0x28U,
+            .vector_index = 10U,
         }
     }},
 
@@ -45,6 +46,7 @@ inline constexpr DeviceDescriptor attiny26 {
     .timers8 = {{
         {
             .tcnt_address = 0x52U,
+            .overflow_vector_index = 6U,
             .overflow_enable_mask = 0x02U,
             .timer_index = 0U,
         }

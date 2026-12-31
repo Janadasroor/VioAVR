@@ -29,12 +29,27 @@ inline constexpr DeviceDescriptor attiny9 {
     .acs = {{
         {
             .acsr_address = 0x1FU,
+            .vector_index = 7U,
         }
     }},
 
     .timer16_count = 1U,
     .timers16 = {{
         {
+            .tcnt_address = 0x28U,
+            .ocra_address = 0x26U,
+            .ocrb_address = 0x24U,
+            .icr_address = 0x22U,
+            .tifr_address = 0x2AU,
+            .timsk_address = 0x2BU,
+            .tccra_address = 0x2EU,
+            .tccrb_address = 0x2DU,
+            .tccrc_address = 0x2CU,
+            .timer_index = 0U,
+            .capture_vector_index = 3U,
+            .compare_a_vector_index = 5U,
+            .compare_b_vector_index = 6U,
+            .overflow_vector_index = 4U,
         }
     }},
 

@@ -87,7 +87,7 @@ inline constexpr DeviceDescriptor atmega325a {
     .timers8 = {{ {
             .tcnt_address = 0x46U, .ocra_address = 0x47U, .ocrb_address = 0x0U, .tifr_address = 0x35U, .timsk_address = 0x6EU, .tccra_address = 0x44U, .tccrb_address = 0x0U, .assr_address = 0x0U,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .assr_reset = 0x0U,
-            .compare_a_vector_index = 0U,
+            .compare_a_vector_index = 10U,
             .compare_b_vector_index = 0U,
             .overflow_vector_index = 11U,
             .ocra_pin_address = 0x0U, .ocra_pin_bit = 0U, .ocrb_pin_address = 0x0U, .ocrb_pin_bit = 0U,
@@ -110,7 +110,7 @@ inline constexpr DeviceDescriptor atmega325a {
         {
             .tcnt_address = 0xB2U, .ocra_address = 0xB3U, .ocrb_address = 0x0U, .tifr_address = 0x37U, .timsk_address = 0x70U, .tccra_address = 0xB0U, .tccrb_address = 0x0U, .assr_address = 0xB6U,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .assr_reset = 0x0U,
-            .compare_a_vector_index = 0U,
+            .compare_a_vector_index = 4U,
             .compare_b_vector_index = 0U,
             .overflow_vector_index = 5U,
             .ocra_pin_address = 0x0U, .ocra_pin_bit = 0U, .ocrb_pin_address = 0x0U, .ocrb_pin_bit = 0U,

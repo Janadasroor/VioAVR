@@ -279,3 +279,48 @@ TEST_CASE("Audit P1 [W5-ADC01]: ATtiny ADCL/ADCH, ATmega DIDR2, and AVR-DD WCOMP
     REQUIRE(dd32->adc8x_count == 1U);
     CHECK(dd32->adcs8x[0].wcomp_vector_index == 27U);
 }
+
+TEST_CASE("Audit P1 [W6-T8-T16-AC01]: ATmega169P/16U2 & ATtiny84/10/841 Timer8, Timer16, and AC match ATDF") {
+    const auto* m169p = DeviceCatalog::find("ATmega169P");
+    REQUIRE(m169p != nullptr);
+    REQUIRE(m169p->timer8_count >= 2U);
+    CHECK(m169p->timers8[0].compare_a_vector_index == 10U);
+    CHECK(m169p->timers8[1].compare_a_vector_index == 4U);
+
+    const auto* m16u2 = DeviceCatalog::find("ATmega16U2");
+    REQUIRE(m16u2 != nullptr);
+    REQUIRE(m16u2->timer16_count >= 1U);
+    CHECK(m16u2->timers16[0].compare_a_vector_index == 15U);
+    CHECK(m16u2->timers16[0].compare_b_vector_index == 16U);
+
+    const auto* t84 = DeviceCatalog::find("ATtiny84");
+    REQUIRE(t84 != nullptr);
+    REQUIRE(t84->timer8_count >= 1U);
+    CHECK(t84->timers8[0].compare_a_vector_index == 9U);
+    CHECK(t84->timers8[0].compare_b_vector_index == 10U);
+    CHECK(t84->timers8[0].overflow_vector_index == 11U);
+    REQUIRE(t84->timer16_count >= 1U);
+    CHECK(t84->timers16[0].capture_vector_index == 5U);
+    CHECK(t84->timers16[0].compare_a_vector_index == 6U);
+    CHECK(t84->timers16[0].compare_b_vector_index == 7U);
+    CHECK(t84->timers16[0].overflow_vector_index == 8U);
+    REQUIRE(t84->ac_count >= 1U);
+    CHECK(t84->acs[0].vector_index == 12U);
+
+    const auto* t10 = DeviceCatalog::find("ATtiny10");
+    REQUIRE(t10 != nullptr);
+    REQUIRE(t10->timer16_count == 1U);
+    CHECK(t10->timers16[0].tcnt_address == 0x28U);
+    CHECK(t10->timers16[0].tccra_address == 0x2EU);
+    CHECK(t10->timers16[0].capture_vector_index == 3U);
+    CHECK(t10->timers16[0].overflow_vector_index == 4U);
+    CHECK(t10->acs[0].vector_index == 7U);
+
+    const auto* t841 = DeviceCatalog::find("ATtiny841");
+    REQUIRE(t841 != nullptr);
+    REQUIRE(t841->timer16_count == 2U);
+    CHECK(t841->timers16[1].timer_index == 2U);
+    CHECK(t841->timers16[1].tcnt_address == 0xC6U);
+    CHECK(t841->timers16[1].tccra_address == 0xCAU);
+    CHECK(t841->timers16[1].overflow_vector_index == 19U);
+}
