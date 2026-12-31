@@ -139,6 +139,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     // 1.6 System Control Peripherals (AVR8X)
     if (device.rstctrl.rstfr_address != 0U) {
         auto p = std::make_unique<RstCtrl>(device.rstctrl);
+        p->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
@@ -555,6 +556,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     // 8. CPUINT (Modern Interrupt Controller)
     for (u8 i = 0; i < device.cpu_int_count; ++i) {
         auto cpu_int = std::make_unique<CpuInt>(device.cpu_ints[i]);
+        cpu_int->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
         if (i == 0) bus_.set_cpu_int(cpu_int.get());
         bus_.attach_peripheral(*cpu_int);
         owned_peripherals_.push_back(std::move(cpu_int));

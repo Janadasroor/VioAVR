@@ -50,6 +50,8 @@ TEST_CASE("AVR8X WDT - Early Warning Flag") {
     Wdt8x* wdt = wdts[0];
 
     bus.write_data(CPU_CCP, 0xD8);
+    bus.write_data(0x0061, 0x00); // Disable CLKCTRL prescaler -> 20MHz
+    bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(WDT_CTRLA, 0x01);
 
     // Tick just past 50% of timeout to set EWIF
@@ -79,6 +81,8 @@ TEST_CASE("AVR8X WDT - WDR Resets Timer") {
     REQUIRE(!rsts.empty());
     RstCtrl* rst = rsts[0];
 
+    bus.write_data(CPU_CCP, 0xD8);
+    bus.write_data(0x0061, 0x00); // Disable CLKCTRL prescaler -> 20MHz
     bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(WDT_CTRLA, 0x01);
 

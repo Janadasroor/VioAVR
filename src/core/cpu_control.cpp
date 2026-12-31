@@ -74,6 +74,19 @@ void CpuControl::set_reset_cause(ResetCause cause) noexcept
         case ResetCause::external: mcusr_ |= MCUSR_EXTRF; break;
         case ResetCause::brown_out: mcusr_ |= MCUSR_BORF; break;
         case ResetCause::watchdog: mcusr_ |= MCUSR_WDRF; break;
+        case ResetCause::software: break;
+    }
+}
+
+void CpuControl::preserve_and_set_reset_cause(u8 prev_mcusr, ResetCause cause) noexcept
+{
+    mcusr_ = prev_mcusr;
+    switch (cause) {
+        case ResetCause::power_on: mcusr_ = MCUSR_PORF; break;
+        case ResetCause::external: mcusr_ |= MCUSR_EXTRF; break;
+        case ResetCause::brown_out: mcusr_ |= MCUSR_BORF; break;
+        case ResetCause::watchdog: mcusr_ |= MCUSR_WDRF; break;
+        case ResetCause::software: break;
     }
 }
  

@@ -99,8 +99,17 @@ void AvrCpu::reset(ResetCause cause) noexcept
 {
     Logger::info("Resetting AVR CPU");
 
+    const u8 prev_rstfr = rst_ctrl_ ? rst_ctrl_->reset_flags() : 0U;
+    const u8 prev_mcusr = control_regs_ ? control_regs_->mcusr() : 0U;
+    const u8 prev_wdt8x_ctrla = wdt8x_ ? wdt8x_->ctrla() : 0U;
+    const u8 prev_wdt8x_winctrla = wdt8x_ ? wdt8x_->winctrla() : 0U;
+
     if (bus_ != nullptr) {
         bus_->reset();
+    }
+
+    if (cause == ResetCause::watchdog && wdt8x_ != nullptr) {
+        wdt8x_->restore_config_after_wdt_reset(prev_wdt8x_ctrla, prev_wdt8x_winctrla);
     }
 
     gpr_.fill(0U);
@@ -132,13 +141,21 @@ void AvrCpu::reset(ResetCause cause) noexcept
         u8 cause_mask = 0x01U;
         switch (cause) {
             case ResetCause::power_on:  cause_mask = 0x01U; break;
-            case ResetCause::external:  cause_mask = 0x04U; break;
             case ResetCause::brown_out: cause_mask = 0x02U; break;
+            case ResetCause::external:  cause_mask = 0x04U; break;
             case ResetCause::watchdog:  cause_mask = 0x08U; break;
+            case ResetCause::software:  cause_mask = 0x10U; break;
         }
-        rst_ctrl_->set_reset_cause(cause_mask);
+        const u8 new_flags = (cause == ResetCause::power_on)
+            ? cause_mask
+            : static_cast<u8>(prev_rstfr | cause_mask);
+        rst_ctrl_->set_reset_cause(new_flags);
     } else if (control_regs_) {
-        control_regs_->set_reset_cause(cause);
+        if (cause == ResetCause::power_on) {
+            control_regs_->set_reset_cause(cause);
+        } else {
+            control_regs_->preserve_and_set_reset_cause(prev_mcusr, cause);
+        }
     }
 
     interrupt_delay_ = 0U;
@@ -208,6 +225,12 @@ void AvrCpu::run(const u64 cycle_budget)
 #endif
 
     while (state_ == CpuState::running && cycles_ + pending_cycles < cycle_target) {
+        if (__builtin_expect(rst_ctrl_ != nullptr && rst_ctrl_->software_reset_requested(), 0)) {
+            rst_ctrl_->acknowledge_reset();
+            reset(ResetCause::software);
+            pending_cycles = 0;
+            break;
+        }
         if (__builtin_expect(reset_triggered_, 0)) {
             pending_cycles = 0;
             break;
@@ -1350,7 +1373,7 @@ void AvrCpu::resume() noexcept
 u32 AvrCpu::classic_oscillator_startup_cycles() const noexcept
 {
     if (bus_ == nullptr) return 6U;
-    const u8 low = bus_->device().fuses[0];
+    const u8 low = bus_->fuse(0);
     const u8 cksel = static_cast<u8>(low & 0x0FU);
     if (cksel <= 0x03U) {
         return 6U; // External clock / reserved / internal RC / 128kHz.
@@ -1446,21 +1469,30 @@ void AvrCpu::step()
         return;
     }
 
+    if (__builtin_expect(rst_ctrl_ != nullptr && rst_ctrl_->software_reset_requested(), 0)) {
+        rst_ctrl_->acknowledge_reset();
+        reset(ResetCause::software);
+        return;
+    }
+
     refresh_interrupt_pending();
 
     if (state_ == CpuState::sleeping) {
-        if (!interrupt_pending_) {
+        const bool can_wake = interrupt_pending_ && flag(SregFlag::interrupt);
+        if (!can_wake) {
             ++sleep_cycles_;
             advance_cycles(1U);
+            refresh_interrupt_pending();
         }
 
-        if (interrupt_pending_) {
-            // Wake up latency (4-6 cycles depending on mode)
+        if (interrupt_pending_ && flag(SregFlag::interrupt)) {
+            // Wake up latency (oscillator startup + mode overhead; ISR 4-5 cycles charged below)
             const u32 latency = get_sleep_wake_latency();
             advance_cycles(latency);
 
             state_ = CpuState::running;
             cpu_control().exit_sleep();
+            interrupt_delay_ = 0U;
 
             if (service_interrupt_if_needed()) {
                 synchronize_if_needed();
@@ -2278,11 +2310,23 @@ u8 AvrCpu::active_clock_domains_slow() const noexcept
     if (state_ == CpuState::sleeping) {
         SleepMode mode;
         if (slp_ctrl_) {
-            switch (slp_ctrl_->sleep_mode()) {
-                case 0: mode = SleepMode::idle; break;
-                case 1: mode = SleepMode::standby; break;
-                case 2: mode = SleepMode::power_down; break;
-                default: mode = SleepMode::power_down; break;
+            const u8 smode = slp_ctrl_->sleep_mode();
+            if (xmega_clk_ctrl_ != nullptr) {
+                switch (smode) {
+                    case 0: mode = SleepMode::idle; break;
+                    case 2: mode = SleepMode::power_down; break;
+                    case 3: mode = SleepMode::power_save; break;
+                    case 6: mode = SleepMode::standby; break;
+                    case 7: mode = SleepMode::extended_standby; break;
+                    default: mode = SleepMode::power_down; break;
+                }
+            } else {
+                switch (smode) {
+                    case 0: mode = SleepMode::idle; break;
+                    case 1: mode = SleepMode::standby; break;
+                    case 2: mode = SleepMode::power_down; break;
+                    default: mode = SleepMode::power_down; break;
+                }
             }
         } else {
             mode = control_regs_->current_sleep_mode();
@@ -2370,14 +2414,19 @@ bool AvrCpu::service_interrupt_if_needed()
     }
 
     const u32 old_pc = program_counter_;
-    set_flag(SregFlag::interrupt, false);
+    auto* cpu_int = bus_->cpu_int();
+    // Classic AVR clears SREG.I on ISR entry; AVR8X/XMEGA leaves SREG.I untouched
+    // and uses CPUINT/PMIC STATUS level-executing bits to mask same/lower levels.
+    if (cpu_int == nullptr) {
+        set_flag(SregFlag::interrupt, false);
+    }
     program_counter_ = interrupt_vector_word_address(request.vector_index);
     interrupt_pending_ = false;
     state_ = CpuState::running;
     ++interrupt_depth_;
 
     // Handle CPUINT Status
-    if (auto* cpu_int = bus_->cpu_int()) {
+    if (cpu_int != nullptr) {
         if (cpu_int->is_lvl1_vector(request.vector_index)) {
             cpu_int->set_executing_lvl1(true);
         } else {
@@ -2430,19 +2479,22 @@ bool AvrCpu::service_interrupt_if_needed()
 
 u32 AvrCpu::interrupt_vector_word_address(u8 vector_index) const noexcept
 {
-    u8 vec_size = bus_->device().interrupt_vector_size;
+    const u8 vec_size = bus_->device().interrupt_vector_size;
     u32 base_addr = 0;
 
     if (auto* cpu_int = bus_->cpu_int()) {
-        if (cpu_int->compact_vector_table()) {
-            vec_size = 2;
-        }
         if (cpu_int->ivsel()) {
-            // On AVR8X, IVSEL typically moves vectors to the start of the boot section.
-            // We use the boot_start_address from the device descriptor if available.
+            // On AVR8X, IVSEL moves vectors to the start of the boot section.
             base_addr = bus_->device().boot_start_address;
         } else if (bus_->reset_word_address() != 0U) {
             base_addr = bus_->reset_word_address();
+        }
+        if (cpu_int->compact_vector_table() && !cpu_int->is_pmic() && vector_index != 0U) {
+            // AVR8X Compact Vector Table: vector 1 = NMI, vector 2 = LVL1, vector 3 = LVL0.
+            const u8 cvt_index = (vector_index == 1U)
+                ? 1U
+                : (cpu_int->is_lvl1_vector(vector_index) ? 2U : 3U);
+            return base_addr + static_cast<u32>(cvt_index) * (vec_size / 2U);
         }
     } else if (bus_->device().mcucr_address != 0U &&
                (control_regs_->mcucr() & 0x02U) != 0U) {
@@ -2450,7 +2502,7 @@ u32 AvrCpu::interrupt_vector_word_address(u8 vector_index) const noexcept
     }
 
     // interrupt_vector_size is in bytes, convert to words
-    return base_addr + static_cast<u32>(vector_index * (vec_size / 2U));
+    return base_addr + static_cast<u32>(vector_index) * (vec_size / 2U);
 }
 
 void AvrCpu::update_add_flags(const u8 lhs, const u8 rhs, const u8 result, const bool carry_in) noexcept
@@ -2613,11 +2665,11 @@ void AvrCpu::execute_store_indirect(const u16 address,
     }
 
     write_data_bus(address, gpr_[source]);
-    advance_cycles(2U);
     if (post_increment) {
         write_register_pair(pointer_low_register, static_cast<u16>(address + 1U));
     }
     ++program_counter_;
+    advance_cycles(2U);
 }
 
 void AvrCpu::execute_nop(const DecodedInstruction& instruction)
@@ -3745,7 +3797,9 @@ void AvrCpu::execute_sts(const DecodedInstruction& instruction)
 {
     // STS is 2 words. execute_store_indirect increments PC by 1.
     execute_store_indirect(instruction.words[1], decode_destination_register(instruction.opcode), false, 0U);
-    program_counter_ = instruction.word_address + 2U;
+    if (!reset_triggered_) {
+        program_counter_ = instruction.word_address + 2U;
+    }
 }
 
 void AvrCpu::execute_rcall(const DecodedInstruction& instruction)
@@ -3845,7 +3899,9 @@ void AvrCpu::execute_reti(const DecodedInstruction& instruction)
 {
     (void)instruction;
     program_counter_ = pop_pc();
-    set_flag(SregFlag::interrupt, true);
+    if (bus_ == nullptr || bus_->cpu_int() == nullptr) {
+        set_flag(SregFlag::interrupt, true);
+    }
     if (interrupt_depth_ != 0U) {
         --interrupt_depth_;
     }

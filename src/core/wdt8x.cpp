@@ -26,6 +26,18 @@ void Wdt8x::reset() noexcept {
     status_ = 0x00U;
     enabled_ = false;
     elapsed_cycles_ = 0;
+    update_interrupt_pending();
+}
+
+void Wdt8x::restore_config_after_wdt_reset(u8 ctrla, u8 winctrla) noexcept {
+    ctrla_ = ctrla;
+    winctrla_ = winctrla;
+    elapsed_cycles_ = 0;
+    update_timeout();
+}
+
+void Wdt8x::update_interrupt_pending() noexcept {
+    set_interrupt_pending((intctrl_ & INTCTRL_EWIE) != 0U && (status_ & STATUS_EWIF) != 0U);
 }
 
 void Wdt8x::tick(u64 elapsed_cycles) noexcept {
@@ -38,6 +50,7 @@ void Wdt8x::tick(u64 elapsed_cycles) noexcept {
     // Simplification: EW occurs at 50% of the timeout for now.
     if (prev_elapsed < (timeout_cycles_ / 2) && elapsed_cycles_ >= (timeout_cycles_ / 2)) {
         status_ |= STATUS_EWIF;
+        update_interrupt_pending();
     }
 
     if (elapsed_cycles_ >= timeout_cycles_) {
@@ -58,23 +71,29 @@ u8 Wdt8x::read(u16 address) noexcept {
 
 void Wdt8x::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
-        if (cpu_.cpu_control().is_ccp_unlocked()) {
+        if ((status_ & STATUS_LOCK) == 0U && cpu_.cpu_control().is_ccp_unlocked()) {
             ctrla_ = value;
             update_timeout();
         }
     }
     else if (address == desc_.winctrla_address) {
-        if (cpu_.cpu_control().is_ccp_unlocked()) {
+        if ((status_ & STATUS_LOCK) == 0U && cpu_.cpu_control().is_ccp_unlocked()) {
             winctrla_ = value;
             update_timeout();
         }
     }
     else if (address == desc_.intctrl_address) {
         intctrl_ = value;
+        update_interrupt_pending();
     }
     else if (address == desc_.status_address) {
         // Clear EWIF by writing 1
         if (value & STATUS_EWIF) status_ &= ~STATUS_EWIF;
+        // LOCK bit (bit 7) is CCP-protected, write-1-only (cleared only by reset)
+        if ((value & STATUS_LOCK) != 0U && cpu_.cpu_control().is_ccp_unlocked()) {
+            status_ |= STATUS_LOCK;
+        }
+        update_interrupt_pending();
     }
 }
 
@@ -102,8 +121,8 @@ void Wdt8x::reset_timer() noexcept {
             return;
         }
         enabled_ = true;
-        u32 freq = cpu_.cpu_control().cpu_frequency_hz();
-        timeout_cycles_ = static_cast<u64>(freq) * (1ULL << (period - 1U)) / 125ULL;
+        const u64 freq = cpu_.cycles_per_second();
+        timeout_cycles_ = freq * (1ULL << (period - 1U)) / 125ULL;
     }
     elapsed_cycles_ = 0;
 }
@@ -144,12 +163,12 @@ void Wdt8x::update_timeout() noexcept {
     // Base frequency is approx 32kHz WDTOSC.
     // period bits: 0=OFF, 1=8ms, 2=16ms, 3=32ms, 4=64ms, ... 11=8s
     // Scale CPU cycles with actual frequency: 8ms = cpu_freq_hz / 125 cycles.
-    u32 freq = cpu_.cpu_control().cpu_frequency_hz();
-    timeout_cycles_ = static_cast<u64>(freq) * (1ULL << (period - 1U)) / 125ULL;
+    const u64 freq = cpu_.cycles_per_second();
+    timeout_cycles_ = freq * (1ULL << (period - 1U)) / 125ULL;
     
     if (window != 0U && window <= 11U) {
         // Window cycles are same mapping but for the CLOSED period.
-        window_cycles_ = static_cast<u64>(freq) * (1ULL << (window - 1U)) / 125ULL;
+        window_cycles_ = freq * (1ULL << (window - 1U)) / 125ULL;
     } else {
         window_cycles_ = 0;
     }

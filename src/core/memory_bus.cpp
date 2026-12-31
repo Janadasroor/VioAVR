@@ -385,6 +385,16 @@ bool MemoryBus::pending_interrupt_request(InterruptRequest& request, const u8 ac
 
         InterruptRequest candidate {};
         if (peripheral->pending_interrupt_request(candidate)) {
+            if (cpu_int_ != nullptr && !cpu_int_->is_pmic()) {
+                // AVR8X CPUINT level masking: LVL1EX blocks all maskable interrupts;
+                // LVL0EX blocks all Level 0 interrupts while allowing Level 1 preemption.
+                if (cpu_int_->is_executing_lvl1()) {
+                    continue;
+                }
+                if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
+                    continue;
+                }
+            }
             bool replace = false;
             if (!found) {
                 replace = true;
@@ -401,11 +411,18 @@ bool MemoryBus::pending_interrupt_request(InterruptRequest& request, const u8 ac
                     // Same level (either both Level 1 or both Level 0)
                     u8 base = cpu_int_->highest_priority_vector();
                     u32 n = static_cast<u32>(device_.interrupt_vector_count);
-                    
-                    if (n > 0) {
-                        const u32 b = static_cast<u32>(base) % n;
-                        u32 p_candidate = (static_cast<u32>(candidate.vector_index) + n - b) % n;
-                        u32 p_best = (static_cast<u32>(best_request.vector_index) + n - b) % n;
+
+                    if (n > 1U) {
+                        const u32 num_vecs = n - 1U; // interrupt vectors are 1..(n-1), vector 0 is RESET
+                        u32 b = static_cast<u32>(base);
+                        if (b == 0U || b >= n) {
+                            b = 1U;
+                        }
+                        const u32 b_idx = b - 1U;
+                        const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                        const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                        const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                        const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
 
                         if (p_candidate < p_best) {
                             replace = true;
@@ -476,6 +493,14 @@ bool MemoryBus::consume_interrupt_request(InterruptRequest& request, const u8 ac
 
         InterruptRequest candidate {};
         if (peripheral->pending_interrupt_request(candidate)) {
+            if (cpu_int_ != nullptr && !cpu_int_->is_pmic()) {
+                if (cpu_int_->is_executing_lvl1()) {
+                    continue;
+                }
+                if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
+                    continue;
+                }
+            }
             bool replace = false;
             if (!found) {
                 replace = true;
@@ -491,10 +516,17 @@ bool MemoryBus::consume_interrupt_request(InterruptRequest& request, const u8 ac
                     u8 base = cpu_int_->highest_priority_vector();
                     u32 n = static_cast<u32>(device_.interrupt_vector_count);
 
-                    if (n > 0) {
-                        const u32 b = static_cast<u32>(base) % n;
-                        u32 p_candidate = (static_cast<u32>(candidate.vector_index) + n - b) % n;
-                        u32 p_best = (static_cast<u32>(best_request.vector_index) + n - b) % n;
+                    if (n > 1U) {
+                        const u32 num_vecs = n - 1U;
+                        u32 b = static_cast<u32>(base);
+                        if (b == 0U || b >= n) {
+                            b = 1U;
+                        }
+                        const u32 b_idx = b - 1U;
+                        const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                        const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                        const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                        const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
 
                         if (p_candidate < p_best) {
                             replace = true;
@@ -725,6 +757,7 @@ void MemoryBus::on_reti() noexcept {
     for (auto* peripheral : peripherals_) {
         peripheral->on_reti();
     }
+    interrupts_dirty_ = true;
 }
 
 bool MemoryBus::twi_broadcast(u8 address) noexcept {

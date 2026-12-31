@@ -6,6 +6,7 @@
 using namespace vioavr::core;
 using namespace vioavr::core::devices;
 
+static constexpr u16 CPU_CCP  = 0x0034;
 static constexpr u16 CTRLA    = 0x0110;
 static constexpr u16 STATUS   = 0x0111;
 static constexpr u16 LVL0PRI  = 0x0112;
@@ -29,6 +30,7 @@ TEST_CASE("CPUINT — Register round-trips") {
     auto& bus = machine.bus();
     machine.reset();
 
+    bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x61);
     CHECK(bus.read_data(CTRLA) == 0x61);
 
@@ -45,6 +47,7 @@ TEST_CASE("CPUINT — CTRLA mask (only bits 0,5,6 writable)") {
     auto& bus = machine.bus();
     machine.reset();
 
+    bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0xFF);
     CHECK(bus.read_data(CTRLA) == 0x61);
 }
@@ -117,6 +120,7 @@ TEST_CASE("CPUINT — Round-robin cycles through vectors") {
 
     CpuInt* cpuint = machine.peripherals_of_type<CpuInt>()[0];
 
+    bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x01);
     CHECK(cpuint->round_robin_enabled() == true);
 
@@ -166,9 +170,11 @@ TEST_CASE("CPUINT — compact_vector_table and ivsel flags") {
     CHECK(cpuint->compact_vector_table() == false);
     CHECK(cpuint->ivsel() == false);
 
+    bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x20);
     CHECK(cpuint->compact_vector_table() == true);
 
+    bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x40);
     CHECK(cpuint->ivsel() == true);
 }

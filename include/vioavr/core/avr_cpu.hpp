@@ -507,6 +507,11 @@ inline void AvrCpu::advance_cycles(const u64 delta_cycles, const u8 domains)
     if (sync_engine_ != nullptr) {
         sync_engine_->on_cycles_advanced(cycles_, delta_cycles);
     }
+    if (__builtin_expect(rst_ctrl_ != nullptr && rst_ctrl_->software_reset_requested(), 0)) {
+        rst_ctrl_->acknowledge_reset();
+        reset(ResetCause::software);
+        return;
+    }
     refresh_interrupt_pending();
 }
 
