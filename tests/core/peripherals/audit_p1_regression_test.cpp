@@ -358,3 +358,30 @@ TEST_CASE("Audit P1 [W7-CCL-EVSYS-NVM-USI01]: CCL, EVSYS SWEVENTA, NVMCTRL, and 
     CHECK(t84->usis[0].start_vector_index == 15U);
     CHECK(t84->usis[0].overflow_vector_index == 16U);
 }
+
+TEST_CASE("Audit P1 [W8-PORT8X-LCD01]: tinyAVR-0/1 PORT8X PIN0CTRL & vectors and ATmega169/329/649 LCD match ATDF") {
+    const auto* t1614 = DeviceCatalog::find("ATtiny1614");
+    REQUIRE(t1614 != nullptr);
+    REQUIRE(t1614->port_count >= 2U);
+    CHECK(t1614->ports[0].pin_ctrl_base == 0x410U);
+    CHECK(t1614->ports[0].vector_index == 3U);
+    CHECK(t1614->ports[1].pin_ctrl_base == 0x430U);
+    CHECK(t1614->ports[1].vector_index == 4U);
+
+    const auto* t412 = DeviceCatalog::find("ATtiny412");
+    REQUIRE(t412 != nullptr);
+    REQUIRE(t412->port_count >= 1U);
+    CHECK(t412->ports[0].pin_ctrl_base == 0x410U);
+    CHECK(t412->ports[0].vector_index == 3U);
+
+    const auto* m169p = DeviceCatalog::find("ATmega169P");
+    REQUIRE(m169p != nullptr);
+    REQUIRE(m169p->lcd_count == 1U);
+    CHECK(m169p->lcds[0].lcdcra_address == 0xE4U);
+    CHECK(m169p->lcds[0].vector_index == 22U);
+
+    const auto* m3290 = DeviceCatalog::find("ATmega3290");
+    REQUIRE(m3290 != nullptr);
+    REQUIRE(m3290->lcd_count == 1U);
+    CHECK(m3290->lcds[0].vector_index == 22U);
+}

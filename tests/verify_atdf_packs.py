@@ -99,6 +99,12 @@ def extract_single_struct_top(text: str, field_name: str) -> dict[str, int]:
     return fields
 
 
+
+def get_scalar(text: str, field: str) -> int | None:
+    m = re.search(rf"^\s*\.{field}\s*=\s*(0x[0-9A-Fa-f]+U?|\d+U?)", text, re.MULTILINE)
+    return parse_int(m.group(1)) if m else None
+
+
 def get_count(text: str, count_field: str) -> int:
     m = re.search(rf"\.{count_field}\s*=\s*(\d+)U?", text)
     return int(m.group(1)) if m else 0
@@ -714,6 +720,80 @@ def verify_packs(repo_root: Path) -> tuple[int, dict[str, list[str]]]:
             av = find_intr(interrupts, "NVMCTRL", ["EE", "EEREADY"])
             if av is not None and hd.get("vector_index", 0) != av:
                 findings["NVM_VEC"].append(f"{dev_name}: hdr={hd.get('vector_index', 0)} atdf={av}")
+
+
+        # ── 9. Memory, CPU regs, BOD, ZCD, PORT8X, LCD ──────────────────────
+        root_el = ET.parse(atdf).getroot()
+        dev_el = root_el.find(".//device")
+        assert dev_el is not None
+        segs: dict[tuple[str, str], tuple[int | None, int | None]] = {}
+        for asp in dev_el.findall(".//address-spaces/address-space"):
+            for seg in asp.findall("memory-segment"):
+                segs[(asp.attrib["id"], seg.attrib["name"])] = (
+                    parse_int(seg.attrib.get("start")),
+                    parse_int(seg.attrib.get("size")),
+                )
+        flash_seg = segs.get(("prog", "FLASH")) or segs.get(("prog", "PROGMEM"))
+        if flash_seg and flash_seg[1]:
+            if get_scalar(txt, "flash_words") != flash_seg[1] // 2:
+                findings["FLASH_WORDS"].append(f"{dev_name}: hdr={get_scalar(txt, 'flash_words')} atdf={flash_seg[1] // 2}")
+        sram_seg = segs.get(("data", "IRAM")) or segs.get(("data", "INTERNAL_SRAM")) or segs.get(("data", "SRAM"))
+        if sram_seg and sram_seg[1]:
+            if get_scalar(txt, "sram_bytes") != sram_seg[1]:
+                findings["SRAM_BYTES"].append(f"{dev_name}: hdr={get_scalar(txt, 'sram_bytes')} atdf={sram_seg[1]}")
+            hs = get_scalar(txt, "sram_start")
+            if hs is not None and hs != sram_seg[0]:
+                findings["SRAM_START"].append(f"{dev_name}: hdr=0x{hs:X} atdf=0x{sram_seg[0]:X}")
+        ee_seg = segs.get(("eeprom", "EEPROM")) or segs.get(("data", "EEPROM"))
+        if ee_seg and ee_seg[1]:
+            if get_scalar(txt, "eeprom_bytes") != ee_seg[1]:
+                findings["EEPROM_BYTES"].append(f"{dev_name}: hdr={get_scalar(txt, 'eeprom_bytes')} atdf={ee_seg[1]}")
+        max_ivec = max((i["index"] for i in interrupts), default=0) + 1
+        hic = get_scalar(txt, "interrupt_vector_count")
+        if hic is not None and hic < max_ivec:
+            findings["IVEC_COUNT"].append(f"{dev_name}: hdr={hic} needed={max_ivec}")
+
+        cpu_regs = periphs.get("CPU", [{}])[0].get("regs", {})
+        for fn, rn in [("spl_address", "SPL"), ("sph_address", "SPH"), ("sreg_address", "SREG"), ("rampz_address", "RAMPZ"), ("eind_address", "EIND")]:
+            if rn in cpu_regs:
+                default = {"spl_address": 0x5D, "sph_address": 0x5E, "sreg_address": 0x5F}.get(fn, 0)
+                hv = get_scalar(txt, fn)
+                actual = hv if hv is not None else default
+                if actual != cpu_regs[rn] + io_bias:
+                    findings["CPU_REG"].append(f"{dev_name} {fn}: hdr=0x{actual:X} atdf=0x{cpu_regs[rn] + io_bias:X}")
+
+        if "BOD" in periphs:
+            hd = extract_single_struct_top(txt, "bod")
+            av = find_intr(interrupts, "BOD", ["VLM"])
+            if av is not None and hd.get("vlm_vector_index", 0) != av:
+                findings["BOD_VEC"].append(f"{dev_name}: hdr={hd.get('vlm_vector_index', 0)} atdf={av}")
+
+        atdf_zcds = periphs.get("ZCD", [])
+        if len(atdf_zcds) != get_count(txt, "zcd_count"):
+            findings["ZCD_COUNT"].append(f"{dev_name}: hdr={get_count(txt, 'zcd_count')} atdf={len(atdf_zcds)}")
+        elif atdf_zcds:
+            for z, hd in zip(atdf_zcds, extract_struct_blocks(txt, "zcds")):
+                av = find_intr(interrupts, z["instance"], ["ZCD"])
+                if av is not None and hd.get("vector_index", 0) != av:
+                    findings["ZCD_VEC"].append(f"{dev_name} {z['instance']}: hdr={hd.get('vector_index', 0)} atdf={av}")
+
+        atdf_ports8x = {pt["instance"]: pt["regs"] for pt in periphs.get("PORT", []) if "DIR" in pt["regs"]}
+        if atdf_ports8x:
+            for pm in re.finditer(r'\{\s*"(PORT[A-Z])"\s*,([^}]+)\}', txt):
+                pname = pm.group(1)
+                if pname not in atdf_ports8x:
+                    continue
+                regs = atdf_ports8x[pname]
+                vals = [parse_int(x) for x in pm.group(2).split(",") if x.strip()]
+                if len(vals) >= 10 and "PIN0CTRL" in regs and vals[9] != regs["PIN0CTRL"]:
+                    findings["PORT8X_PINCTRL"].append(f"{dev_name} {pname}: hdr=0x{vals[9] or 0:X} atdf=0x{regs['PIN0CTRL']:X}")
+                av = find_intr(interrupts, pname, ["PORT"])
+                if av is not None and len(vals) >= 13 and vals[12] != av:
+                    findings["PORT8X_VEC"].append(f"{dev_name} {pname}: hdr={vals[12]} atdf={av}")
+
+        atdf_lcds = periphs.get("LCD", [])
+        if len(atdf_lcds) != get_count(txt, "lcd_count"):
+            findings["LCD_COUNT"].append(f"{dev_name}: hdr={get_count(txt, 'lcd_count')} atdf={len(atdf_lcds)}")
 
     return len(atdf_files), findings
 

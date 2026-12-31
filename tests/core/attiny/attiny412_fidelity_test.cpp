@@ -397,8 +397,9 @@ TEST_CASE("tinyAVR 0/1-series header fixes: CPU.SPH, PORTMUX CTRLB, and TCA0 WO 
     CHECK(attiny1616.portmux.tca_wo_pin_bit[4] == 4U);
     CHECK(attiny1616.portmux.tca_wo_pin_bit[5] == 5U);
 
-    // Confirm vector_index (0xFFU = unset) was preserved on PORTA/B
-    CHECK(attiny406.ports[1].vector_index == 255U);
+    // ATDF-verified PORTB_PORT vector (4) and PIN0CTRL base (0x430) on ATtiny406
+    CHECK(attiny406.ports[1].vector_index == 4U);
+    CHECK(attiny406.ports[1].pin_ctrl_base == 0x430U);
 }
 
 TEST_CASE("classic ATtiny header fixes: vectors, AVR8L ports, ACSRA, UART1, and Timer0/1") {
