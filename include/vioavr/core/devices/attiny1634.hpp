@@ -105,6 +105,37 @@ inline constexpr DeviceDescriptor attiny1634 {
         }
     }},
 
+    .pcint_count = 3U,
+    .pcints = {{
+        {
+            .pcicr_address = 0x5CU,
+            .pcifr_address = 0x5BU,
+            .pcmsk_address = 0x47U,
+            .pcicr_enable_mask = 0x8U,
+            .pcifr_flag_mask = 0x8U,
+            .vector_index = 2U,
+            .port_pin_address = 0x2FU,
+        },
+        {
+            .pcicr_address = 0x5CU,
+            .pcifr_address = 0x5BU,
+            .pcmsk_address = 0x48U,
+            .pcicr_enable_mask = 0x10U,
+            .pcifr_flag_mask = 0x10U,
+            .vector_index = 3U,
+            .port_pin_address = 0x2BU,
+        },
+        {
+            .pcicr_address = 0x5CU,
+            .pcifr_address = 0x5BU,
+            .pcmsk_address = 0x49U,
+            .pcicr_enable_mask = 0x20U,
+            .pcifr_flag_mask = 0x20U,
+            .vector_index = 4U,
+            .port_pin_address = 0x27U,
+        }
+    }},
+
     .twi_count = 1U,
     .twis = {{
         {

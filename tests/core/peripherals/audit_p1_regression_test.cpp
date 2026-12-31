@@ -1,6 +1,7 @@
 #include "doctest.h"
 #include "vioavr/core/device_catalog.hpp"
 #include "vioavr/core/ext_interrupt.hpp"
+#include "vioavr/core/gpio_port.hpp"
 #include "vioavr/core/memory_bus.hpp"
 #include "vioavr/core/pin_change_interrupt.hpp"
 #include "vioavr/core/pin_mux.hpp"
@@ -114,4 +115,77 @@ TEST_CASE("Audit P1 [W3-PCINT01]: ATmega169P/ATmega162/ATmega329 PCINTs map EIMS
     CHECK(m329->pcints[0].pcifr_address == 0x3CU);
     CHECK(m329->pcints[0].pcicr_enable_mask == 0x10U);
     CHECK(m329->pcints[1].pcicr_enable_mask == 0x20U);
+}
+
+TEST_CASE("Audit P1 [W4-PCINT01]: ATtiny13/84/2313/88/10/1634 have ATDF-verified PCINT descriptors") {
+    const auto* t13 = DeviceCatalog::find("ATtiny13");
+    REQUIRE(t13 != nullptr);
+    REQUIRE(t13->pcint_count == 1U);
+    CHECK(t13->pcints[0].pcicr_address == 0x5BU);
+    CHECK(t13->pcints[0].pcifr_address == 0x5AU);
+    CHECK(t13->pcints[0].pcmsk_address == 0x35U);
+    CHECK(t13->pcints[0].pcicr_enable_mask == 0x20U);
+    CHECK(t13->pcints[0].vector_index == 2U);
+
+    const auto* t84 = DeviceCatalog::find("ATtiny84");
+    REQUIRE(t84 != nullptr);
+    REQUIRE(t84->pcint_count == 2U);
+    CHECK(t84->pcints[0].pcicr_address == 0x5BU);
+    CHECK(t84->pcints[0].pcmsk_address == 0x32U);
+    CHECK(t84->pcints[0].pcicr_enable_mask == 0x10U);
+    CHECK(t84->pcints[0].vector_index == 2U);
+    CHECK(t84->pcints[1].pcmsk_address == 0x40U);
+    CHECK(t84->pcints[1].pcicr_enable_mask == 0x20U);
+    CHECK(t84->pcints[1].vector_index == 3U);
+
+    const auto* t88 = DeviceCatalog::find("ATtiny88");
+    REQUIRE(t88 != nullptr);
+    REQUIRE(t88->pcint_count == 4U);
+    CHECK(t88->pcints[0].pcicr_address == 0x68U);
+    CHECK(t88->pcints[0].pcifr_address == 0x3BU);
+    CHECK(t88->pcints[3].pcmsk_address == 0x6AU);
+    CHECK(t88->pcints[3].vector_index == 6U);
+
+    const auto* t10 = DeviceCatalog::find("ATtiny10");
+    REQUIRE(t10 != nullptr);
+    REQUIRE(t10->pcint_count == 1U);
+    CHECK(t10->pcints[0].pcicr_address == 0x12U);
+    CHECK(t10->pcints[0].pcifr_address == 0x11U);
+    CHECK(t10->pcints[0].pcmsk_address == 0x10U);
+    CHECK(t10->pcints[0].vector_index == 2U);
+
+    const auto* t1634 = DeviceCatalog::find("ATtiny1634");
+    REQUIRE(t1634 != nullptr);
+    REQUIRE(t1634->pcint_count == 3U);
+    CHECK(t1634->pcints[0].pcicr_address == 0x5CU);
+    CHECK(t1634->pcints[0].pcifr_address == 0x5BU);
+    CHECK(t1634->pcints[2].pcmsk_address == 0x49U);
+    CHECK(t1634->pcints[2].vector_index == 4U);
+}
+
+TEST_CASE("Audit P1 [W4-PCINT02]: ATtiny84 PCINT0 fires via GIMSK(0x5B, bit 4) and PCMSK0(0x32)") {
+    const auto* dev = DeviceCatalog::find("ATtiny84");
+    REQUIRE(dev != nullptr);
+    REQUIRE(dev->pcint_count >= 1U);
+    REQUIRE(dev->port_count >= 1U);
+    const auto& d = dev->pcints[0];
+
+    MemoryBus bus{*dev};
+    PinMux mux{8};
+    GpioPort porta{dev->ports[0], mux};
+    PinChangeInterrupt pcint{"PCINT0", d, porta};
+    pcint.set_memory_bus(&bus);
+    bus.attach_peripheral(porta);
+    bus.attach_peripheral(pcint);
+    porta.reset();
+    pcint.reset();
+
+    pcint.write(d.pcmsk_address, 0x01U); // Enable PCINT0 (PA0)
+    pcint.write(d.pcicr_address, 0x10U); // GIMSK.PCIE0 (bit 4)
+    pcint.notify_pin_change(0x01U);
+
+    CHECK((pcint.read(d.pcifr_address) & 0x10U) == 0x10U);
+    InterruptRequest req{};
+    REQUIRE(pcint.consume_interrupt_request(req));
+    CHECK(req.vector_index == 2U);
 }

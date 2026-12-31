@@ -89,6 +89,19 @@ inline constexpr DeviceDescriptor attiny2313 {
         }
     }},
 
+    .pcint_count = 1U,
+    .pcints = {{
+        {
+            .pcicr_address = 0x5BU,
+            .pcifr_address = 0x5AU,
+            .pcmsk_address = 0x40U,
+            .pcicr_enable_mask = 0x20U,
+            .pcifr_flag_mask = 0x20U,
+            .vector_index = 11U,
+            .port_pin_address = 0x36U,
+        }
+    }},
+
     .usi_count = 1U,
     .usis = {{
         {

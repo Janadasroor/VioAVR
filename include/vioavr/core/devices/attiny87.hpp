@@ -72,6 +72,28 @@ inline constexpr DeviceDescriptor attiny87 {
         }
     }},
 
+    .pcint_count = 2U,
+    .pcints = {{
+        {
+            .pcicr_address = 0x68U,
+            .pcifr_address = 0x3BU,
+            .pcmsk_address = 0x6BU,
+            .pcicr_enable_mask = 0x1U,
+            .pcifr_flag_mask = 0x1U,
+            .vector_index = 3U,
+            .port_pin_address = 0x20U,
+        },
+        {
+            .pcicr_address = 0x68U,
+            .pcifr_address = 0x3BU,
+            .pcmsk_address = 0x6CU,
+            .pcicr_enable_mask = 0x2U,
+            .pcifr_flag_mask = 0x2U,
+            .vector_index = 4U,
+            .port_pin_address = 0x23U,
+        }
+    }},
+
     .spi_count = 1U,
     .spis = {{
         {
