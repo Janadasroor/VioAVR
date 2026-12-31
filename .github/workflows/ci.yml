@@ -79,6 +79,9 @@ jobs:
       - name: Test
         run: ctest --preset ci-release
 
+      - name: Reliability Gate (fast guardrails)
+        run: bash scripts/quality_gate.sh --fast
+
       - name: Verify SDK install & find_package(VioAVR)
         if: matrix.compiler == 'gcc'
         run: |
@@ -231,7 +234,7 @@ jobs:
           Write-Host "Smoke test passed: $exe ($($out.Count) lines)"
 
   sanitizers:
-    name: ASan + UBSan (Linux)
+    name: ASan + UBSan + LSan (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -268,6 +271,52 @@ jobs:
 
       - name: Test
         env:
-          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+          ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
         run: ctest --preset ci-asan --timeout 360 --label-exclude slow
+
+  tsan:
+    name: TSan (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Microchip DFP packs
+        uses: actions/cache@v4
+        with:
+          path: avr-pack/
+          key: dfp-linux-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-tsan-${{ github.sha }}
+          restore-keys: ccache-tsan-
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ninja-build ccache \
+            gcc-avr avr-libc binutils-avr \
+            python3
+
+      - name: Configure
+        run: cmake --preset tsan -DVIOAVR_ALLOW_ANY_GENERATOR=ON
+
+      - name: Build concurrency & stress targets
+        run: |
+          ccache -z
+          cmake --build --preset tsan --target \
+            vioavr_gdb_stub_test \
+            vioavr_bridge_shm_test \
+            vioavr_cross_peripheral_cosim_stress_test
+          ccache -s
+
+      - name: Test (TSan)
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          setarch x86_64 -R ctest --preset tsan --timeout 360 \
+            -R '^(vioavr_gdb_stub_test|vioavr_bridge_shm_test|vioavr_cross_peripheral_cosim_stress_test)$'

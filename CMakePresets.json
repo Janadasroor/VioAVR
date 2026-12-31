@@ -57,6 +57,49 @@
                 "VIOAVR_ALLOW_ANY_GENERATOR": "ON",
                 "VIOAVR_BUILD_COSIM": "OFF"
             }
+        },
+        {
+            "name": "default",
+            "displayName": "Default Release (Ninja, ccache, tests)",
+            "description": "Default local Release build with Ninja and full CTest suite",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Release",
+                "VIOAVR_BUILD_TESTS": "ON"
+            }
+        },
+        {
+            "name": "asan-ubsan",
+            "displayName": "ASan + UBSan + LSan (Ninja, Debug)",
+            "description": "Debug build with AddressSanitizer, UndefinedBehaviorSanitizer, and LeakSanitizer",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-asan",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "VIOAVR_BUILD_TESTS": "ON",
+                "VIOAVR_ENABLE_SANITIZERS": "ON",
+                "VIOAVR_USE_NATIVE_ARCH": "OFF",
+                "VIOAVR_BUILD_COSIM": "OFF"
+            }
+        },
+        {
+            "name": "tsan",
+            "displayName": "TSan (Ninja, Debug)",
+            "description": "Debug build with ThreadSanitizer (run tests under setarch x86_64 -R on Linux)",
+            "generator": "Ninja",
+            "binaryDir": "${sourceDir}/build-tsan",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "VIOAVR_BUILD_TESTS": "ON",
+                "VIOAVR_ENABLE_SANITIZERS": "OFF",
+                "VIOAVR_USE_NATIVE_ARCH": "OFF",
+                "VIOAVR_BUILD_COSIM": "OFF",
+                "CMAKE_C_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
+                "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
+                "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread",
+                "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=thread"
+            }
         }
     ],
     "buildPresets": [
@@ -79,6 +122,21 @@
             "name": "ci-asan",
             "configurePreset": "ci-asan",
             "description": "Build all targets (CI ASan/UBSan)"
+        },
+        {
+            "name": "default",
+            "configurePreset": "default",
+            "description": "Build all targets (Default Release)"
+        },
+        {
+            "name": "asan-ubsan",
+            "configurePreset": "asan-ubsan",
+            "description": "Build all targets (ASan + UBSan + LSan)"
+        },
+        {
+            "name": "tsan",
+            "configurePreset": "tsan",
+            "description": "Build all targets (TSan)"
         }
     ],
     "testPresets": [
@@ -117,6 +175,49 @@
                 "timeout": 300
             },
             "description": "Run all tests (CI ASan/UBSan)"
+        },
+        {
+            "name": "default",
+            "configurePreset": "default",
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "jobs": 4,
+                "timeout": 300
+            },
+            "description": "Run full CTest suite (Default Release)"
+        },
+        {
+            "name": "asan-ubsan",
+            "configurePreset": "asan-ubsan",
+            "environment": {
+                "ASAN_OPTIONS": "detect_leaks=1:halt_on_error=1",
+                "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
+            },
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "jobs": 4,
+                "timeout": 360
+            },
+            "description": "Run tests under ASan + UBSan + LSan"
+        },
+        {
+            "name": "tsan",
+            "configurePreset": "tsan",
+            "environment": {
+                "TSAN_OPTIONS": "halt_on_error=1:second_deadlock_stack=1"
+            },
+            "output": {
+                "outputOnFailure": true
+            },
+            "execution": {
+                "jobs": 2,
+                "timeout": 360
+            },
+            "description": "Run tests under ThreadSanitizer (run via setarch x86_64 -R on Linux)"
         }
     ]
 }
