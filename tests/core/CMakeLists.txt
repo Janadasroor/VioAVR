@@ -349,6 +349,7 @@ set(NON_DOCTEST_TESTS
     c_api_test.c
     c_api_misuse_test.c
     peripheral_register_fuzzer_test.cpp
+    cpu/cpu_jit_differential_fuzzer_test.cpp
 )
 
 if(NOT WIN32)
