@@ -300,6 +300,7 @@ struct ExtInterruptDescriptor {
     std::array<u8, 8> vector_indices {};
     std::array<u16, 8> pin_addresses {};
     std::array<u8, 8> pin_bit_indices {};
+    std::array<u8, 8> int_masks {};
 };
 
 struct Uart8xDescriptor {

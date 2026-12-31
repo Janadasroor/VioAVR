@@ -85,7 +85,11 @@ inline constexpr DeviceDescriptor attiny1634 {
     .ext_interrupt_count = 1U,
     .ext_interrupts = {{
         {
+            .eicra_address = 0x56U,
+            .eimsk_address = 0x5CU,
+            .eifr_address = 0x5BU,
             .vector_indices = { 1U, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF },
+            .int_masks = {{ 0x40U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U }}
         }
     }},
 

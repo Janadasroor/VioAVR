@@ -9,7 +9,12 @@
 namespace vioavr::core {
 
 namespace {
-constexpr u8 kIntMask(u8 index) noexcept { return static_cast<u8>(1U << index); }
+[[nodiscard]] u8 kIntMask(const ExtInterruptDescriptor& desc, u8 index) noexcept {
+    if (index < desc.int_masks.size() && desc.int_masks[index] != 0U) {
+        return desc.int_masks[index];
+    }
+    return static_cast<u8>(1U << index);
+}
 
 // Sense mode in EICRA: INT0-3 at bits [1:0], [3:2], [5:4], [7:6]
 // Sense mode in EICRB: INT4-7 at bits [1:0], [3:2], [5:4], [7:6]
@@ -113,7 +118,7 @@ void ExtInterrupt::write(const u16 address, const u8 value) noexcept
     if (address == desc_.eifr_address) {
         eifr_ = static_cast<u8>(eifr_ & static_cast<u8>(~value));
         for (u8 i = 0; i < kIntCount; ++i) {
-            if ((value & kIntMask(i)) != 0U) {
+            if ((value & kIntMask(desc_, i)) != 0U) {
                 int_pending_[i] = false;
             }
         }
@@ -146,7 +151,7 @@ bool ExtInterrupt::pending_interrupt_request(InterruptRequest& request) const no
 {
     const_cast<ExtInterrupt*>(this)->refresh_bound_input();
     for (u8 i = 0; i < kIntCount; ++i) {
-        if (int_pending_[i] && (eimsk_ & kIntMask(i)) != 0U) {
+        if (int_pending_[i] && (eimsk_ & kIntMask(desc_, i)) != 0U) {
             request = {.vector_index = desc_.vector_indices[i], .source_id = source_id_};
             return true;
         }
@@ -164,7 +169,7 @@ bool ExtInterrupt::consume_interrupt_request(InterruptRequest& request) noexcept
     for (u8 i = 0; i < kIntCount; ++i) {
         if (request.vector_index == desc_.vector_indices[i]) {
             int_pending_[i] = false;
-            eifr_ &= static_cast<u8>(~kIntMask(i));
+            eifr_ &= static_cast<u8>(~kIntMask(desc_, i));
             break;
         }
     }
@@ -250,7 +255,7 @@ void ExtInterrupt::handle_level_change(const u8 index, const bool high) noexcept
 
 void ExtInterrupt::raise_interrupt(const u8 index) noexcept
 {
-    eifr_ |= kIntMask(index);
+    eifr_ |= kIntMask(desc_, index);
     int_pending_[index] = true;
     update_interrupt_pending();
     if (index == 0 && auto_trigger_adc_ != nullptr) {

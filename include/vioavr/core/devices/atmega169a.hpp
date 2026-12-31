@@ -219,17 +219,17 @@ inline constexpr DeviceDescriptor atmega169a {
     
     .pcint_count = 2U,
     .pcints = {{ {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6BU,
-            .pcicr_enable_mask = 0x1U, .pcifr_flag_mask = 0x1U,
+            .pcicr_enable_mask = 0x10U, .pcifr_flag_mask = 0x10U,
             .vector_index = 2U
         },
         {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6CU,
-            .pcicr_enable_mask = 0x2U, .pcifr_flag_mask = 0x2U,
+            .pcicr_enable_mask = 0x20U, .pcifr_flag_mask = 0x20U,
             .vector_index = 3U
         } }},
     

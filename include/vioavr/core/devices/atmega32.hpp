@@ -182,8 +182,9 @@ inline constexpr DeviceDescriptor atmega32 {
     
     .ext_interrupt_count = 1U,
     .ext_interrupts = {{ {
-            .eicra_address = 0x0U, .eicrb_address = 0x0U, .eimsk_address = 0x0U, .eifr_address = 0x0U,
-            .vector_indices = {{ 1U, 2U, 3U, 0U, 0U, 0U, 0U, 0U }}
+            .eicra_address = 0x55U, .eicrb_address = 0x0U, .eimsk_address = 0x5BU, .eifr_address = 0x5AU,
+            .vector_indices = {{ 1U, 2U, 3U, 0U, 0U, 0U, 0U, 0U }},
+            .int_masks = {{ 0x40U, 0x80U, 0x20U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U }}
         } }},
 
     .uart_count = 1U,

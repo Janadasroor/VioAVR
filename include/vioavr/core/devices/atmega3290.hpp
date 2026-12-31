@@ -218,31 +218,31 @@ inline constexpr DeviceDescriptor atmega3290 {
     
     .pcint_count = 4U,
     .pcints = {{ {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6BU,
-            .pcicr_enable_mask = 0x1U, .pcifr_flag_mask = 0x1U,
+            .pcicr_enable_mask = 0x10U, .pcifr_flag_mask = 0x10U,
             .vector_index = 2U
         },
         {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6CU,
-            .pcicr_enable_mask = 0x2U, .pcifr_flag_mask = 0x2U,
+            .pcicr_enable_mask = 0x20U, .pcifr_flag_mask = 0x20U,
             .vector_index = 3U
         },
         {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6DU,
-            .pcicr_enable_mask = 0x4U, .pcifr_flag_mask = 0x4U,
+            .pcicr_enable_mask = 0x40U, .pcifr_flag_mask = 0x40U,
             .vector_index = 23U
         },
         {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x73U,
-            .pcicr_enable_mask = 0x8U, .pcifr_flag_mask = 0x8U,
+            .pcicr_enable_mask = 0x80U, .pcifr_flag_mask = 0x80U,
             .vector_index = 24U
         } }},
     
