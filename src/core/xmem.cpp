@@ -34,15 +34,15 @@ void Xmem::reset() noexcept {
 void Xmem::tick(u64 elapsed_cycles) noexcept { (void)elapsed_cycles; }
 
 u8 Xmem::read(u16 address) noexcept {
-    if (address == desc_.xmem.xmcra_address) return xmcra_;
-    if (address == desc_.xmem.xmcrb_address) return xmcrb_;
+    if (desc_.xmem.xmcra_address != 0U && address == desc_.xmem.xmcra_address) return xmcra_;
+    if (desc_.xmem.xmcrb_address != 0U && address == desc_.xmem.xmcrb_address) return xmcrb_;
     return 0U;
 }
 
 void Xmem::write(u16 address, u8 value) noexcept {
-    if (address == desc_.xmem.xmcra_address) {
+    if (desc_.xmem.xmcra_address != 0U && address == desc_.xmem.xmcra_address) {
         xmcra_ = value;
-    } else if (address == desc_.xmem.xmcrb_address) {
+    } else if (desc_.xmem.xmcrb_address != 0U && address == desc_.xmem.xmcrb_address) {
         xmcrb_ = value;
     }
 }
@@ -53,11 +53,7 @@ u8 Xmem::read_external(u16 address) noexcept {
     }
     
     const u16 mask = get_address_mask();
-    u32 final_address = address & mask;
-    
-    if (xmcrb_ & desc_.xmem.xmbk_mask) {
-        final_address += 0x10000U;
-    }
+    const u32 final_address = address & mask;
     
     if (final_address >= memory_.size()) return 0U;
     return memory_[final_address];
@@ -69,11 +65,7 @@ void Xmem::write_external(u16 address, u8 value) noexcept {
     }
     
     const u16 mask = get_address_mask();
-    u32 final_address = address & mask;
-    
-    if (xmcrb_ & desc_.xmem.xmbk_mask) {
-        final_address += 0x10000U;
-    }
+    const u32 final_address = address & mask;
     
     if (final_address < memory_.size()) {
         memory_[final_address] = value;
@@ -88,9 +80,9 @@ u16 Xmem::get_address_mask() const noexcept {
     }
     
     if (xmm_bits == 0) return 0xFFFFU;
-    if (xmm_bits > 8) xmm_bits = 8;
+    if (xmm_bits >= 7) return 0x00FFU; // XMM=7 releases all of PC7..PC0 (XMEM-02)
     
-    return 0xFFFFU >> xmm_bits;
+    return static_cast<u16>(0xFFFFU >> xmm_bits);
 }
 
 u8 Xmem::released_portc_mask() const noexcept {
@@ -101,7 +93,7 @@ u8 Xmem::released_portc_mask() const noexcept {
         while (!(mask_val & 1)) { mask_val >>= 1; xmm_bits >>= 1; }
     }
     if (xmm_bits == 0) return 0x00U;
-    if (xmm_bits > 7) xmm_bits = 7;
+    if (xmm_bits >= 7) return 0xFFU; // XMM=7 releases PC7..PC0 (XMEM-02)
     return static_cast<u8>((0xFFU << (8U - xmm_bits)) & 0xFFU);
 }
 

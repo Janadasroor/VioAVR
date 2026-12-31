@@ -8,6 +8,7 @@
 #include "vioavr/core/register_file.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <span>
 #include <string_view>
@@ -72,13 +73,14 @@ public:
     void run(u64 cycle_budget);
     void run_duration(double seconds);
     void step();
-    void halt() noexcept { state_ = CpuState::paused; }
+    void halt() noexcept { state_.store(CpuState::paused, std::memory_order_release); }
     void resume() noexcept;
+    void set_state(CpuState s) noexcept { state_.store(s, std::memory_order_release); }
 
     [[nodiscard]] u64 cycles_per_second() const noexcept;
     [[nodiscard]] u32 get_sleep_wake_latency() const noexcept;
 
-    [[nodiscard]] constexpr CpuSnapshot snapshot() const noexcept
+    [[nodiscard]] CpuSnapshot snapshot() const noexcept
     {
         return {
             .gpr = gpr_,
@@ -90,7 +92,7 @@ public:
             .sleep_cycles = sleep_cycles_,
             .interrupt_pending = interrupt_pending_,
             .in_interrupt_handler = interrupt_depth_ != 0U,
-            .state = state_
+            .state = state_.load(std::memory_order_acquire)
         };
     }
 
@@ -194,7 +196,7 @@ public:
     [[nodiscard]] u8 active_clock_domains_slow() const noexcept;
     [[nodiscard]] inline u8 active_clock_domains() const noexcept
     {
-        if (state_ == CpuState::running) {
+        if (state_.load(std::memory_order_relaxed) == CpuState::running) {
             return 0xFFU;
         }
         return active_clock_domains_slow();
@@ -203,6 +205,11 @@ public:
     [[nodiscard]] constexpr u64 cycles() const noexcept
     {
         return cycles_;
+    }
+
+    constexpr void set_cycles(u64 cycles) noexcept
+    {
+        cycles_ = cycles;
     }
 
     [[nodiscard]] constexpr u64 instructions_executed() const noexcept
@@ -215,9 +222,9 @@ public:
         return sleep_cycles_;
     }
 
-    [[nodiscard]] constexpr CpuState state() const noexcept
+    [[nodiscard]] CpuState state() const noexcept
     {
-        return state_;
+        return state_.load(std::memory_order_acquire);
     }
 
     [[nodiscard]] u64 interrupt_check_interval() const noexcept { return interrupt_check_interval_; }
@@ -238,10 +245,14 @@ public:
     }
     [[nodiscard]] bool jit_enabled() const noexcept { return jit_enabled_; }
     [[nodiscard]] jit::JitDebugStats jit_debug_stats() const noexcept;
+#else
+    void enable_jit(bool) noexcept {}
+    [[nodiscard]] bool jit_enabled() const noexcept { return false; }
 #endif
 
-    [[nodiscard]] static constexpr u8 classify_word_size(u16 opcode) noexcept
+    [[nodiscard]] static constexpr u8 classify_word_size(u16 opcode, bool is_avr8l = false) noexcept
     {
+        if (is_avr8l) return 1U;
         if ((opcode & 0xFE0EU) == 0x940CU) return 2U;
         if ((opcode & 0xFE0EU) == 0x940EU) return 2U;
         if ((opcode & 0xFE0FU) == 0x9000U) return 2U;
@@ -468,7 +479,7 @@ private:
     u8 last_domains_ {0};
     std::vector<u16> temp_flash_page_buffer_;
     u8 spm_lock_timeout_ {};
-    CpuState state_ {CpuState::halted};
+    std::atomic<CpuState> state_ {CpuState::halted};
     bool reset_triggered_ {false};
     u64 interrupt_check_interval_ {64};
 #ifdef VIOAVR_HAVE_JIT
@@ -505,6 +516,11 @@ inline void AvrCpu::advance_cycles(const u64 delta_cycles, const u8 domains)
     }
     if (sync_engine_ != nullptr) {
         sync_engine_->on_cycles_advanced(cycles_, delta_cycles);
+    }
+    if (__builtin_expect(rst_ctrl_ != nullptr && rst_ctrl_->software_reset_requested(), 0)) {
+        rst_ctrl_->acknowledge_reset();
+        reset(ResetCause::software);
+        return;
     }
     refresh_interrupt_pending();
 }
@@ -549,7 +565,10 @@ inline void AvrCpu::write_data_bus(const u16 address, const u8 value) noexcept
     if (bus_->device().io_range.begin != 0U) {
         auto reg_range = bus_->device().register_file_range;
         if (address >= reg_range.begin && address <= reg_range.end) {
-            gpr_[address - reg_range.begin] = value;
+            const u8 reg_idx = static_cast<u8>(address - reg_range.begin);
+            if (!bus_->device().is_avr8l || reg_idx >= 16U) {
+                gpr_[reg_idx] = value;
+            }
             return;
         }
     }
@@ -566,7 +585,7 @@ inline void AvrCpu::write_data_bus(const u16 address, const u8 value) noexcept
         advance_cycles(static_cast<u64>(ws));
     }
 
-    if (address == bus_->device().spmcsr_address) {
+    if (bus_->device().spmcsr_address != 0U && address == bus_->device().spmcsr_address) {
         if ((value & 0x01U) != 0U) {
             spm_lock_timeout_ = 4U;
         }

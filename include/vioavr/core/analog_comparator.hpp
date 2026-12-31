@@ -75,6 +75,8 @@ private:
     std::vector<class Psc*> psc_fault_listeners_ {};
     double positive_input_ {0.0};
     double negative_input_ {0.0};
+    bool positive_override_ {false};
+    bool negative_override_ {false};
     MemoryBus* bus_ {nullptr};
     u8 acsr_ {0x00U};
     u8 accon_ {0x00U};

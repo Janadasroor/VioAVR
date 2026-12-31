@@ -1,4 +1,6 @@
 #include "vioavr/core/viospice.hpp"
+#include <cmath>
+#include <limits>
 #include "vioavr/core/logger.hpp"
 #include "vioavr/core/eeprom.hpp"
 #include "vioavr/core/timer8.hpp"
@@ -139,11 +141,13 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     // 1.6 System Control Peripherals (AVR8X)
     if (device.rstctrl.rstfr_address != 0U) {
         auto p = std::make_unique<RstCtrl>(device.rstctrl);
+        p->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
     if (device.slpctrl.ctrla_address != 0U) {
         auto p = std::make_unique<SlpCtrl>(device.slpctrl);
+        cpu_.set_slp_ctrl(p.get());
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
@@ -175,6 +179,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     if (device.clkctrl.ctrla_address != 0U && device.tc_count == 0U) {
         auto p = std::make_unique<ClkCtrl>(device.clkctrl, device.cpu_frequency_hz);
         p->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
+        cpu_.set_clk_ctrl(p.get());
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
@@ -182,6 +187,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     if (device.tc_count > 0U) {
         auto p = std::make_unique<XmegaClkCtrl>(0x40U, 0x41U, 0x42U, 0x43U, 0U, 0U, 0x50U, 0x51U);
         p->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
+        cpu_.set_xmega_clk_ctrl(p.get());
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
@@ -383,7 +389,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         adc->set_memory_bus(&bus_);
         adc->set_event_system(evsys);
         adc->set_analog_signal_bank(&analog_signal_bank_);
-        adc->set_vdd(5.0);
+        adc->set_vdd(device.operating_voltage_v);
         adc->set_vref_peripheral(vref_ptr);
         bus_.attach_peripheral(*adc);
         owned_peripherals_.push_back(std::move(adc));
@@ -424,6 +430,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         dac->set_vref(device.operating_voltage_v);
         dac->set_vref_peripheral(vref_ptr);
         dac->set_pin_mux(&pin_mux_);
+        dac8xs_.push_back(dac.get());
         bus_.attach_peripheral(*dac);
         owned_peripherals_.push_back(std::move(dac));
     }
@@ -545,6 +552,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         const auto& desc = device.nvm_ctrls[i];
         auto nvm = std::make_unique<NvmCtrl>(desc);
         nvm->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_spm_unlocked(); });
+        nvm->set_ccp_ioreg_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
         nvm->set_bus(bus_);
         if (i == 0) bus_.set_nvm_ctrl(nvm.get());
         bus_.attach_peripheral(*nvm);
@@ -554,6 +562,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     // 8. CPUINT (Modern Interrupt Controller)
     for (u8 i = 0; i < device.cpu_int_count; ++i) {
         auto cpu_int = std::make_unique<CpuInt>(device.cpu_ints[i]);
+        cpu_int->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
         if (i == 0) bus_.set_cpu_int(cpu_int.get());
         bus_.attach_peripheral(*cpu_int);
         owned_peripherals_.push_back(std::move(cpu_int));
@@ -673,6 +682,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     // 14. TCD
     for (u8 i = 0; i < device.tcd_count; ++i) {
         auto tcd = std::make_unique<Tcd>(device.timers_tcd[i]);
+        tcd->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
         tcd->set_pin_mux(&pin_mux_);
         bus_.attach_peripheral(*tcd);
         owned_peripherals_.push_back(std::move(tcd));
@@ -1043,11 +1053,12 @@ void VioSpice::set_external_voltages(std::span<const u32> external_ids, std::spa
 }
 
 void VioSpice::set_external_voltage_to_digital(u32 external_id, double voltage) {
-    if (!pin_map_) return;
+    if (!pin_map_ || !std::isfinite(voltage)) return;
     auto mapping = pin_map_->get_mapping_by_external(external_id);
     if (!mapping) return;
 
     const double vcc = bus_.device().operating_voltage_v;
+    if (!std::isfinite(vcc) || vcc <= 0.0) return;
     const double clamped = (voltage < 0.0) ? 0.0 : (voltage > vcc) ? vcc : voltage;
     const double normalized = clamped / vcc;
 
@@ -1058,6 +1069,7 @@ void VioSpice::set_external_voltage_to_digital(u32 external_id, double voltage) 
 }
 
 void VioSpice::set_operating_voltage(double vcc) {
+    if (!std::isfinite(vcc) || vcc <= 0.0) return;
     bus_.device().operating_voltage_v = vcc;
 
     for (auto& p : owned_peripherals_) {
@@ -1088,6 +1100,22 @@ std::vector<PinStateChange> VioSpice::consume_pin_changes() {
     return changes;
 }
 
+std::vector<PinStateChange> VioSpice::consume_pin_changes(size_t max_count) {
+    if (max_count == 0 || pending_pin_changes_.empty()) {
+        return {};
+    }
+    if (max_count >= pending_pin_changes_.size()) {
+        return consume_pin_changes();
+    }
+    std::vector<PinStateChange> changes(
+        pending_pin_changes_.begin(),
+        pending_pin_changes_.begin() + static_cast<std::ptrdiff_t>(max_count));
+    pending_pin_changes_.erase(
+        pending_pin_changes_.begin(),
+        pending_pin_changes_.begin() + static_cast<std::ptrdiff_t>(max_count));
+    return changes;
+}
+
 std::optional<u32> VioSpice::get_external_id(std::string_view port_name, u8 bit_index) const {
     if (pin_map_) return pin_map_->get_external_id(port_name, bit_index);
     return std::nullopt;
@@ -1095,9 +1123,12 @@ std::optional<u32> VioSpice::get_external_id(std::string_view port_name, u8 bit_
 
 std::vector<double> VioSpice::get_analog_outputs() {
     std::vector<double> results;
-    results.reserve(dacs_.size() + xmega_dacs_.size() * 2);
+    results.reserve(dacs_.size() + dac8xs_.size() + xmega_dacs_.size() * 2);
     for (auto* dac : dacs_) {
-        results.push_back(dac->voltage());
+        results.push_back(dac->output_voltage());
+    }
+    for (auto* dac : dac8xs_) {
+        results.push_back(dac->output_voltage());
     }
     for (auto* dac : xmega_dacs_) {
         results.push_back(dac->ch0_voltage());
@@ -1107,10 +1138,19 @@ std::vector<double> VioSpice::get_analog_outputs() {
 }
 
 void VioSpice::step_duration(double seconds) {
-    if (has_frequency_override_ && frequency_ > 0.0) {
+    if (!std::isfinite(seconds) || seconds <= 0.0) return;
+    if (cpu_.state() == CpuState::halted || cpu_.state() == CpuState::paused) return;
+    if (has_frequency_override_ && std::isfinite(frequency_) && frequency_ > 0.0) {
         cycle_accumulator_ += seconds * frequency_;
+        if (!std::isfinite(cycle_accumulator_)) {
+            cycle_accumulator_ = 0.0;
+            return;
+        }
         if (cycle_accumulator_ >= 1.0) {
-            const u64 budget = static_cast<u64>(cycle_accumulator_);
+            const double max_u64 = static_cast<double>(std::numeric_limits<u64>::max());
+            const u64 budget = (cycle_accumulator_ >= max_u64)
+                ? std::numeric_limits<u64>::max()
+                : static_cast<u64>(cycle_accumulator_);
             const u64 cycles_before = cpu_.cycles();
             cpu_.run(budget);
             const u64 executed = cpu_.cycles() - cycles_before;
@@ -1160,6 +1200,9 @@ void VioSpice::tick_timer2_async(u64 ticks) {
 
 void VioSpice::reset() {
     cycle_accumulator_ = 0.0;
+    pending_pin_changes_.clear();
+    pcint_shared_state_.pcicr = 0U;
+    pcint_shared_state_.pcifr = 0U;
     cpu_.reset();
     pin_mux_.reset();
     for (auto& p : owned_peripherals_) {
@@ -1168,10 +1211,10 @@ void VioSpice::reset() {
 }
 
 void VioSpice::set_frequency(double hz) {
-    if (hz > 0.0) {
+    if (std::isfinite(hz) && hz > 0.0) {
         frequency_ = hz;
         has_frequency_override_ = true;
-    } else {
+    } else if (std::isfinite(hz) && hz <= 0.0) {
         has_frequency_override_ = false;
     }
 }
@@ -1418,11 +1461,22 @@ VioSpice::Snapshot VioSpice::save_snapshot() const {
 
     // Save pending pin changes
     snap.pending_pin_changes = pending_pin_changes_;
+    snap.cycle_accumulator = cycle_accumulator_;
+    snap.cycles = cpu_.cycles();
+    snap.state = cpu_.state();
+    snap.pcint_pcicr = pcint_shared_state_.pcicr;
+    snap.pcint_pcifr = pcint_shared_state_.pcifr;
 
     return snap;
 }
 
 void VioSpice::restore_snapshot(const Snapshot& snap) {
+    // Validate exact data space size before mutating state
+    auto ds = bus_.data_space();
+    if (snap.data_space_copy.size() != ds.size()) {
+        return;
+    }
+
     // Restore CPU registers via individual setters
     cpu_.set_program_counter(snap.cpu.program_counter);
     cpu_.set_stack_pointer(snap.cpu.stack_pointer);
@@ -1430,18 +1484,17 @@ void VioSpice::restore_snapshot(const Snapshot& snap) {
     for (u8 i = 0; i < kRegisterFileSize; ++i) {
         cpu_.write_register(i, snap.cpu.gpr[i]);
     }
+    cpu_.set_state(snap.state);
 
-    // Restore all data space (GPRs + I/O + SRAM). This writes directly
-    // to the bus's internal buffer, which restores peripheral I/O registers
-    // (but not peripheral internal state machines — timers, ADC, etc. will
-    // re-sync from their registers on the next clock tick).
-    auto ds = bus_.data_space();
-    if (ds.size() <= snap.data_space_copy.size()) {
-        std::memcpy(ds.data(), snap.data_space_copy.data(), ds.size());
-    }
+    // Restore all data space (GPRs + I/O + SRAM).
+    std::memcpy(ds.data(), snap.data_space_copy.data(), ds.size());
 
-    // Restore pending pin changes
+    // Restore pending pin changes, PCINT shared state, cycle accumulator, and CPU cycles
     pending_pin_changes_ = snap.pending_pin_changes;
+    pcint_shared_state_.pcicr = snap.pcint_pcicr;
+    pcint_shared_state_.pcifr = snap.pcint_pcifr;
+    cycle_accumulator_ = snap.cycle_accumulator;
+    cpu_.set_cycles(snap.cycles);
 
     // Restore the clock domains bitmask so peripherals tick correctly
     cpu_.set_interrupt_check_interval(64);

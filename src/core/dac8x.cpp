@@ -48,7 +48,8 @@ void Dac8x::complete_conversion() {
         signal_bank_->set_voltage(64 + instance_index_, vout);
     }
     // OUTEN (CTRLA bit 6 = 0x40) drives output pin voltage when configured
-    if ((ctrla_ & 0x40U) && pin_mux_ && desc_.out_pin_address != 0U && desc_.out_pin_bit < 8U) {
+    if ((ctrla_ & 0x01U) && (ctrla_ & 0x40U) && pin_mux_ && desc_.out_pin_address != 0U && desc_.out_pin_bit < 8U) {
+        pin_mux_->claim_pin_by_address(desc_.out_pin_address, desc_.out_pin_bit, PinOwner::dac);
         pin_mux_->update_analog_pin_by_address(desc_.out_pin_address, desc_.out_pin_bit, PinOwner::dac, vout);
     }
     converting_ = false;
@@ -74,6 +75,18 @@ u8 Dac8x::read(u16 address) noexcept {
 void Dac8x::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
         ctrla_ = value;
+        if (!(ctrla_ & 0x01U)) {
+            converting_ = false;
+            cycles_remaining_ = 0;
+        }
+        if (pin_mux_ && desc_.out_pin_address != 0U && desc_.out_pin_bit < 8U) {
+            if ((ctrla_ & 0x01U) && (ctrla_ & 0x40U)) {
+                pin_mux_->claim_pin_by_address(desc_.out_pin_address, desc_.out_pin_bit, PinOwner::dac);
+                pin_mux_->update_analog_pin_by_address(desc_.out_pin_address, desc_.out_pin_bit, PinOwner::dac, output_voltage());
+            } else {
+                pin_mux_->release_pin_by_address(desc_.out_pin_address, desc_.out_pin_bit, PinOwner::dac);
+            }
+        }
     } else if (address == desc_.data_address) {
         data_ = desc_.is_10bit ? static_cast<u8>(value & 0xC0U) : value;
         if (!desc_.is_10bit) start_conversion();

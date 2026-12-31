@@ -54,7 +54,10 @@ void Uart8x::reset() noexcept {
     status_ = STATUS_DREIF;
     baud_ = 0U;
     dbgctrl_ = 0x00U;
+    evctrl_ = 0x00U;
+    tx_data_buffer_ = 0x00U;
     txdatah_ = 0x00U;
+    rx_latched_high_ = 0x00U;
     rx_fifo_count_ = 0;
     rx_fifo_read_idx_ = 0;
     rx_fifo_write_idx_ = 0;
@@ -92,29 +95,39 @@ void Uart8x::set_event_system(EventSystem* evsys) noexcept {
     }
 }
 
+double Uart8x::compute_bit_duration(bool for_rx) const noexcept {
+    if (xmega_mode_) {
+        const double s = (ctrlb_ & 0x04U) ? 8.0 : 16.0;
+        const u16 bsel = baud_ & 0x0FFFU;
+        i8 bscale = static_cast<i8>((baud_ >> 12U) & 0x0FU);
+        if (bscale >= 8) bscale -= 16;
+        if (bscale >= 0) {
+            const double scale = static_cast<double>(1U << bscale);
+            return s * (static_cast<double>(bsel) + 1.0) * scale;
+        }
+        const double scale = 1.0 / static_cast<double>(1U << (-bscale));
+        return s * (static_cast<double>(bsel) * scale + 1.0);
+    }
+    const u8 samples_per_bit = ((ctrlb_ & CTRLB_RXMODE_MASK) == 0x02U) ? 8U : 16U;
+    if (baud_ > 0U) {
+        return std::max(1.0, (static_cast<double>(baud_) * samples_per_bit) / 64.0);
+    }
+    return for_rx ? 16.0 : 16.0;
+}
+
+u8 Uart8x::char_size() const noexcept {
+    const u8 chsize = ctrlc_ & 0x07U;
+    if (chsize == 0x06U || chsize == 0x07U) return 9U;
+    return static_cast<u8>(5U + (chsize & 0x03U));
+}
+
 void Uart8x::tick(u64 elapsed_cycles) noexcept {
     if (__builtin_expect(!tx_in_progress_ && !tx_data_busy_ && !rx_in_progress_ &&
                          (ctrlb_ & (CTRLB_TXEN | CTRLB_RXEN)) == 0U, 1)) {
         return;
     }
 
-    double bit_duration = 16.0;
-    if (xmega_mode_) {
-        u16 bsel = baud_ & 0x0FFFU;
-        i8 bscale = static_cast<i8>((baud_ >> 12U) & 0x0FU);
-        if (bscale >= 8) bscale -= 16;
-        double scale = (bscale >= 0) ? static_cast<double>(1U << bscale)
-                                     : 1.0 / static_cast<double>(1U << (-bscale));
-        bit_duration = 16.0 * (static_cast<double>(bsel) + 1.0) * scale;
-    } else {
-        u8 samples_per_bit = 16;
-        u8 rxmode = (ctrlb_ & CTRLB_RXMODE_MASK) >> 1;
-        if (rxmode == 0x01) samples_per_bit = 8;
-        if (baud_ > 0U) {
-            bit_duration = std::max(1.0, (static_cast<double>(baud_) * samples_per_bit) / 64.0);
-        }
-    }
-
+    const double tx_dur = compute_bit_duration(false);
     const u8 old_status = status_;
 
     for (u64 i = 0; i < elapsed_cycles; ++i) {
@@ -126,17 +139,15 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
                 tx_event_triggered_ = false;
                 tx_data_busy_ = false;
                 tx_cycle_accumulator_ = 0.0;
-                tx_bit_duration_ = bit_duration;
+                tx_bit_duration_ = tx_dur;
                 status_ |= STATUS_DREIF;
                 
                 // Construct frame
-                u8 char_size = 5 + (ctrlc_ & 0x03U);
-                if ((ctrlc_ & 0x07U) == 0x07U) char_size = 9; // 9-bit
+                const u8 data_bits = char_size();
                 
                 u16 data = (static_cast<u16>(txdatah_ & 0x01U) << 8U) | tx_data_buffer_;
                 tx_shift_reg_ = data;
                 
-                u8 data_bits = char_size;
                 u8 parity_bits = (ctrlc_ & CTRLC_PMODE_MASK) ? 1 : 0;
                 u8 stop_bits = (ctrlc_ & CTRLC_SBMODE) ? 2 : 1;
                 tx_total_bits_ = 1 + data_bits + parity_bits + stop_bits;
@@ -155,19 +166,17 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
                 if (bit_idx == 0) {
                     bit_level = PinLevel::low; // Start bit
                 } else {
-                    u8 char_size = 5 + (ctrlc_ & 0x03U);
-                    if ((ctrlc_ & 0x07U) == 0x07U) char_size = 9;
-                    
-                    if (bit_idx <= char_size) {
+                    const u8 csize = char_size();
+                    if (bit_idx <= csize) {
                         bit_level = (tx_shift_reg_ & (1 << (bit_idx - 1))) ? PinLevel::high : PinLevel::low;
                     } else {
                         // Parity or Stop bits
                         u8 pmode = (ctrlc_ & CTRLC_PMODE_MASK) >> 4;
-                        if (pmode >= 2 && bit_idx == char_size + 1) {
+                        if (pmode >= 2 && bit_idx == csize + 1) {
                             // Calculate parity of the data word
                             u16 data_val = tx_shift_reg_;
-                            // Mask to char_size bits
-                            data_val &= (1 << char_size) - 1;
+                            // Mask to csize bits
+                            data_val &= (1 << csize) - 1;
                             
                             bool parity = false;
                             while (data_val) {
@@ -196,8 +205,8 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
 
                     drive_tx_pin(PinLevel::high); // Idle High
                     
-                    // Loop-back handling
-                    if (ctrla_ & CTRLA_LBME) {
+                    // Loop-back handling (UART8X-08: require RXEN)
+                    if ((ctrla_ & CTRLA_LBME) && (ctrlb_ & CTRLB_RXEN)) {
                         actually_push_to_fifo(static_cast<u8>(tx_shift_reg_), (tx_shift_reg_ >> 8) & 0x01);
                     }
                 }
@@ -207,19 +216,15 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
         }
 
         // 2. Receiver (bit-level simulation)
-        if (ctrlb_ & CTRLB_RXEN) {
-            double bit_duration;
-            if (xmega_mode_) {
-                u16 bsel = baud_ & 0x0FFFU;
-                i8 bscale = static_cast<i8>((baud_ >> 12U) & 0x0FU);
-                if (bscale >= 8) bscale -= 16;
-                double scale = (bscale >= 0) ? static_cast<double>(1U << bscale)
-                                             : 1.0 / static_cast<double>(1U << (-bscale));
-                bit_duration = 16.0 * (static_cast<double>(bsel) + 1.0) * scale;
-            } else {
-                u8 samples_per_bit = (ctrlb_ & CTRLB_RXMODE_MASK) == 0x02 ? 8 : 16;
-                bit_duration = (baud_ > 0U) ? std::max(1.0, (static_cast<double>(baud_) * samples_per_bit) / 64.0) : 16.0;
+        if (!(ctrlb_ & CTRLB_RXEN)) {
+            if (rx_in_progress_) {
+                rx_in_progress_ = false;
+                rx_is_injected_ = false;
+                rx_injected_ferr_ = false;
+                rx_injected_perr_ = false;
             }
+        } else if ((ctrla_ & CTRLA_LBME) == 0U || rx_is_injected_) {
+            const double rx_dur = compute_bit_duration(true);
 
             PinLevel rx_level = PinLevel::high;
             if (port_mux_) {
@@ -232,14 +237,15 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
             if (!rx_in_progress_) {
                 if (rx_last_level_ == PinLevel::high && rx_level == PinLevel::low) {
                     rx_in_progress_ = true;
-                    rx_cycle_accumulator_ = bit_duration / 2.0;
-                    rx_char_size_ = 5 + (ctrlc_ & 0x03U);
-                    if ((ctrlc_ & 0x07U) == 0x07U) rx_char_size_ = 9;
+                    rx_cycle_accumulator_ = rx_dur / 2.0;
+                    rx_char_size_ = char_size();
                     u8 rx_parity_bits = (ctrlc_ & CTRLC_PMODE_MASK) ? 1 : 0;
                     u8 rx_stop_bits = (ctrlc_ & CTRLC_SBMODE) ? 2 : 1;
                     rx_total_bits_ = 1 + rx_char_size_ + rx_parity_bits + rx_stop_bits;
                     rx_bits_left_ = rx_total_bits_;
                     rx_shift_reg_ = 0;
+                    rx_injected_ferr_ = false;
+                    rx_injected_perr_ = false;
                     status_ |= STATUS_RXSIF;
                 }
             }
@@ -247,9 +253,11 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
 
             if (rx_in_progress_) {
                 rx_cycle_accumulator_ += 1.0;
-                if (rx_cycle_accumulator_ + 0.5 >= bit_duration) {
-                    rx_cycle_accumulator_ -= bit_duration;
+                if (rx_cycle_accumulator_ + 0.5 >= rx_dur) {
+                    rx_cycle_accumulator_ -= rx_dur;
                     rx_bits_left_--;
+                    const u8 rx_parity_bits = (ctrlc_ & CTRLC_PMODE_MASK) ? 1U : 0U;
+                    const u8 rx_stop_bits = (ctrlc_ & CTRLC_SBMODE) ? 2U : 1U;
                     if (rx_bits_left_ >= (rx_total_bits_ - rx_char_size_ - 1) && rx_bits_left_ <= (rx_total_bits_ - 2)) {
                         u8 bit_shift = static_cast<u8>((rx_total_bits_ - 2) - rx_bits_left_);
                         bool bit;
@@ -261,7 +269,22 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
                         if (bit) {
                             rx_shift_reg_ |= (1 << bit_shift);
                         }
-                    } else if (rx_bits_left_ == 0) {
+                    } else if (!rx_is_injected_ && rx_parity_bits != 0U && rx_bits_left_ == rx_stop_bits) {
+                        u8 ones = 0U;
+                        for (u8 b = 0; b < rx_char_size_; ++b) {
+                            ones = static_cast<u8>(ones + ((rx_shift_reg_ >> b) & 1U));
+                        }
+                        const u8 pmode = (ctrlc_ & CTRLC_PMODE_MASK) >> 4;
+                        const bool pbit = (rx_level == PinLevel::high);
+                        const u8 total = static_cast<u8>(ones + (pbit ? 1U : 0U));
+                        const bool wrong = (pmode == 2U) ? ((total % 2U) != 0U)
+                                         : (pmode == 3U) ? ((total % 2U) == 0U)
+                                         : false;
+                        if (wrong) rx_injected_perr_ = true;
+                    } else if (!rx_is_injected_ && rx_bits_left_ < rx_stop_bits) {
+                        if (rx_level == PinLevel::low) rx_injected_ferr_ = true;
+                    }
+                    if (rx_bits_left_ == 0) {
                         bool bit9 = ((rx_shift_reg_ >> 8) & 0x01) != 0;
                         actually_push_to_fifo(static_cast<u8>(rx_shift_reg_ & 0xFF), bit9,
                                               rx_injected_ferr_, rx_injected_perr_);
@@ -269,7 +292,6 @@ void Uart8x::tick(u64 elapsed_cycles) noexcept {
                         rx_is_injected_ = false;
                         rx_injected_ferr_ = false;
                         rx_injected_perr_ = false;
-                        status_ &= ~STATUS_RXSIF;
                     }
                 }
             }
@@ -325,6 +347,7 @@ void Uart8x::write(u16 address, u8 value) noexcept {
     else if (address == desc_.ctrld_address) ctrld_ = value;
     else if (address == desc_.status_address) {
         if (value & STATUS_TXCIF) status_ &= ~STATUS_TXCIF;
+        if (value & STATUS_RXSIF) status_ &= ~STATUS_RXSIF;
     }
     else if (address == desc_.baud_address) baud_ = (baud_ & 0xFF00U) | value;
     else if (address == desc_.baud_address + 1) baud_ = (baud_ & 0x00FFU) | (static_cast<u16>(value) << 8U);
@@ -337,7 +360,6 @@ void Uart8x::write(u16 address, u8 value) noexcept {
             tx_data_busy_ = true;
             tx_event_triggered_ = false;
             status_ &= ~STATUS_DREIF;
-            status_ &= ~STATUS_TXCIF;
         }
     }
     else if (address == desc_.dbgctrl_address) dbgctrl_ = value;
@@ -382,20 +404,8 @@ void Uart8x::inject_received_byte(u8 data, bool bit9, bool frame_error,
     rx_shift_reg_ = bit9 ? (static_cast<u16>(1U) << 8U) | data : data;
     status_ |= STATUS_RXSIF;
 
-    if (xmega_mode_) {
-        u16 bsel = baud_ & 0x0FFFU;
-        i8 bscale = static_cast<i8>((baud_ >> 12U) & 0x0FU);
-        if (bscale >= 8) bscale -= 16;
-        double scale = (bscale >= 0) ? static_cast<double>(1U << bscale)
-                                     : 1.0 / static_cast<double>(1U << (-bscale));
-        rx_bit_duration_ = 16.0 * (static_cast<double>(bsel) + 1.0) * scale;
-    } else {
-        u8 samples_per_bit = (ctrlb_ & CTRLB_RXMODE_MASK) == 0x02 ? 8 : 16;
-        rx_bit_duration_ = (baud_ > 0U) ? std::max(1.0, (static_cast<double>(baud_) * samples_per_bit) / 64.0) : 16.0;
-    }
-    
-    rx_char_size_ = 5 + (ctrlc_ & 0x03U);
-    if ((ctrlc_ & 0x07U) == 0x07U) rx_char_size_ = 9;
+    rx_bit_duration_ = compute_bit_duration(true);
+    rx_char_size_ = char_size();
     rx_total_bits_ = 1 + rx_char_size_ + ((ctrlc_ & CTRLC_PMODE_MASK) ? 1 : 0) + ((ctrlc_ & CTRLC_SBMODE) ? 2 : 1);
     rx_bits_left_ = rx_total_bits_;
     rx_cycle_accumulator_ = 0.0;
@@ -418,7 +428,7 @@ void Uart8x::actually_push_to_fifo(u8 data, bool bit9, bool frame_error,
         rx_fifo_count_++;
         status_ |= STATUS_RXCIF;
     } else {
-        rx_fifo_[(rx_fifo_write_idx_ + 1) % 2].high |= RXDATAH_BUFOVF;
+        rx_fifo_[rx_fifo_read_idx_].high |= RXDATAH_BUFOVF;
     }
 }
 

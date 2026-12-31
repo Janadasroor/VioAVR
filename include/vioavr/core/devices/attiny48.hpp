@@ -27,6 +27,8 @@ inline constexpr DeviceDescriptor attiny48 {
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x78U,
+            .adch_address = 0x79U,
             .adcsra_address = 0x7AU,
             .adcsrb_address = 0x7BU,
             .admux_address = 0x7CU,
@@ -88,12 +90,53 @@ inline constexpr DeviceDescriptor attiny48 {
         }
     }},
 
+    .pcint_count = 4U,
+    .pcints = {{
+        {
+            .pcicr_address = 0x68U,
+            .pcifr_address = 0x3BU,
+            .pcmsk_address = 0x6BU,
+            .pcicr_enable_mask = 0x1U,
+            .pcifr_flag_mask = 0x1U,
+            .vector_index = 3U,
+            .port_pin_address = 0x23U,
+        },
+        {
+            .pcicr_address = 0x68U,
+            .pcifr_address = 0x3BU,
+            .pcmsk_address = 0x6CU,
+            .pcicr_enable_mask = 0x2U,
+            .pcifr_flag_mask = 0x2U,
+            .vector_index = 4U,
+            .port_pin_address = 0x26U,
+        },
+        {
+            .pcicr_address = 0x68U,
+            .pcifr_address = 0x3BU,
+            .pcmsk_address = 0x6DU,
+            .pcicr_enable_mask = 0x4U,
+            .pcifr_flag_mask = 0x4U,
+            .vector_index = 5U,
+            .port_pin_address = 0x29U,
+        },
+        {
+            .pcicr_address = 0x68U,
+            .pcifr_address = 0x3BU,
+            .pcmsk_address = 0x6AU,
+            .pcicr_enable_mask = 0x8U,
+            .pcifr_flag_mask = 0x8U,
+            .vector_index = 6U,
+            .port_pin_address = 0x2CU,
+        }
+    }},
+
     .spi_count = 1U,
     .spis = {{
         {
             .spcr_address = 0x4CU,
             .spsr_address = 0x4DU,
             .spdr_address = 0x4EU,
+            .vector_index = 15U,
         }
     }},
 
@@ -106,6 +149,7 @@ inline constexpr DeviceDescriptor attiny48 {
             .twdr_address = 0xBBU,
             .twcr_address = 0xBCU,
             .twamr_address = 0xBDU,
+            .vector_index = 19U,
         }
     }},
 

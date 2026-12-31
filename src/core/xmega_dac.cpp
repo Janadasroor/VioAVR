@@ -41,9 +41,8 @@ void XmegaDac::reset() noexcept {
     ch1offsetcal_ = 0;
     ch0data_ = 0;
     ch1data_ = 0;
-    cycles_remaining_ = 0;
-    converting_ = false;
-    converting_channel_ = 0;
+    cycles_remaining_ = {};
+    converting_ = {};
 }
 
 u16 XmegaDac::get_channel_data(u8 channel) const noexcept {
@@ -57,12 +56,13 @@ double XmegaDac::compute_voltage(u16 data) const noexcept {
 }
 
 void XmegaDac::start_conversion(u8 channel) {
-    if (channel == 0 && !(ctrla_ & 0x01)) return;
-    if (channel == 1 && !(ctrla_ & 0x02)) return;
-    if (converting_) return;
-    converting_ = true;
-    converting_channel_ = channel;
-    cycles_remaining_ = 2;
+    if (channel >= 2) return;
+    if (!(ctrla_ & 0x01U)) return; // ENABLE bit
+    if (channel == 0 && !(ctrla_ & 0x04U)) return; // CH0EN bit
+    if (channel == 1 && !(ctrla_ & 0x08U)) return; // CH1EN bit
+    converting_[channel] = true;
+    cycles_remaining_[channel] = 2;
+    status_ &= static_cast<u8>(~(1U << channel));
 }
 
 void XmegaDac::complete_conversion(u8 channel) {
@@ -77,12 +77,14 @@ void XmegaDac::complete_conversion(u8 channel) {
 }
 
 void XmegaDac::tick(u64 elapsed_cycles) noexcept {
-    if (!converting_) return;
-    for (u64 i = 0; i < elapsed_cycles && cycles_remaining_ > 0; ++i) {
-        --cycles_remaining_;
-        if (cycles_remaining_ == 0) {
-            complete_conversion(converting_channel_);
-            converting_ = false;
+    for (u8 ch = 0; ch < 2; ++ch) {
+        if (!converting_[ch]) continue;
+        if (cycles_remaining_[ch] > elapsed_cycles) {
+            cycles_remaining_[ch] -= static_cast<u16>(elapsed_cycles);
+        } else {
+            cycles_remaining_[ch] = 0;
+            converting_[ch] = false;
+            complete_conversion(ch);
         }
     }
 }
@@ -107,6 +109,14 @@ u8 XmegaDac::read(u16 address) noexcept {
 void XmegaDac::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
         ctrla_ = value;
+        if ((ctrla_ & 0x01U) == 0U || (ctrla_ & 0x04U) == 0U) {
+            converting_[0] = false;
+            cycles_remaining_[0] = 0;
+        }
+        if ((ctrla_ & 0x01U) == 0U || (ctrla_ & 0x08U) == 0U) {
+            converting_[1] = false;
+            cycles_remaining_[1] = 0;
+        }
     }
     else if (address == desc_.ctrlb_address) {
         ctrlb_ = value;

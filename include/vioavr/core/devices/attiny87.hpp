@@ -27,6 +27,8 @@ inline constexpr DeviceDescriptor attiny87 {
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x78U,
+            .adch_address = 0x79U,
             .adcsra_address = 0x7AU,
             .adcsrb_address = 0x7BU,
             .admux_address = 0x7CU,
@@ -39,6 +41,7 @@ inline constexpr DeviceDescriptor attiny87 {
     .acs = {{
         {
             .acsr_address = 0x50U,
+            .vector_index = 17U,
         }
     }},
 
@@ -72,12 +75,35 @@ inline constexpr DeviceDescriptor attiny87 {
         }
     }},
 
+    .pcint_count = 2U,
+    .pcints = {{
+        {
+            .pcicr_address = 0x68U,
+            .pcifr_address = 0x3BU,
+            .pcmsk_address = 0x6BU,
+            .pcicr_enable_mask = 0x1U,
+            .pcifr_flag_mask = 0x1U,
+            .vector_index = 3U,
+            .port_pin_address = 0x20U,
+        },
+        {
+            .pcicr_address = 0x68U,
+            .pcifr_address = 0x3BU,
+            .pcmsk_address = 0x6CU,
+            .pcicr_enable_mask = 0x2U,
+            .pcifr_flag_mask = 0x2U,
+            .vector_index = 4U,
+            .port_pin_address = 0x23U,
+        }
+    }},
+
     .spi_count = 1U,
     .spis = {{
         {
             .spcr_address = 0x4CU,
             .spsr_address = 0x4DU,
             .spdr_address = 0x4EU,
+            .vector_index = 14U,
         }
     }},
 

@@ -37,8 +37,8 @@ void PllController::write(u16 address, u8 value) noexcept {
         bool was_enabled = pllcsr_ & 0x02U;
         bool is_enabled = value & 0x02U;
         
-        // Update R/W bits (PLLE=bit 1, PINDIV=bit 4)
-        pllcsr_ = (value & 0x12U);
+        // Update R/W bits (PLLE=bit 1, PINDIV=bit 4), preserving read-only PLOCK (bit 0) (PLL-01)
+        pllcsr_ = (pllcsr_ & 0x01U) | (value & 0x12U);
         
         if (!was_enabled && is_enabled) {
             // Started PLL

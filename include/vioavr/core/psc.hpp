@@ -25,6 +25,8 @@ public:
     
     [[nodiscard]] bool read_output_a() const noexcept { return output_a_; }
     [[nodiscard]] bool read_output_b() const noexcept { return output_b_; }
+    [[nodiscard]] bool read_output_c() const noexcept { return output_c_; }
+    [[nodiscard]] bool read_output_d() const noexcept { return output_d_; }
 
     void connect_adc_trigger(class Adc& adc) noexcept { adc_trigger_ = &adc; }
     void notify_fault(bool level, u8 channel = 0) noexcept;

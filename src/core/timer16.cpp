@@ -93,11 +93,18 @@ std::span<const AddressRange> Timer16::mapped_ranges() const noexcept {
 }
 
 void Timer16::reset() noexcept {
+    if (bus_) {
+        bus_->scheduler().cancel(timer16_callback, this);
+    }
     tcnt_ = 0U;
     ocra_ = 0U; ocrb_ = 0U; ocrc_ = 0U; ocrd_ = 0U;
     ocra_buffer_ = 0U; ocrb_buffer_ = 0U; ocrc_buffer_ = 0U; ocrd_buffer_ = 0U;
     icr_ = 0U;
-    tccra_ = 0U; tccrb_ = 0U; tccrc_ = 0U; tccrd_ = 0U; tccre_ = 0U;
+    tccra_ = desc_.tccra_reset;
+    tccrb_ = desc_.tccrb_reset;
+    tccrc_ = desc_.tccrc_reset;
+    tccrd_ = desc_.tccrd_reset;
+    tccre_ = desc_.tccre_reset;
     dt1_ = 0U; dt_a_ = 0U; dt_b_ = 0U; dt_c_ = 0U; dt_d_ = 0U; tc1h_ = 0U;
     timsk_ = 0U; tifr_ = 0U;
     etimsk_ = 0U; etifr_ = 0U;
@@ -105,8 +112,11 @@ void Timer16::reset() noexcept {
     counting_up_ = true;
     icp_initialized_ = false;
     last_icp_state_ = 0U;
+    last_t1_state_ = 0U;
     noise_canceler_register_ = 0U;
     noise_canceler_counter_ = 0U;
+    icp_override_active_ = false;
+    icp_override_level_ = false;
     cycle_accumulator_ = 0U;
     last_sync_cycle_ = bus_ ? bus_->domain_cycles(clock_domain()) : 0U;
     update_pin_ownership();
@@ -114,6 +124,9 @@ void Timer16::reset() noexcept {
 }
 
 void Timer16::tick(u64 elapsed_cycles) noexcept {
+    if (bus_) {
+        last_sync_cycle_ = bus_->domain_cycles(clock_domain());
+    }
     if (power_reduction_enabled()) return;
 
     const u8 cs = desc_.is_8bit_timer1 ? (tccra_ & 0x0FU) : (tccrb_ & desc_.cs_mask);
@@ -141,6 +154,9 @@ void Timer16::tick(u64 elapsed_cycles) noexcept {
             }
             update_interrupt_state();
         }
+    }
+    if ((tccrb_ & desc_.icnc_mask) != 0U && elapsed_cycles > 0U) {
+        advance_icp_noise_canceler(elapsed_cycles);
     }
     // CS=6,7: external clock on T1 pin — ticking handled in on_external_pin_change
 }
@@ -180,6 +196,9 @@ void Timer16::sync() noexcept {
             }
             update_interrupt_state();
         }
+    }
+    if ((tccrb_ & desc_.icnc_mask) != 0U && elapsed > 0U) {
+        advance_icp_noise_canceler(elapsed);
     }
     // CS=6,7: external clock on T1 pin — ticking handled in on_external_pin_change
 }
@@ -226,25 +245,52 @@ void Timer16::perform_tick() noexcept {
     }
 
     bool ocr_loaded_this_tick = false;
+    bool pc_flip_after_match = false;
 
     if (is_phase_correct) {
-        if (counting_up_) {
-            if (tcnt_ >= top) {
+        if (top == 0U) {
+            tcnt_ = 0U;
+            tifr_ |= (desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1);
+            if (update_ocr_at_top || update_ocr_at_bottom) {
+                ocra_ = ocra_buffer_; ocrb_ = ocrb_buffer_; ocrc_ = ocrc_buffer_; ocrd_ = ocrd_buffer_;
+            }
+            for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.overflow_trigger_source);
+            pc_flip_after_match = true;
+        } else if (counting_up_) {
+            if (tcnt_ == top) {
                 counting_up_ = false;
-                if (tcnt_ > 0) tcnt_--;
-                if (update_ocr_at_top) { ocra_ = ocra_buffer_; ocrb_ = ocrb_buffer_; ocrc_ = ocrc_buffer_; ocrd_ = ocrd_buffer_; ocr_loaded_this_tick = true; }
+                tcnt_--;
+            } else if (tcnt_ > top) {
+                if (tcnt_ == 0xFFFFU) {
+                    tcnt_ = 0U;
+                    tifr_ |= (desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1);
+                    for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.overflow_trigger_source);
+                } else {
+                    tcnt_++;
+                }
             } else {
                 tcnt_++;
+                if (tcnt_ == top) {
+                    if (update_ocr_at_top) {
+                        ocra_ = ocra_buffer_; ocrb_ = ocrb_buffer_; ocrc_ = ocrc_buffer_; ocrd_ = ocrd_buffer_;
+                    }
+                    pc_flip_after_match = true;
+                }
             }
         } else {
-            if (tcnt_ == 0) {
+            if (tcnt_ == 0U) {
                 counting_up_ = true;
                 tcnt_++;
-                tifr_ |= (desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1);
-                if (update_ocr_at_bottom) { ocra_ = ocra_buffer_; ocrb_ = ocrb_buffer_; ocrc_ = ocrc_buffer_; ocrd_ = ocrd_buffer_; ocr_loaded_this_tick = true; }
-                for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.overflow_trigger_source);
             } else {
                 tcnt_--;
+                if (tcnt_ == 0U) {
+                    tifr_ |= (desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1);
+                    if (update_ocr_at_bottom) {
+                        ocra_ = ocra_buffer_; ocrb_ = ocrb_buffer_; ocrc_ = ocrc_buffer_; ocrd_ = ocrd_buffer_;
+                    }
+                    for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.overflow_trigger_source);
+                    pc_flip_after_match = true;
+                }
             }
         }
     } else {
@@ -267,18 +313,19 @@ void Timer16::perform_tick() noexcept {
         }
     }
 
-    // Matches: allow OCRx == 0 to match on the wrap/TOP tick even when OCR was updated.
+    // Matches: in Phase-Correct PWM evaluate matches at TOP/BOTTOM before flipping direction;
+    // in Fast PWM allow OCRx == 0 to match on the wrap tick even when OCR was updated.
     const auto check_match = [&](u16 ocr) {
-        return !ocr_loaded_this_tick || ocr == 0U;
+        return is_phase_correct || !ocr_loaded_this_tick || ocr == 0U;
     };
     if (check_match(ocra_) && tcnt_ == ocra_) {
         tifr_ |= (desc_.compare_a_enable_mask ? desc_.compare_a_enable_mask : kOcf1a);
-        update_pwm_pins(true);
+        update_pwm_pins(true, CH_A);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_a_trigger_source);
     }
     if (check_match(ocrb_) && tcnt_ == ocrb_) {
         tifr_ |= (desc_.compare_b_enable_mask ? desc_.compare_b_enable_mask : kOcf1b);
-        update_pwm_pins(true);
+        update_pwm_pins(true, CH_B);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_b_trigger_source);
     }
     if (check_match(ocrc_) && tcnt_ == ocrc_ && desc_.ocrc_address != 0) {
@@ -287,43 +334,27 @@ void Timer16::perform_tick() noexcept {
         } else {
             tifr_ |= (desc_.compare_c_enable_mask ? desc_.compare_c_enable_mask : kOcf1c);
         }
-        update_pwm_pins(true);
+        update_pwm_pins(true, CH_C);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_c_trigger_source);
     }
     if (check_match(ocrd_) && tcnt_ == ocrd_ && desc_.ocrd_address != 0) {
         tifr_ |= kOcf1d;
-        update_pwm_pins(true);
+        update_pwm_pins(true, CH_D);
         for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.compare_d_trigger_source);
     }
 
-    // 2. Input Capture (run after counter update to capture the updated TCNT value)
-    if (pin_icp_) {
+    if (pc_flip_after_match) {
+        counting_up_ = !counting_up_;
+    }
+
+    // 2. Input Capture (non-ICNC polling fallback; ICNC runs at clk_IO in advance_icp_noise_canceler)
+    if (pin_icp_ && (tccrb_ & desc_.icnc_mask) == 0U) {
         bool current_level = (pin_icp_->port->read(pin_icp_->port->pin_address()) & (1U << pin_icp_->bit)) != 0;
-        
         if (!icp_initialized_) {
             last_icp_state_ = current_level;
             noise_canceler_register_ = current_level ? 1 : 0;
             noise_canceler_counter_ = 0;
             icp_initialized_ = true;
-        }
-
-        if (tccrb_ & desc_.icnc_mask) {
-            if (current_level == (bool)(noise_canceler_register_ & 1)) {
-                if (++noise_canceler_counter_ >= 4) {
-                    bool edge_level = current_level;
-                    const bool rising_edge = (tccrb_ & desc_.ices_mask) != 0;
-                    if (edge_level != (bool)last_icp_state_) {
-                        if (edge_level == rising_edge) {
-                            handle_input_capture();
-                            noise_canceler_counter_ = 0;
-                        }
-                        last_icp_state_ = edge_level;
-                    }
-                }
-            } else {
-                noise_canceler_register_ = current_level ? 1 : 0;
-                noise_canceler_counter_ = 1;
-            }
         } else {
             const bool rising_edge = (tccrb_ & desc_.ices_mask) != 0;
             if (current_level != (bool)last_icp_state_) {
@@ -352,24 +383,27 @@ u8 Timer16::read(u16 address) noexcept {
     if (!use_tc1h && !desc_.is_8bit_timer1) {
         if (address == desc_.tcnt_address + 1) return temp_;
     }
-    if (address == desc_.ocra_address) {
+    if (desc_.ocra_address != 0U && address == desc_.ocra_address) {
         if (use_tc1h) { tc1h_ = static_cast<u8>(ocra_buffer_ >> 8); }
-        else { temp_ = static_cast<u8>(ocra_buffer_ >> 8); }
         return static_cast<u8>(ocra_buffer_ & 0xFF);
     }
-    if (!use_tc1h && !desc_.is_8bit_timer1 && desc_.ocra_address != 0U && address == desc_.ocra_address + 1) return temp_;
-    if (address == desc_.ocrb_address) {
+    if (!use_tc1h && !desc_.is_8bit_timer1 && desc_.ocra_address != 0U && address == desc_.ocra_address + 1) {
+        return static_cast<u8>(ocra_buffer_ >> 8);
+    }
+    if (desc_.ocrb_address != 0U && address == desc_.ocrb_address) {
         if (use_tc1h) { tc1h_ = static_cast<u8>(ocrb_buffer_ >> 8); }
-        else { temp_ = static_cast<u8>(ocrb_buffer_ >> 8); }
         return static_cast<u8>(ocrb_buffer_ & 0xFF);
     }
-    if (!use_tc1h && !desc_.is_8bit_timer1 && desc_.ocrb_address != 0U && address == desc_.ocrb_address + 1) return temp_;
-    if (address == desc_.ocrc_address && desc_.ocrc_address != 0) {
+    if (!use_tc1h && !desc_.is_8bit_timer1 && desc_.ocrb_address != 0U && address == desc_.ocrb_address + 1) {
+        return static_cast<u8>(ocrb_buffer_ >> 8);
+    }
+    if (desc_.ocrc_address != 0U && address == desc_.ocrc_address) {
         if (use_tc1h) { tc1h_ = static_cast<u8>(ocrc_buffer_ >> 8); }
-        else { temp_ = static_cast<u8>(ocrc_buffer_ >> 8); }
         return static_cast<u8>(ocrc_buffer_ & 0xFF);
     }
-    if (!use_tc1h && !desc_.is_8bit_timer1 && desc_.ocrc_address != 0U && address == desc_.ocrc_address + 1) return temp_;
+    if (!use_tc1h && !desc_.is_8bit_timer1 && desc_.ocrc_address != 0U && address == desc_.ocrc_address + 1) {
+        return static_cast<u8>(ocrc_buffer_ >> 8);
+    }
     if (address == desc_.ocrd_address && desc_.ocrd_address != 0) {
         tc1h_ = static_cast<u8>(ocrd_buffer_ >> 8);
         return static_cast<u8>(ocrd_buffer_ & 0xFF);
@@ -438,9 +472,13 @@ void Timer16::write(u16 address, u8 value) noexcept {
         ocrd_buffer_ = (static_cast<u16>(tc1h_) << 8) | value;
     }
     else if (!use_tc1h && !desc_.is_8bit_timer1 && desc_.icr_address != 0U && address == desc_.icr_address + 1) { temp_ = value; }
-    else if (address == desc_.icr_address) {
-        u16 hv = use_tc1h ? static_cast<u16>(tc1h_) : static_cast<u16>(temp_);
-        icr_ = (hv << 8) | value;
+    else if (desc_.icr_address != 0U && address == desc_.icr_address) {
+        const u8 icr_wgm = desc_.is_8bit_timer1 ? 0U : static_cast<u8>((tccra_ & 0x03U) | ((tccrb_ & desc_.wgm12_mask) >> 1));
+        const bool timer_stopped = desc_.is_8bit_timer1 ? ((tccra_ & 0x0FU) == 0U) : ((tccrb_ & desc_.cs_mask) == 0U);
+        if (desc_.is_8bit_timer1 || timer_stopped || icr_wgm == 8U || icr_wgm == 10U || icr_wgm == 12U || icr_wgm == 14U) {
+            u16 hv = use_tc1h ? static_cast<u16>(tc1h_) : static_cast<u16>(temp_);
+            icr_ = (hv << 8) | value;
+        }
     }
     else if (address == desc_.timsk_address) { timsk_ = value; update_interrupt_state(); }
     else if (address == desc_.tifr_address) { tifr_ &= ~value; update_interrupt_state(); }
@@ -448,9 +486,9 @@ void Timer16::write(u16 address, u8 value) noexcept {
     else if (desc_.etifr_address != 0U && address == desc_.etifr_address) { etifr_ &= ~value; update_interrupt_state(); }
     
     // Immediate update for OCR if not in double-buffered mode or timer is stopped (cs == 0)
-    u8 wgm = (tccra_ & 0x03U) | ((tccrb_ & desc_.wgm12_mask) >> 1);
-    bool buffered = (wgm != 0 && wgm != 4 && wgm != 12);
-    bool is_stopped = (tccrb_ & desc_.cs_mask) == 0U;
+    const u8 wgm = desc_.is_8bit_timer1 ? 0U : static_cast<u8>((tccra_ & 0x03U) | ((tccrb_ & desc_.wgm12_mask) >> 1));
+    const bool buffered = !desc_.is_8bit_timer1 && (wgm != 0U && wgm != 4U && wgm != 12U);
+    const bool is_stopped = desc_.is_8bit_timer1 ? ((tccra_ & 0x0FU) == 0U) : ((tccrb_ & desc_.cs_mask) == 0U);
     if (!buffered || is_stopped) {
         ocra_ = ocra_buffer_;
         ocrb_ = ocrb_buffer_;
@@ -479,6 +517,9 @@ void Timer16::recalculate_event() noexcept {
     } else {
         return;
     }
+    if (cycle_accumulator_ >= divisor) {
+        cycle_accumulator_ %= divisor;
+    }
     const u64 delay = divisor - cycle_accumulator_;
     bus_->scheduler().schedule(delay, timer16_callback, this);
 }
@@ -487,22 +528,75 @@ void Timer16::connect_analog_comparator(AnalogComparator& ac) noexcept {
     ac.connect_timer_input_capture(*this);
 }
 
+void Timer16::advance_icp_noise_canceler(u64 clk_io_cycles) noexcept {
+    if ((tccrb_ & desc_.icnc_mask) == 0U || clk_io_cycles == 0U) return;
+    bool current_level = false;
+    if (icp_override_active_) {
+        current_level = icp_override_level_;
+    } else if (pin_icp_) {
+        current_level = (pin_icp_->port->read(pin_icp_->port->pin_address()) & (1U << pin_icp_->bit)) != 0;
+    } else {
+        return;
+    }
+    if (!icp_initialized_) {
+        last_icp_state_ = current_level ? 1U : 0U;
+        noise_canceler_register_ = current_level ? 1U : 0U;
+        noise_canceler_counter_ = 0U;
+        icp_initialized_ = true;
+        return;
+    }
+    if (current_level == ((noise_canceler_register_ & 1U) != 0U)) {
+        const u64 next_count = static_cast<u64>(noise_canceler_counter_) + clk_io_cycles;
+        noise_canceler_counter_ = (next_count >= 4U) ? 4U : static_cast<u8>(next_count);
+    } else {
+        noise_canceler_register_ = current_level ? 1U : 0U;
+        noise_canceler_counter_ = (clk_io_cycles >= 4U) ? 4U : static_cast<u8>(clk_io_cycles);
+    }
+    if (noise_canceler_counter_ >= 4U) {
+        const bool edge_level = (noise_canceler_register_ & 1U) != 0U;
+        const bool rising_edge = (tccrb_ & desc_.ices_mask) != 0U;
+        if (edge_level != (last_icp_state_ != 0U)) {
+            if (edge_level == rising_edge) {
+                handle_input_capture();
+            }
+            last_icp_state_ = edge_level ? 1U : 0U;
+        }
+        noise_canceler_counter_ = 0U;
+    }
+}
+
 void Timer16::notify_input_capture(bool high) noexcept {
     sync();
-    // Use Noise Canceler if enabled
-    if (tccrb_ & desc_.icnc_mask) {
-        // We need to sample it over several cycles.
-        // In this event-driven model, we can't easily wait for 4 samples.
-        // But for many tests, just triggering is enough.
-        // I'll simulate it by checking against ices_mask.
+    icp_override_active_ = true;
+    icp_override_level_ = high;
+    if ((tccrb_ & desc_.icnc_mask) != 0U) {
+        if (!icp_initialized_) {
+            last_icp_state_ = high ? 0U : 1U;
+            icp_initialized_ = true;
+        }
+        noise_canceler_register_ = high ? 1U : 0U;
+        noise_canceler_counter_ = 1U;
+        return;
     }
-    const bool rising_edge = (tccrb_ & desc_.ices_mask) != 0;
-    if (high == rising_edge) {
-        handle_input_capture();
+    const bool rising_edge = (tccrb_ & desc_.ices_mask) != 0U;
+    if (!icp_initialized_ || high != (last_icp_state_ != 0U)) {
+        if (high == rising_edge) {
+            handle_input_capture();
+        }
+        last_icp_state_ = high ? 1U : 0U;
+        icp_initialized_ = true;
     }
 }
 
 void Timer16::handle_input_capture() noexcept {
+    // Per AVR datasheet: when ICRn is used as TOP (WGM modes 8, 10, 12, 14),
+    // ICPn is disconnected and the input capture function is disabled.
+    if (!desc_.is_8bit_timer1) {
+        const u8 wgm = static_cast<u8>((tccra_ & 0x03U) | ((tccrb_ & desc_.wgm12_mask) >> 1));
+        if (wgm == 8U || wgm == 10U || wgm == 12U || wgm == 14U) {
+            return;
+        }
+    }
     icr_ = tcnt_;
     tifr_ |= (desc_.capture_enable_mask ? desc_.capture_enable_mask : kIcf1);
     update_interrupt_state();
@@ -520,9 +614,11 @@ bool Timer16::on_external_pin_change(u16 address, u8 bit, PinLevel level) noexce
         if (cs == 6 && last_t1_state_ == 1 && !high) { // Falling edge
             sync();
             perform_tick();
+            update_interrupt_state();
         } else if (cs == 7 && last_t1_state_ == 0 && high) { // Rising edge
             sync();
             perform_tick();
+            update_interrupt_state();
         }
         last_t1_state_ = high ? 1 : 0;
         return true;
@@ -631,14 +727,16 @@ bool Timer16::pending_interrupt_request(InterruptRequest& request) const noexcep
     const u8 ob_mask = desc_.compare_b_enable_mask ? desc_.compare_b_enable_mask : kOcf1b;
     const u8 oc_mask = desc_.compare_c_enable_mask ? desc_.compare_c_enable_mask : kOcf1c;
     const u8 ov_mask = desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1;
-    if ((tifr_ & ic_mask) && (timsk_ & ic_mask)) { request = {desc_.capture_vector_index, 0}; return true; }
-    if ((tifr_ & oa_mask) && (timsk_ & oa_mask)) { request = {desc_.compare_a_vector_index, 0}; return true; }
-    if ((tifr_ & ob_mask) && (timsk_ & ob_mask)) { request = {desc_.compare_b_vector_index, 0}; return true; }
-    if (desc_.etifr_address != 0U && desc_.etifr_ocfc_mask != 0U) {
-        if ((etifr_ & desc_.etifr_ocfc_mask) && (etimsk_ & desc_.etifr_ocfc_mask)) { request = {desc_.compare_c_vector_index, 0}; return true; }
-    } else if ((tifr_ & oc_mask) && (timsk_ & oc_mask)) { request = {desc_.compare_c_vector_index, 0}; return true; }
-    if ((tifr_ & kOcf1d) && (timsk_ & kOcie1d) && desc_.compare_d_vector_index != 0) { request = {desc_.compare_d_vector_index, 0}; return true; }
-    if ((tifr_ & ov_mask) && (timsk_ & ov_mask)) { request = {desc_.overflow_vector_index, 0}; return true; }
+    if (desc_.capture_vector_index != 0U && (tifr_ & ic_mask) && (timsk_ & ic_mask)) { request = {desc_.capture_vector_index, 0}; return true; }
+    if (desc_.compare_a_vector_index != 0U && (tifr_ & oa_mask) && (timsk_ & oa_mask)) { request = {desc_.compare_a_vector_index, 0}; return true; }
+    if (desc_.compare_b_vector_index != 0U && (tifr_ & ob_mask) && (timsk_ & ob_mask)) { request = {desc_.compare_b_vector_index, 0}; return true; }
+    if (desc_.compare_c_vector_index != 0U) {
+        if (desc_.etifr_address != 0U && desc_.etifr_ocfc_mask != 0U) {
+            if ((etifr_ & desc_.etifr_ocfc_mask) && (etimsk_ & desc_.etifr_ocfc_mask)) { request = {desc_.compare_c_vector_index, 0}; return true; }
+        } else if ((tifr_ & oc_mask) && (timsk_ & oc_mask)) { request = {desc_.compare_c_vector_index, 0}; return true; }
+    }
+    if (desc_.compare_d_vector_index != 0U && (tifr_ & kOcf1d) && (timsk_ & kOcie1d)) { request = {desc_.compare_d_vector_index, 0}; return true; }
+    if (desc_.overflow_vector_index != 0U && (tifr_ & ov_mask) && (timsk_ & ov_mask)) { request = {desc_.overflow_vector_index, 0}; return true; }
     return false;
 }
 
@@ -649,19 +747,19 @@ bool Timer16::consume_interrupt_request(InterruptRequest& request) noexcept {
     const u8 oc_mask = desc_.compare_c_enable_mask ? desc_.compare_c_enable_mask : kOcf1c;
     const u8 ov_mask = desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1;
     bool consumed = false;
-    if (request.vector_index == desc_.capture_vector_index && (tifr_ & ic_mask) && (timsk_ & ic_mask)) {
+    if (desc_.capture_vector_index != 0U && request.vector_index == desc_.capture_vector_index && (tifr_ & ic_mask) && (timsk_ & ic_mask)) {
         tifr_ &= static_cast<u8>(~ic_mask); consumed = true;
-    } else if (request.vector_index == desc_.compare_a_vector_index && (tifr_ & oa_mask) && (timsk_ & oa_mask)) {
+    } else if (desc_.compare_a_vector_index != 0U && request.vector_index == desc_.compare_a_vector_index && (tifr_ & oa_mask) && (timsk_ & oa_mask)) {
         tifr_ &= static_cast<u8>(~oa_mask); consumed = true;
-    } else if (request.vector_index == desc_.compare_b_vector_index && (tifr_ & ob_mask) && (timsk_ & ob_mask)) {
+    } else if (desc_.compare_b_vector_index != 0U && request.vector_index == desc_.compare_b_vector_index && (tifr_ & ob_mask) && (timsk_ & ob_mask)) {
         tifr_ &= static_cast<u8>(~ob_mask); consumed = true;
-    } else if (request.vector_index == desc_.compare_c_vector_index && desc_.etifr_address != 0U && desc_.etifr_ocfc_mask != 0U && (etifr_ & desc_.etifr_ocfc_mask) && (etimsk_ & desc_.etifr_ocfc_mask)) {
+    } else if (desc_.compare_c_vector_index != 0U && request.vector_index == desc_.compare_c_vector_index && desc_.etifr_address != 0U && desc_.etifr_ocfc_mask != 0U && (etifr_ & desc_.etifr_ocfc_mask) && (etimsk_ & desc_.etifr_ocfc_mask)) {
         etifr_ &= static_cast<u8>(~desc_.etifr_ocfc_mask); consumed = true;
-    } else if (request.vector_index == desc_.compare_c_vector_index && desc_.etifr_address == 0U && (tifr_ & oc_mask) && (timsk_ & oc_mask)) {
+    } else if (desc_.compare_c_vector_index != 0U && request.vector_index == desc_.compare_c_vector_index && desc_.etifr_address == 0U && (tifr_ & oc_mask) && (timsk_ & oc_mask)) {
         tifr_ &= static_cast<u8>(~oc_mask); consumed = true;
-    } else if (request.vector_index == desc_.compare_d_vector_index && desc_.compare_d_vector_index != 0 && (tifr_ & kOcf1d) && (timsk_ & kOcie1d)) {
+    } else if (desc_.compare_d_vector_index != 0U && request.vector_index == desc_.compare_d_vector_index && (tifr_ & kOcf1d) && (timsk_ & kOcie1d)) {
         tifr_ &= static_cast<u8>(~kOcf1d); consumed = true;
-    } else if (request.vector_index == desc_.overflow_vector_index && (tifr_ & ov_mask) && (timsk_ & ov_mask)) {
+    } else if (desc_.overflow_vector_index != 0U && request.vector_index == desc_.overflow_vector_index && (tifr_ & ov_mask) && (timsk_ & ov_mask)) {
         tifr_ &= static_cast<u8>(~ov_mask); consumed = true;
     }
     if (consumed) update_interrupt_state();
@@ -680,21 +778,8 @@ void Timer16::on_power_state_change() noexcept {
 }
 
 void Timer16::update_interrupt_state() noexcept {
-    const u8 ic_mask = desc_.capture_enable_mask ? desc_.capture_enable_mask : kIcf1;
-    const u8 oa_mask = desc_.compare_a_enable_mask ? desc_.compare_a_enable_mask : kOcf1a;
-    const u8 ob_mask = desc_.compare_b_enable_mask ? desc_.compare_b_enable_mask : kOcf1b;
-    const u8 oc_mask = desc_.compare_c_enable_mask ? desc_.compare_c_enable_mask : kOcf1c;
-    const u8 ov_mask = desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1;
-    bool pending = false;
-    if ((tifr_ & ic_mask) && (timsk_ & ic_mask)) pending = true;
-    else if ((tifr_ & oa_mask) && (timsk_ & oa_mask)) pending = true;
-    else if ((tifr_ & ob_mask) && (timsk_ & ob_mask)) pending = true;
-    else if (desc_.etifr_address != 0U && desc_.etifr_ocfc_mask != 0U &&
-             (etifr_ & desc_.etifr_ocfc_mask) && (etimsk_ & desc_.etifr_ocfc_mask)) pending = true;
-    else if (desc_.etifr_address == 0U && (tifr_ & oc_mask) && (timsk_ & oc_mask)) pending = true;
-    else if ((tifr_ & kOcf1d) && (timsk_ & kOcie1d) && desc_.compare_d_vector_index != 0) pending = true;
-    else if ((tifr_ & ov_mask) && (timsk_ & ov_mask)) pending = true;
-    set_interrupt_pending(pending);
+    InterruptRequest req{};
+    set_interrupt_pending(pending_interrupt_request(req));
 }
 
 } // namespace vioavr::core

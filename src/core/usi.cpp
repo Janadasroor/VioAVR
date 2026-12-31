@@ -20,10 +20,10 @@ constexpr u8 USIOIF    = 0x40;
 constexpr u8 USIPF     = 0x20;
 constexpr u8 USIDC     = 0x10;
 constexpr u8 USICNT_MASK = 0x0F;
-constexpr u8 USICS_EXTERNAL = 0x00;
-constexpr u8 USICS_EXTSW    = 0x04;
-constexpr u8 USICS_TIMER0   = 0x08;
-constexpr u8 USICS_SWONLY   = 0x0C;
+constexpr u8 USICS_NONE     = 0x00; // No clock / SW strobe (USICLK)
+constexpr u8 USICS_TIMER0   = 0x04; // Timer/Counter0 Compare Match
+constexpr u8 USICS_EXT_POS  = 0x08; // External, positive edge (also SW strobe)
+constexpr u8 USICS_EXT_NEG  = 0x0C; // External, negative edge (also SW strobe)
 
 Usi::Usi(std::string_view name, const UsiDescriptor& desc) noexcept
     : name_(name), desc_(desc)
@@ -52,8 +52,8 @@ void Usi::reset() noexcept {
     usidr_ = 0;
     usibr_ = 0;
     int_pending_ = false;
-    prev_sda_ = false;
-    prev_scl_ = false;
+    prev_sda_ = true;
+    prev_scl_ = true;
     prev_do_ = false;
     sda_driven_ = false;
     timer0_clock_pending_ = 0;
@@ -71,7 +71,7 @@ void Usi::tick(u64 elapsed_cycles) noexcept {
     auto* pm = bus_->pin_mux();
 
     u8 clk_src = usicr_ & (USICS1 | USICS0);
-    bool ext_mode = (clk_src == USICS_EXTERNAL || clk_src == USICS_EXTSW);
+    bool ext_mode = (clk_src == USICS_EXT_POS || clk_src == USICS_EXT_NEG);
     bool has_scl = (desc_.scl_pin_address != 0);
     bool has_pins = has_scl && pm;
 
@@ -94,8 +94,23 @@ void Usi::tick(u64 elapsed_cycles) noexcept {
                 }
             }
 
-            if (ext_mode && !prev_scl_ && cur_scl) {
-                shift_clock(cur_sda);
+            if (ext_mode && prev_scl_ != cur_scl) {
+                const bool rising = (!prev_scl_ && cur_scl);
+                const bool shift_now = (clk_src == USICS_EXT_POS) ? rising : !rising;
+                if (shift_now) {
+                    shift_clock(cur_sda);
+                } else {
+                    // USI-03: 4-bit counter increments on both edges in external clock modes.
+                    u8 cnt = usisr_ & USICNT_MASK;
+                    if (cnt < 15U) {
+                        usisr_ = static_cast<u8>((usisr_ & ~USICNT_MASK) | ((cnt + 1U) & USICNT_MASK));
+                    } else {
+                        usisr_ &= static_cast<u8>(~USICNT_MASK);
+                        usisr_ |= USIOIF;
+                        usibr_ = usidr_;
+                        update_interrupt_pending();
+                    }
+                }
             }
         }
 
@@ -136,6 +151,7 @@ void Usi::shift_clock(bool sda_level) noexcept {
     if ((cnt + 1) >= 16) {
         usisr_ &= ~USICNT_MASK;
         usisr_ |= USIOIF;
+        usibr_ = usidr_; // USI-02: latch buffered data register on overflow.
         update_interrupt_pending();
     }
 }
@@ -159,7 +175,7 @@ u8 Usi::read(u16 address) noexcept {
 }
 
 bool Usi::is_twowire() const noexcept {
-    return (usicr_ & (USIWM1 | USIWM0)) != 0; // both 2-wire modes
+    return (usicr_ & USIWM1) != 0U; // USIWM[1:0] = 10 or 11 (01 is three-wire SPI)
 }
 
 void Usi::write(u16 address, u8 value) noexcept {
@@ -169,32 +185,29 @@ void Usi::write(u16 address, u8 value) noexcept {
         u8 toggle_clock = value & USITC;
 
         u8 clk_src = value & (USICS1 | USICS0);
-        bool sw_clock_enabled = (clk_src == USICS_EXTSW || clk_src == USICS_SWONLY);
-        bool ext_clock_enabled = (clk_src == USICS_EXTERNAL || clk_src == USICS_EXTSW);
+        bool sw_clock_enabled = (clk_src == USICS_NONE || clk_src == USICS_EXT_POS || clk_src == USICS_EXT_NEG);
+        bool ext_clock_enabled = (clk_src == USICS_EXT_POS || clk_src == USICS_EXT_NEG);
 
         // USICLK and USITC are write-only (read as 0)
-        usicr_ = (value & (USISIE | USIOIE | USIWM1 | USIWM0 | USICS1 | USICS0)) | USICLK;
+        usicr_ = (value & (USISIE | USIOIE | USIWM1 | USIWM0 | USICS1 | USICS0));
 
         // USICLK: software clock strobe
         if (clock_strobe && sw_clock_enabled) {
-            usicr_ |= USICLK;
             bool sda_level = false;
             if (bus_ && bus_->pin_mux()) {
                 sda_level = bus_->pin_mux()->get_state_by_address(desc_.sda_pin_address, desc_.sda_pin_bit).drive_level;
             }
             shift_clock(sda_level);
-        } else {
-            usicr_ &= ~USICLK;
         }
 
-        // USITC: toggle SCL pin, shift data if external clock enabled
+        // USITC: toggle SCL pin, shift data if external clock enabled and USICLK was not also strobed
         if (toggle_clock) {
             if (desc_.scl_pin_address != 0 && bus_ && bus_->pin_mux()) {
                 auto* pm = bus_->pin_mux();
                 bool cur = pm->get_state_by_address(desc_.scl_pin_address, desc_.scl_pin_bit).drive_level;
                 pm->update_pin_by_address(desc_.scl_pin_address, desc_.scl_pin_bit, PinOwner::timer, true, !cur);
             }
-            if (ext_clock_enabled) {
+            if (ext_clock_enabled && !clock_strobe) {
                 bool sda_level = false;
                 if (bus_ && bus_->pin_mux()) {
                     sda_level = bus_->pin_mux()->get_state_by_address(desc_.sda_pin_address, desc_.sda_pin_bit).drive_level;
@@ -210,7 +223,6 @@ void Usi::write(u16 address, u8 value) noexcept {
 
         usisr_ = (usisr_ & ~flag_clear);
         usisr_ = (usisr_ & ~USICNT_MASK) | cnt_set;
-        if (cnt_set > 0) usisr_ &= ~USISIF;
         update_interrupt_pending();
         break;
     }
@@ -236,20 +248,8 @@ bool Usi::pending_interrupt_request(InterruptRequest& request) const noexcept {
 }
 
 bool Usi::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (!int_pending_) return false;
-    if ((usicr_ & USISIE) && (usisr_ & USISIF)) {
-        request = InterruptRequest{.vector_index = desc_.start_vector_index, .source_id = 0U};
-        usisr_ &= ~USISIF;
-        update_interrupt_pending();
-        return true;
-    }
-    if ((usicr_ & USIOIE) && (usisr_ & USIOIF)) {
-        request = InterruptRequest{.vector_index = desc_.overflow_vector_index, .source_id = 0U};
-        usisr_ &= ~USIOIF;
-        update_interrupt_pending();
-        return true;
-    }
-    return false;
+    // USI-04: USISIF and USIOIF are W1C flags; do not auto-clear on vector entry.
+    return pending_interrupt_request(request);
 }
 
 void Usi::update_interrupt_pending() noexcept {

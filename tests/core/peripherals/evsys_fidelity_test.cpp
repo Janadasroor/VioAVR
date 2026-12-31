@@ -44,11 +44,12 @@ TEST_CASE("EVSYS: TCA0 OVF -> TCB0 Capture") {
     
     // 5. Check TCB0
     // CCMP should have captured some value (it increments every cycle)
+    // Check CAPT flag before reading CCMPL (reading CCMPL clears CAPT)
+    u8 tcb_intflags = bus.read_data(0x0A86);
     // Read Low then High
     u8 cap_l = bus.read_data(0x0A8C);
     u8 cap_h = bus.read_data(0x0A8D);
     u16 captured = cap_l | (static_cast<u16>(cap_h) << 8);
-    u8 tcb_intflags = bus.read_data(0x0A86);
     
     // TCA0 overflows at TCNT=10. 
     // Step 0: TCNT=0

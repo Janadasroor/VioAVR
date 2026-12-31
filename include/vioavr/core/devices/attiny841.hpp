@@ -22,11 +22,14 @@ inline constexpr DeviceDescriptor attiny841 {
     .spmcsr_address = 0x57U,
     .sigrd_mask = 0x20U,
     .spmen_mask = 0x01U,
+    .ccp_address = 0x71U,
 
     .cpu_frequency_hz = 16'000'000U,
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x26U,
+            .adch_address = 0x27U,
             .adcsra_address = 0x25U,
             .adcsrb_address = 0x24U,
             .admux_address = 0x29U,
@@ -39,6 +42,7 @@ inline constexpr DeviceDescriptor attiny841 {
     .ac_count = 1U,
     .acs = {{
         {
+            .vector_index = 12U,
         }
     }},
 
@@ -77,6 +81,16 @@ inline constexpr DeviceDescriptor attiny841 {
             .overflow_vector_index = 8U,
         },
         {
+            .tcnt_address = 0xC6U,
+            .ocra_address = 0xC4U,
+            .ocrb_address = 0xC2U,
+            .icr_address = 0xC0U,
+            .tifr_address = 0x30U,
+            .timsk_address = 0x31U,
+            .tccra_address = 0xCAU,
+            .tccrb_address = 0xC9U,
+            .tccrc_address = 0xC8U,
+            .timer_index = 2U,
             .capture_vector_index = 16U,
             .compare_a_vector_index = 17U,
             .compare_b_vector_index = 18U,
@@ -87,19 +101,60 @@ inline constexpr DeviceDescriptor attiny841 {
     .ext_interrupt_count = 1U,
     .ext_interrupts = {{
         {
+            .eicra_address = 0x55U,
+            .eimsk_address = 0x5BU,
+            .eifr_address = 0x5AU,
             .vector_indices = { 1U, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF },
+            .int_masks = {{ 0x40U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U }}
         }
     }},
 
     .uart_count = 2U,
     .uarts = {{
         {
+            .udr_address = 0x80U,
+            .ucsra_address = 0x86U,
+            .ucsrb_address = 0x85U,
+            .ucsrc_address = 0x84U,
+            .ubrrl_address = 0x81U,
+            .ubrrh_address = 0x82U,
+            .rx_vector_index = 22U,
+            .udre_vector_index = 23U,
+            .tx_vector_index = 24U,
+            .uart_index = 0U,
         },
         {
             .udr_address = 0x90U,
             .ucsra_address = 0x96U,
             .ucsrb_address = 0x95U,
             .ucsrc_address = 0x94U,
+            .ubrrl_address = 0x91U,
+            .ubrrh_address = 0x92U,
+            .rx_vector_index = 26U,
+            .udre_vector_index = 27U,
+            .tx_vector_index = 28U,
+        }
+    }},
+
+    .pcint_count = 2U,
+    .pcints = {{
+        {
+            .pcicr_address = 0x5BU,
+            .pcifr_address = 0x5AU,
+            .pcmsk_address = 0x32U,
+            .pcicr_enable_mask = 0x10U,
+            .pcifr_flag_mask = 0x10U,
+            .vector_index = 2U,
+            .port_pin_address = 0x39U,
+        },
+        {
+            .pcicr_address = 0x5BU,
+            .pcifr_address = 0x5AU,
+            .pcmsk_address = 0x40U,
+            .pcicr_enable_mask = 0x20U,
+            .pcifr_flag_mask = 0x20U,
+            .vector_index = 3U,
+            .port_pin_address = 0x36U,
         }
     }},
 
@@ -109,6 +164,7 @@ inline constexpr DeviceDescriptor attiny841 {
             .spcr_address = 0xB2U,
             .spsr_address = 0xB1U,
             .spdr_address = 0xB0U,
+            .vector_index = 20U,
         }
     }},
 

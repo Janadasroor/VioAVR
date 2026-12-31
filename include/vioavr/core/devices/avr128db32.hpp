@@ -274,6 +274,7 @@ inline constexpr DeviceDescriptor avr128db32 {
             .output_bit_index = 3U,
         },
         },
+        .vector_index = 7U,
     },
 
     .portmux = {

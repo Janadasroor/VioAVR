@@ -88,7 +88,7 @@ inline constexpr DeviceDescriptor atmega169p {
     .timers8 = {{ {
             .tcnt_address = 0x46U, .ocra_address = 0x47U, .ocrb_address = 0x0U, .tifr_address = 0x35U, .timsk_address = 0x6EU, .tccra_address = 0x44U, .tccrb_address = 0x0U, .assr_address = 0x0U,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .assr_reset = 0x0U,
-            .compare_a_vector_index = 0U,
+            .compare_a_vector_index = 10U,
             .compare_b_vector_index = 0U,
             .overflow_vector_index = 11U,
             .ocra_pin_address = 0x25U, .ocra_pin_bit = 4U, .ocrb_pin_address = 0x0U, .ocrb_pin_bit = 0U,
@@ -111,7 +111,7 @@ inline constexpr DeviceDescriptor atmega169p {
         {
             .tcnt_address = 0xB2U, .ocra_address = 0xB3U, .ocrb_address = 0x0U, .tifr_address = 0x37U, .timsk_address = 0x70U, .tccra_address = 0xB0U, .tccrb_address = 0x0U, .assr_address = 0xB6U,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .assr_reset = 0x0U,
-            .compare_a_vector_index = 0U,
+            .compare_a_vector_index = 4U,
             .compare_b_vector_index = 0U,
             .overflow_vector_index = 5U,
             .ocra_pin_address = 0x25U, .ocra_pin_bit = 7U, .ocrb_pin_address = 0x0U, .ocrb_pin_bit = 0U,
@@ -219,17 +219,17 @@ inline constexpr DeviceDescriptor atmega169p {
     
     .pcint_count = 2U,
     .pcints = {{ {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6BU,
-            .pcicr_enable_mask = 0x1U, .pcifr_flag_mask = 0x1U,
+            .pcicr_enable_mask = 0x40U, .pcifr_flag_mask = 0x40U,
             .vector_index = 2U
         },
         {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6CU,
-            .pcicr_enable_mask = 0x2U, .pcifr_flag_mask = 0x2U,
+            .pcicr_enable_mask = 0x80U, .pcifr_flag_mask = 0x80U,
             .vector_index = 3U
         } }},
     
@@ -254,6 +254,17 @@ inline constexpr DeviceDescriptor atmega169p {
     
     .twi_count = 0U,
     .twis = {{  }},
+
+    .usi_count = 1U,
+    .usis = {{
+        {
+            .usicr_address = 0xB8U,
+            .usisr_address = 0xB9U,
+            .usidr_address = 0xBAU,
+            .start_vector_index = 16U,
+            .overflow_vector_index = 17U,
+        }
+    }},
 
     .twi8x_count = 0U,
     .twis8x = {{  }},
@@ -286,6 +297,16 @@ inline constexpr DeviceDescriptor atmega169p {
     
     .usb_count = 0U,
     .usbs = {{  }},
+
+    .lcd_count = 1U,
+    .lcds = {{ {
+            .lcdcra_address = 0xE4U, .lcdcrb_address = 0xE5U, .lcdfrr_address = 0xE6U, .lcdccr_address = 0xE7U,
+            .lcddr_base_address = 0xECU, .lcddr_count = 20U,
+            .vector_index = 22U,
+            .pr_address = 100, .pr_bit = 4,
+            .segment_pins = {{ { 0x22U, 4U }, { 0x22U, 5U }, { 0x22U, 6U }, { 0x22U, 7U }, { 0x34U, 2U }, { 0x28U, 7U }, { 0x28U, 6U }, { 0x28U, 5U }, { 0x28U, 4U }, { 0x28U, 3U }, { 0x28U, 2U }, { 0x28U, 1U }, { 0x28U, 0U }, { 0x34U, 1U }, { 0x34U, 0U }, { 0x2BU, 7U }, { 0x2BU, 6U }, { 0x2BU, 5U }, { 0x2BU, 4U }, { 0x2BU, 3U }, { 0x2BU, 2U }, { 0x2BU, 1U }, { 0x2BU, 0U }, { 0x34U, 4U }, { 0x34U, 3U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U }, { 0x0U, 0U } }},
+            .common_pins = {{ { 0x22U, 0U }, { 0x22U, 1U }, { 0x22U, 2U }, { 0x22U, 3U } }}
+        } }},
 
     .psc_count = 0U,
     .pscs = {{  }},

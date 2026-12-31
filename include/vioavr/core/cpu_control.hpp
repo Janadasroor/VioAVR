@@ -33,7 +33,8 @@ enum class ResetCause : u8 {
     power_on = 0,
     external = 1,
     brown_out = 2,
-    watchdog = 3
+    watchdog = 3,
+    software = 4
 };
 
 /**
@@ -88,6 +89,7 @@ public:
     [[nodiscard]] u8 mcusr() const noexcept { return mcusr_; }
     [[nodiscard]] u8 mcucr() const noexcept { return mcucr_; }
     void set_reset_cause(ResetCause cause) noexcept;
+    void preserve_and_set_reset_cause(u8 prev_mcusr, ResetCause cause) noexcept;
     void clear_mcusr() noexcept { mcusr_ = 0U; }
     
     using FrequencyChangedCallback = std::function<void(u32 new_hz)>;

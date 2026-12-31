@@ -18,14 +18,26 @@ public:
     explicit DefaultSyncEngine(std::unique_ptr<ISyncPolicy> policy) noexcept 
         : policy_(std::move(policy)) {}
 
-    void on_reset() noexcept override {
-        std::lock_guard lock(mutex_);
-        if (policy_) {
-            policy_->reset();
+    ~DefaultSyncEngine() override {
+        {
+            std::lock_guard lock(mutex_);
+            stopped_ = true;
+            resumed_ = true;
         }
-        resumed_ = false;
-        total_cycles_ = 0;
-        pin_changes_.clear();
+        cv_.notify_all();
+    }
+
+    void on_reset() noexcept override {
+        {
+            std::lock_guard lock(mutex_);
+            if (policy_) {
+                policy_->reset();
+            }
+            resumed_ = false;
+            total_cycles_ = 0;
+            pin_changes_.clear();
+        }
+        cv_.notify_all();
     }
 
     void on_cycles_advanced(u64 total_cycles, u64 /*delta_cycles*/) noexcept override {
@@ -41,6 +53,10 @@ public:
     void wait_until_resumed() override {
         std::unique_lock lock(mutex_);
         
+        if (stopped_) {
+            return;
+        }
+
         if (resumed_) {
             resumed_ = false;
             if (policy_) {
@@ -49,7 +65,10 @@ public:
             return;
         }
 
-        cv_.wait(lock, [this] { return resumed_; });
+        cv_.wait(lock, [this] { return resumed_ || stopped_; });
+        if (stopped_) {
+            return;
+        }
         resumed_ = false;
 
         if (policy_) {
@@ -85,6 +104,7 @@ private:
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     bool resumed_ {true};
+    bool stopped_ {false};
     u64 total_cycles_ {0};
     std::vector<PinStateChange> pin_changes_;
 };

@@ -144,7 +144,7 @@ inline constexpr DeviceDescriptor atmega328p {
             .ocra_pin_address = 0x25U, .ocra_pin_bit = 3U, .ocrb_pin_address = 0x2BU, .ocrb_pin_bit = 3U,
             .t_pin_address = 0x0U, .t_pin_bit = 0U,
             .tosc1_pin_address = 0x23U, .tosc1_pin_bit = 6U, .tosc2_pin_address = 0x23U, .tosc2_pin_bit = 7U,
-            .wgm0_mask = 0x0U, .wgm2_mask = 0x8U, .cs_mask = 0x7U,
+            .wgm0_mask = 0x03U, .wgm2_mask = 0x8U, .cs_mask = 0x7U,
             .as2_mask = 0x20U, .exclk_mask = 0x40U, .tcn2ub_mask = 0x10U,
             .ocr2aub_mask = 0x8U, .ocr2bub_mask = 0x4U,
             .tcr2aub_mask = 0x2U, .tcr2bub_mask = 0x1U,

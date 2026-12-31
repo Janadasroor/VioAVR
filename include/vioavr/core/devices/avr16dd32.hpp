@@ -47,6 +47,7 @@ inline constexpr DeviceDescriptor avr16dd32 {
             .winlt_address = 0x612U,
             .winht_address = 0x614U,
             .res_ready_vector_index = 26U,
+            .wcomp_vector_index = 27U,
             .user_event_address = 0x228U,
             .is_12bit_default = true,
         }
@@ -196,6 +197,7 @@ inline constexpr DeviceDescriptor avr16dd32 {
     }},
 
     .evsys = {
+            .strobe_address = 0x200U,
     },
 
     .ccl = {
@@ -244,6 +246,7 @@ inline constexpr DeviceDescriptor avr16dd32 {
             .output_bit_index = 3U,
         },
         },
+        .vector_index = 7U,
     },
 
     .portmux = {

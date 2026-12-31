@@ -85,7 +85,7 @@ public:
      */
     void stop();
 
-    [[nodiscard]] bool is_connected() const { return client_fd_ != kInvalidSocket; }
+    [[nodiscard]] bool is_connected() const { return client_fd_.load() != kInvalidSocket; }
     [[nodiscard]] uint16_t port() const { return port_.load(); }
 
     // ITraceHook implementation
@@ -101,7 +101,7 @@ private:
     void client_loop();
     
     // Packet Handling
-    std::string receive_packet();
+    bool receive_packet(std::string& out_packet, bool& out_checksum_error);
     void send_packet(const std::string& data);
     void handle_packet(const std::string& packet);
 
@@ -122,19 +122,24 @@ private:
     static uint8_t checksum(const std::string& data);
     static std::string hex_encode(const void* data, size_t len);
     static std::vector<uint8_t> hex_decode(const std::string& hex);
+    static std::string rsp_unescape(const std::string& raw);
     void send_trap();
 
     SockWrapper sock_wrapper_;
     AvrCpu& cpu_;
     MemoryBus& bus_;
     std::atomic<uint16_t> port_ {0};
-    socket_t server_fd_ {kInvalidSocket};
-    socket_t client_fd_ {kInvalidSocket};
+    std::atomic<socket_t> server_fd_ {kInvalidSocket};
+    std::atomic<socket_t> client_fd_ {kInvalidSocket};
     
     std::thread listen_thread_;
     std::atomic<bool> running_ {false};
+    std::atomic<bool> waiting_for_stop_ {false};
     std::set<u32> breakpoints_;
     mutable std::mutex mutex_;
+    mutable std::mutex send_mutex_;
+    mutable std::mutex cpu_mutex_;
+    mutable std::mutex socket_mutex_;
 };
 
 } // namespace vioavr::core

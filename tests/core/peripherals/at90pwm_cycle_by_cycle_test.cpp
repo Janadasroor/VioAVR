@@ -39,7 +39,8 @@ TEST_CASE("AT90PWM - Cycle-by-Cycle Overcurrent Protection Fidelity") {
     // PSOC0 bit 0 = 1 (POENA)
     psc.write(psc_desc.psoc_address, 0x01);
 
-    // 4. Start PSC0
+    // 4. Start PSC0 with fault input de-asserted (active-high PELEV=1)
+    psc.notify_fault(false, 0);
     psc.write(psc_desc.pctl_address, psc_desc.prun_mask);
 
     // --- EXECUTION ---
@@ -99,6 +100,7 @@ TEST_CASE("AT90PWM - Multi-Comparator Fault Routing") {
     psc.write(psc_desc.pfrc0a_address, 0x24);
     
     psc.write(psc_desc.psoc_address, 0x01); // POENA
+    psc.notify_fault(false, 0);
     psc.write(psc_desc.pctl_address, psc_desc.prun_mask);
     
     // Tick to establish output A as HIGH

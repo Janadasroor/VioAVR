@@ -28,11 +28,14 @@ inline constexpr DeviceDescriptor attiny1634 {
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x20U,
+            .adch_address = 0x21U,
             .adcsra_address = 0x23U,
             .adcsrb_address = 0x22U,
             .admux_address = 0x24U,
             .vector_index = 14U,
             .didr0_address = 0x60U,
+            .didr2_address = 0x62U,
         }
     }},
 
@@ -40,6 +43,7 @@ inline constexpr DeviceDescriptor attiny1634 {
     .acs = {{
         {
             .acsr_address = 0x26U,
+            .vector_index = 13U,
         }
     }},
 
@@ -85,7 +89,11 @@ inline constexpr DeviceDescriptor attiny1634 {
     .ext_interrupt_count = 1U,
     .ext_interrupts = {{
         {
+            .eicra_address = 0x56U,
+            .eimsk_address = 0x5CU,
+            .eifr_address = 0x5BU,
             .vector_indices = { 1U, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF },
+            .int_masks = {{ 0x40U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U }}
         }
     }},
 
@@ -96,8 +104,54 @@ inline constexpr DeviceDescriptor attiny1634 {
             .ucsra_address = 0x46U,
             .ucsrb_address = 0x45U,
             .ucsrc_address = 0x44U,
+            .ubrrl_address = 0x41U,
+            .ubrrh_address = 0x42U,
+            .rx_vector_index = 16U,
+            .udre_vector_index = 17U,
+            .tx_vector_index = 18U,
         },
         {
+            .udr_address = 0x73U,
+            .ucsra_address = 0x79U,
+            .ucsrb_address = 0x78U,
+            .ucsrc_address = 0x77U,
+            .ubrrl_address = 0x74U,
+            .ubrrh_address = 0x75U,
+            .rx_vector_index = 20U,
+            .udre_vector_index = 21U,
+            .tx_vector_index = 22U,
+            .uart_index = 1U,
+        }
+    }},
+
+    .pcint_count = 3U,
+    .pcints = {{
+        {
+            .pcicr_address = 0x5CU,
+            .pcifr_address = 0x5BU,
+            .pcmsk_address = 0x47U,
+            .pcicr_enable_mask = 0x8U,
+            .pcifr_flag_mask = 0x8U,
+            .vector_index = 2U,
+            .port_pin_address = 0x2FU,
+        },
+        {
+            .pcicr_address = 0x5CU,
+            .pcifr_address = 0x5BU,
+            .pcmsk_address = 0x48U,
+            .pcicr_enable_mask = 0x10U,
+            .pcifr_flag_mask = 0x10U,
+            .vector_index = 3U,
+            .port_pin_address = 0x2BU,
+        },
+        {
+            .pcicr_address = 0x5CU,
+            .pcifr_address = 0x5BU,
+            .pcmsk_address = 0x49U,
+            .pcicr_enable_mask = 0x20U,
+            .pcifr_flag_mask = 0x20U,
+            .vector_index = 4U,
+            .port_pin_address = 0x27U,
         }
     }},
 

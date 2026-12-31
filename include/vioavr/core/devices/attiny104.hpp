@@ -42,12 +42,27 @@ inline constexpr DeviceDescriptor attiny104 {
     .acs = {{
         {
             .acsr_address = 0x1FU,
+            .vector_index = 8U,
         }
     }},
 
     .timer16_count = 1U,
     .timers16 = {{
         {
+            .tcnt_address = 0x28U,
+            .ocra_address = 0x26U,
+            .ocrb_address = 0x24U,
+            .icr_address = 0x22U,
+            .tifr_address = 0x2AU,
+            .timsk_address = 0x2BU,
+            .tccra_address = 0x2EU,
+            .tccrb_address = 0x2DU,
+            .tccrc_address = 0x2CU,
+            .timer_index = 0U,
+            .capture_vector_index = 4U,
+            .compare_a_vector_index = 6U,
+            .compare_b_vector_index = 7U,
+            .overflow_vector_index = 5U,
         }
     }},
 
@@ -64,6 +79,38 @@ inline constexpr DeviceDescriptor attiny104 {
     .uart_count = 1U,
     .uarts = {{
         {
+            .udr_address = 0x8U,
+            .ucsra_address = 0xEU,
+            .ucsrb_address = 0xDU,
+            .ucsrc_address = 0xCU,
+            .ubrrl_address = 0x9U,
+            .ubrrh_address = 0xAU,
+            .rx_vector_index = 13U,
+            .udre_vector_index = 14U,
+            .tx_vector_index = 15U,
+            .uart_index = 0U,
+        }
+    }},
+
+    .pcint_count = 2U,
+    .pcints = {{
+        {
+            .pcicr_address = 0x12U,
+            .pcifr_address = 0x11U,
+            .pcmsk_address = 0xFU,
+            .pcicr_enable_mask = 0x1U,
+            .pcifr_flag_mask = 0x1U,
+            .vector_index = 2U,
+            .port_pin_address = 0x0U,
+        },
+        {
+            .pcicr_address = 0x12U,
+            .pcifr_address = 0x11U,
+            .pcmsk_address = 0x10U,
+            .pcicr_enable_mask = 0x2U,
+            .pcifr_flag_mask = 0x2U,
+            .vector_index = 3U,
+            .port_pin_address = 0x4U,
         }
     }},
 

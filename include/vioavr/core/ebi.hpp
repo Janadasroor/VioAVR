@@ -36,6 +36,7 @@ public:
     [[nodiscard]] u16 cs_start(u8 cs_index) const noexcept;
     [[nodiscard]] u16 cs_end(u8 cs_index) const noexcept;
     [[nodiscard]] u8 get_wait_states() const noexcept;
+    [[nodiscard]] u8 get_wait_states(u16 address) const noexcept;
 
     // Backward-compat aliases for CS0
     [[nodiscard]] bool is_cs0_active() const noexcept { return is_cs_active(0); }

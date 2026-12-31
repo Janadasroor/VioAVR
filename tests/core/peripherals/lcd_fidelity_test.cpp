@@ -130,15 +130,15 @@ TEST_CASE("LCD Controller: Hardware-Accurate Timing") {
         CHECK((bus.read_data(0xE4) & 0x10) != 0);
     }
 
-    SUBCASE("Custom timing (P=64, K=16, D=3)") {
-        // LCDFRR: PS=1 (64), CD=3 (K=2^(3+1)=16) -> 0x13
-        // LCDCRB: MUX=2 (1/3) -> 0x20
+    SUBCASE("Custom timing (P=64, K=6, D=4)") {
+        // LCDFRR: PS=1 (64), CD=3 (D=3+1=4) -> 0x13
+        // LCDCRB: MUX=2 (1/3 duty -> K=3*2=6) -> 0x20
         bus.write_data(0xE6, 0x13);
         bus.write_data(0xE5, 0x20);
         bus.write_data(0xE4, 0x80); // Enable
         
-        // Cycles = 64 * 16 * 3 = 3072
-        bus.tick_peripherals(3071);
+        // Cycles = 64 * 6 * 4 = 1536
+        bus.tick_peripherals(1535);
         CHECK((bus.read_data(0xE4) & 0x10) == 0);
         
         bus.tick_peripherals(1);

@@ -72,7 +72,7 @@ TEST_CASE("AT90PWM316 DAC Fidelity") {
     
     auto state = bus.pin_mux()->get_state_by_address(0x23, 1); // PB1/DACOUT
     CHECK(state.owner == PinOwner::dac);
-    CHECK(state.voltage == doctest::Approx(512.0 / 1024.0));
+    CHECK(state.voltage == doctest::Approx(512.0 / 1024.0 * 5.0));
 }
 
 TEST_CASE("AT90PWM316 - EUSART Timing") {
@@ -724,8 +724,8 @@ TEST_CASE("AT90PWM316 - OpAmp Gain and Fidelity") {
     // 6. Test Clipping
     pin_mux.update_analog_pin_by_address(0x23, 3, PinOwner::external, 0.2); // Pos = 0.2V
     machine->run(1);
-    // (0.2 - 0.05) * 20 = 3.0V -> Clip to 1.0V
-    CHECK(amps[0]->voltage_out() == doctest::Approx(1.0));
+    // (0.2 - 0.05) * 20 = 3.0V (within 5.0V Vref rail)
+    CHECK(amps[0]->voltage_out() == doctest::Approx(3.0));
 
     // 7. Disable
     bus.write_data(amp0csr, 0x00);

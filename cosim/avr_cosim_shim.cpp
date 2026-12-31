@@ -203,13 +203,19 @@ static void shim_step(struct co_info* info)
     for (int c = 0; c < multi->num_chips; c++) {
         struct ChipState* chip = &multi->chips[c];
 
-        double delta = info->vtime - chip->last_vtime;
-        if (delta > 0) {
-            chip->last_vtime = info->vtime;
-            chip->accumulated_time += delta;
-            const double min_step = (multi->min_step > 0.0) ? multi->min_step : 1.0e-6;
-            if (chip->accumulated_time >= min_step) {
-                vioavr_step_duration(chip->avr, chip->accumulated_time);
+        /* Handle new transient run reset without corrupting committed time. */
+        if (info->vtime == 0.0 && chip->last_vtime > 0.0) {
+            chip->last_vtime = 0.0;
+            chip->accumulated_time = 0.0;
+        }
+        /* Compute elapsed time strictly from the last committed ISS vtime so
+         * rejected/retried SPICE sub-steps never drift or double-count time. */
+        double unsimulated = info->vtime - chip->last_vtime;
+        const double min_step = (multi->min_step > 0.0) ? multi->min_step : 1.0e-6;
+        if (unsimulated >= min_step) {
+            {
+                vioavr_step_duration(chip->avr, unsimulated);
+                chip->last_vtime = info->vtime;
                 chip->accumulated_time = 0.0;
 
                 /* HC-05 (PTY and timed injections) is only enabled on chip 0. */

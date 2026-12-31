@@ -61,23 +61,55 @@ void Dma::reset() noexcept {
     intctrl_ = 0;
     intflags_ = 0;
     dbgctrl_ = 0;
-    int_pending_ = false;
+    last_channel_ = 0;
     for (auto& c : channels_) {
         c = Channel{};
     }
 }
 
-void Dma::tick(u64 elapsed_cycles) noexcept {
-    if (!is_enabled()) return;
-
+void Dma::sync_global_intflags() noexcept {
+    u8 flags = 0;
     for (u8 i = 0; i < desc_.channel_count; ++i) {
+        if (channels_[i].intflags & 0x01U) {
+            flags |= static_cast<u8>(1U << i); // CHi TRNIF
+        }
+        if (channels_[i].intflags & 0x02U) {
+            flags |= static_cast<u8>(1U << (i + 4U)); // CHi ERRIF
+        }
+    }
+    intflags_ = flags;
+}
+
+u8 Dma::compute_status() const noexcept {
+    u8 s = 0;
+    for (u8 i = 0; i < desc_.channel_count && i < 4U; ++i) {
+        if (channels_[i].pending_trigger) {
+            s |= static_cast<u8>(1U << i); // CHiPEND
+        }
+        if (channels_[i].busy) {
+            s |= static_cast<u8>(1U << (i + 4U)); // CHiBUSY
+        }
+    }
+    return s;
+}
+
+void Dma::tick(u64 elapsed_cycles) noexcept {
+    if (!is_enabled() || !bus_ || desc_.channel_count == 0U) return;
+
+    const bool round_robin = ((ctrla_ & 0x0CU) == 0x0CU);
+    const u8 count = desc_.channel_count;
+    const u8 start_idx = round_robin ? static_cast<u8>((last_channel_ + 1U) % count) : 0U;
+
+    for (u8 offset = 0; offset < count; ++offset) {
+        const u8 i = static_cast<u8>((start_idx + offset) % count);
         auto& c = channels_[i];
-        if (c.pending_trigger && !c.busy && c.remaining_count > 0) {
+        if (c.pending_trigger && !c.busy && c.remaining_count > 0U) {
             start_transfer(i);
         }
         if (c.busy) {
             c.xfer.cycle_accumulator += elapsed_cycles;
             process_transfer_beats(i);
+            last_channel_ = i;
         }
     }
 }
@@ -93,8 +125,8 @@ void Dma::start_transfer(u8 channel_idx) noexcept {
     c.xfer.beats_in_burst = 0;
 
     switch (c.xfer.trigact) {
-        case 0: c.xfer.beats_remaining = static_cast<u16>(c.remaining_count); break;
-        case 1: c.xfer.beats_remaining = static_cast<u16>(c.remaining_count); break;
+        case 0: c.xfer.beats_remaining = c.remaining_count; break;
+        case 1: c.xfer.beats_remaining = c.remaining_count; break;
         case 2: c.xfer.beats_remaining = c.xfer.block_size; break;
         case 3: c.xfer.beats_remaining = c.xfer.block_size; break;
         default: c.xfer.beats_remaining = 1; break;
@@ -102,11 +134,12 @@ void Dma::start_transfer(u8 channel_idx) noexcept {
 }
 
 void Dma::try_reload_descriptor(u8 channel_idx) noexcept {
+    if (!bus_) return;
     auto& c = channels_[channel_idx];
     const auto& cd = desc_.channels[channel_idx];
 
     if (!reload_enabled(c.ctrlb) || cd.descaddr_address == 0) return;
-    if (c.descaddr == 0) return;
+    if (c.descaddr == 0 || c.descaddr > 0xFFF6U) return;
 
     // Descriptor layout in SRAM:
     //   +0: SRCADDR low, +1: SRCADDR high
@@ -122,31 +155,32 @@ void Dma::try_reload_descriptor(u8 channel_idx) noexcept {
     u8  new_ctrldata = bus_->read_data(base + 6);
     u16 next_desc = static_cast<u16>(bus_->read_data(base + 8) | (static_cast<u16>(bus_->read_data(base + 9)) << 8));
 
-    c.srcaddr = new_src;
-    c.dstaddr = new_dst;
-    c.cnt = new_cnt;
-    c.remaining_count = new_cnt;
-    c.descaddr = next_desc;
-
+    // Evaluate reload controls BEFORE overwriting active registers (DMA-03).
     // CTRLDATA: bits0-1 = SRCRELOAD, bits2-3 = DSTRELOAD, bit4 = CNTRELOAD
-    if ((new_ctrldata & 0x03) == 0) c.srcaddr = c.srcaddr; // keep
-    else if ((new_ctrldata & 0x03) == 1) c.srcaddr = new_src; // reload from descriptor
-    else if ((new_ctrldata & 0x03) == 2) c.srcaddr = new_src; // same as 1 for simplicity
-
-    if ((new_ctrldata & 0x0C) == 0) c.dstaddr = c.dstaddr;
-    else if ((new_ctrldata & 0x0C) == 0x04) c.dstaddr = new_dst;
-
-    if (!(new_ctrldata & 0x10)) {
-        // CNTRELOAD: if bit4=0, reload counter; if bit4=1, keep running count
-        c.cnt = new_cnt;
-        c.remaining_count = new_cnt;
+    const u8 srcreload = new_ctrldata & 0x03U;
+    if (srcreload != 0U) {
+        c.srcaddr = new_src;
     }
+
+    const u8 dstreload = (new_ctrldata >> 2U) & 0x03U;
+    if (dstreload != 0U) {
+        c.dstaddr = new_dst;
+    }
+
+    if ((new_ctrldata & 0x10U) == 0U) {
+        // CNTRELOAD: if bit4=0, reload counter from descriptor; if bit4=1, keep running count
+        c.cnt = new_cnt;
+        c.remaining_count = effective_transfer_count(new_cnt);
+    }
+
+    c.descaddr = next_desc;
 }
 
 void Dma::process_transfer_beats(u8 channel_idx) noexcept {
+    if (!bus_) return;
     auto& c = channels_[channel_idx];
 
-    while (c.xfer.beats_remaining > 0 && c.remaining_count > 0) {
+    while (c.xfer.beats_remaining > 0U && c.remaining_count > 0U) {
         u8 ws_src = bus_->get_wait_states(c.srcaddr);
         u8 ws_dst = bus_->get_wait_states(c.dstaddr);
         u16 beat_cost = static_cast<u16>(1 + ws_src + 1 + ws_dst);
@@ -165,47 +199,46 @@ void Dma::process_transfer_beats(u8 channel_idx) noexcept {
             srcinc = (c.ctrla >> 6) & 0x03U;
             dstinc = (c.ctrla >> 4) & 0x03U;
         }
+        // 0=fixed, 1=inc, 2=dec, 3=fixed/reload (do not stride by +2; DMA-05)
         if (srcinc == 0x01U) c.srcaddr++;
         else if (srcinc == 0x02U) c.srcaddr--;
-        else if (srcinc >= 0x03U) c.srcaddr += 2;
         if (dstinc == 0x01U) c.dstaddr++;
         else if (dstinc == 0x02U) c.dstaddr--;
-        else if (dstinc >= 0x03U) c.dstaddr += 2;
 
         c.remaining_count--;
         c.xfer.beats_remaining--;
         c.xfer.beats_in_burst++;
         c.xfer.cycle_accumulator -= beat_cost;
 
-        if (c.remaining_count == 0) {
-            c.intflags |= 0x01;
-            if (c.intctrl & 0x01) int_pending_ = true;
+        if (c.remaining_count == 0U) {
+            c.intflags |= 0x01U;
+            sync_global_intflags();
             c.busy = false;
             c.xfer.started = false;
             c.xfer.cycle_accumulator = 0;
 
             // Try to chain to next descriptor
             try_reload_descriptor(channel_idx);
-            if (c.remaining_count > 0) {
+            if (c.remaining_count > 0U) {
                 start_transfer(channel_idx);
             }
             return;
         }
     }
 
-    if (c.xfer.beats_remaining == 0 && c.remaining_count > 0) {
+    if (c.xfer.beats_remaining == 0U && c.remaining_count > 0U) {
         switch (c.xfer.trigact) {
             case 0:
                 c.busy = false;
                 c.xfer.started = false;
                 c.xfer.cycle_accumulator = 0;
                 try_reload_descriptor(channel_idx);
-                if (c.remaining_count > 0) {
+                if (c.remaining_count > 0U) {
                     start_transfer(channel_idx);
                 }
                 break;
             case 1:
-                c.xfer.beats_remaining = static_cast<u16>(c.remaining_count);
+                c.xfer.beats_remaining = c.remaining_count;
                 break;
             case 2:
                 c.busy = false;
@@ -226,94 +259,119 @@ std::span<const AddressRange> Dma::mapped_ranges() const noexcept {
 }
 
 u8 Dma::read(u16 address) noexcept {
-    if (address == desc_.ctrla_address) return ctrla_;
-    if (address == desc_.status_address) return status_;
-    if (address == desc_.intctrl_address) return intctrl_;
-    if (address == desc_.intflags_address) return intflags_;
-    if (address == desc_.dbgctrl_address) return dbgctrl_;
+    if (desc_.ctrla_address != 0U && address == desc_.ctrla_address) return ctrla_;
+    if (desc_.status_address != 0U && address == desc_.status_address) return compute_status();
+    if (desc_.intctrl_address != 0U && address == desc_.intctrl_address) return intctrl_;
+    if (desc_.intflags_address != 0U && address == desc_.intflags_address) return intflags_;
+    if (desc_.dbgctrl_address != 0U && address == desc_.dbgctrl_address) return dbgctrl_;
 
     for (u8 i = 0; i < desc_.channel_count; ++i) {
         const auto& cd = desc_.channels[i];
         auto& c = channels_[i];
-        if (address == cd.ctrla_address) return c.ctrla;
-        if (address == cd.ctrlb_address) return c.ctrlb;
-        if (address == cd.addrctrl_address) return c.addrctrl;
-        if (address == cd.srcaddr_address) return c.srcaddr & 0xFF;
-        if (address == cd.srcaddr_address + 1) return (c.srcaddr >> 8) & 0xFF;
-        if (address == cd.dstaddr_address) return c.dstaddr & 0xFF;
-        if (address == cd.dstaddr_address + 1) return (c.dstaddr >> 8) & 0xFF;
-        if (address == cd.cnt_address) return c.remaining_count & 0xFF;
-        if (address == cd.cnt_address + 1) return (c.remaining_count >> 8) & 0xFF;
-        if (address == cd.descaddr_address) return c.descaddr & 0xFF;
-        if (address == cd.descaddr_address + 1) return (c.descaddr >> 8) & 0xFF;
-        if (address == cd.trigsrc_address) return c.trigsrc;
-        if (address == cd.intctrl_address) return c.intctrl;
-        if (address == cd.intflags_address) return c.intflags;
+        if (cd.ctrla_address != 0U && address == cd.ctrla_address) return c.ctrla;
+        if (cd.ctrlb_address != 0U && address == cd.ctrlb_address) return c.ctrlb;
+        if (cd.addrctrl_address != 0U && address == cd.addrctrl_address) return c.addrctrl;
+        if (cd.srcaddr_address != 0U) {
+            if (address == cd.srcaddr_address) return static_cast<u8>(c.srcaddr & 0xFFU);
+            if (address == static_cast<u16>(cd.srcaddr_address + 1U)) return static_cast<u8>((c.srcaddr >> 8U) & 0xFFU);
+        }
+        if (cd.dstaddr_address != 0U) {
+            if (address == cd.dstaddr_address) return static_cast<u8>(c.dstaddr & 0xFFU);
+            if (address == static_cast<u16>(cd.dstaddr_address + 1U)) return static_cast<u8>((c.dstaddr >> 8U) & 0xFFU);
+        }
+        if (cd.cnt_address != 0U) {
+            const u16 cnt_rb = static_cast<u16>(c.remaining_count & 0xFFFFU);
+            if (address == cd.cnt_address) return static_cast<u8>(cnt_rb & 0xFFU);
+            if (address == static_cast<u16>(cd.cnt_address + 1U)) return static_cast<u8>((cnt_rb >> 8U) & 0xFFU);
+        }
+        if (cd.descaddr_address != 0U) {
+            if (address == cd.descaddr_address) return static_cast<u8>(c.descaddr & 0xFFU);
+            if (address == static_cast<u16>(cd.descaddr_address + 1U)) return static_cast<u8>((c.descaddr >> 8U) & 0xFFU);
+        }
+        if (cd.trigsrc_address != 0U && address == cd.trigsrc_address) return c.trigsrc;
+        if (cd.intctrl_address != 0U && address == cd.intctrl_address) return c.intctrl;
+        if (cd.intflags_address != 0U && address == cd.intflags_address) return c.intflags;
     }
 
     return 0;
 }
 
 void Dma::write(u16 address, u8 value) noexcept {
-    if (address == desc_.ctrla_address) {
+    if (desc_.ctrla_address != 0U && address == desc_.ctrla_address) {
         ctrla_ = value;
-    } else if (address == desc_.status_address) {
-    } else if (address == desc_.intctrl_address) {
+    } else if (desc_.status_address != 0U && address == desc_.status_address) {
+        // Read-only status register
+    } else if (desc_.intctrl_address != 0U && address == desc_.intctrl_address) {
         intctrl_ = value;
-    } else if (address == desc_.intflags_address) {
-        intflags_ &= ~value;
-        if (!(intflags_ & 0x01)) int_pending_ = false;
-    } else if (address == desc_.dbgctrl_address) {
+    } else if (desc_.intflags_address != 0U && address == desc_.intflags_address) {
+        // W1C global flags mirrored to per-channel flags (DMA-02)
+        for (u8 i = 0; i < desc_.channel_count; ++i) {
+            if (value & static_cast<u8>(1U << i)) {
+                channels_[i].intflags &= static_cast<u8>(~0x01U);
+            }
+            if (value & static_cast<u8>(1U << (i + 4U))) {
+                channels_[i].intflags &= static_cast<u8>(~0x02U);
+            }
+        }
+        sync_global_intflags();
+    } else if (desc_.dbgctrl_address != 0U && address == desc_.dbgctrl_address) {
         dbgctrl_ = value;
     } else {
         for (u8 i = 0; i < desc_.channel_count; ++i) {
             const auto& cd = desc_.channels[i];
             auto& c = channels_[i];
-            if (address == cd.ctrla_address) {
+            if (cd.ctrla_address != 0U && address == cd.ctrla_address) {
+                const bool was_enabled = (c.ctrla & 0x01U) != 0U;
+                const bool now_enabled = (value & 0x01U) != 0U;
                 c.ctrla = value;
-                if (value & 0x01) {
-                    c.remaining_count = c.cnt;
+                if (!was_enabled && now_enabled) {
+                    // Only reload on 0 -> 1 ENABLE transition; 0 maps to 65536 (DMA-01, DMA-06)
+                    c.remaining_count = effective_transfer_count(c.cnt);
+                } else if (!now_enabled) {
+                    c.busy = false;
+                    c.pending_trigger = false;
+                    c.xfer.started = false;
+                    c.xfer.beats_remaining = 0;
+                    c.xfer.cycle_accumulator = 0;
                 }
-            } else if (address == cd.ctrlb_address) {
+            } else if (cd.ctrlb_address != 0U && address == cd.ctrlb_address) {
                 c.ctrlb = value;
-            } else if (address == cd.addrctrl_address) {
+            } else if (cd.addrctrl_address != 0U && address == cd.addrctrl_address) {
                 c.addrctrl = value;
-            } else if (address == cd.srcaddr_address) {
-                c.srcaddr = (c.srcaddr & 0xFF00) | value;
-            } else if (address == cd.srcaddr_address + 1) {
-                c.srcaddr = (c.srcaddr & 0x00FF) | (static_cast<u16>(value) << 8);
-            } else if (address == cd.dstaddr_address) {
-                c.dstaddr = (c.dstaddr & 0xFF00) | value;
-            } else if (address == cd.dstaddr_address + 1) {
-                c.dstaddr = (c.dstaddr & 0x00FF) | (static_cast<u16>(value) << 8);
-            } else if (address == cd.cnt_address) {
-                c.cnt = (c.cnt & 0xFF00) | value;
+            } else if (cd.srcaddr_address != 0U && address == cd.srcaddr_address) {
+                c.srcaddr = static_cast<u16>((c.srcaddr & 0xFF00U) | value);
+            } else if (cd.srcaddr_address != 0U && address == static_cast<u16>(cd.srcaddr_address + 1U)) {
+                c.srcaddr = static_cast<u16>((c.srcaddr & 0x00FFU) | (static_cast<u16>(value) << 8U));
+            } else if (cd.dstaddr_address != 0U && address == cd.dstaddr_address) {
+                c.dstaddr = static_cast<u16>((c.dstaddr & 0xFF00U) | value);
+            } else if (cd.dstaddr_address != 0U && address == static_cast<u16>(cd.dstaddr_address + 1U)) {
+                c.dstaddr = static_cast<u16>((c.dstaddr & 0x00FFU) | (static_cast<u16>(value) << 8U));
+            } else if (cd.cnt_address != 0U && address == cd.cnt_address) {
+                c.cnt = static_cast<u16>((c.cnt & 0xFF00U) | value);
                 if (!(c.ctrla & 0x01U)) c.remaining_count = c.cnt;
-            } else if (address == cd.cnt_address + 1) {
-                c.cnt = (c.cnt & 0x00FF) | (static_cast<u16>(value) << 8);
+            } else if (cd.cnt_address != 0U && address == static_cast<u16>(cd.cnt_address + 1U)) {
+                c.cnt = static_cast<u16>((c.cnt & 0x00FFU) | (static_cast<u16>(value) << 8U));
                 if (!(c.ctrla & 0x01U)) c.remaining_count = c.cnt;
-            } else if (address == cd.descaddr_address) {
-                c.descaddr = (c.descaddr & 0xFF00) | value;
-            } else if (address == cd.descaddr_address + 1) {
-                c.descaddr = (c.descaddr & 0x00FF) | (static_cast<u16>(value) << 8);
-            } else if (address == cd.trigsrc_address) {
+            } else if (cd.descaddr_address != 0U && address == cd.descaddr_address) {
+                c.descaddr = static_cast<u16>((c.descaddr & 0xFF00U) | value);
+            } else if (cd.descaddr_address != 0U && address == static_cast<u16>(cd.descaddr_address + 1U)) {
+                c.descaddr = static_cast<u16>((c.descaddr & 0x00FFU) | (static_cast<u16>(value) << 8U));
+            } else if (cd.trigsrc_address != 0U && address == cd.trigsrc_address) {
                 c.trigsrc = value;
-            } else if (address == cd.intctrl_address) {
+            } else if (cd.intctrl_address != 0U && address == cd.intctrl_address) {
                 c.intctrl = value;
-            } else if (address == cd.intflags_address) {
-                c.intflags &= ~value;
+            } else if (cd.intflags_address != 0U && address == cd.intflags_address) {
+                c.intflags &= static_cast<u8>(~value);
+                sync_global_intflags();
             }
         }
     }
 }
 
 bool Dma::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    if (int_pending_ && desc_.vector_index != 0xFF) {
-        request.vector_index = desc_.vector_index;
-        return true;
-    }
+    if (desc_.vector_index == 0xFFU) return false;
     for (u8 i = 0; i < desc_.channel_count; ++i) {
-        if ((channels_[i].intflags & 0x01) && (channels_[i].intctrl & 0x01)) {
+        if ((channels_[i].intflags & channels_[i].intctrl & 0x03U) != 0U) {
             request.vector_index = desc_.vector_index;
             return true;
         }
@@ -322,16 +380,11 @@ bool Dma::pending_interrupt_request(InterruptRequest& request) const noexcept {
 }
 
 bool Dma::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (int_pending_ && desc_.vector_index != 0xFF) {
-        request.vector_index = desc_.vector_index;
-        int_pending_ = false;
-        intflags_ &= ~0x01;
-        return true;
-    }
+    if (desc_.vector_index == 0xFFU) return false;
     for (u8 i = 0; i < desc_.channel_count; ++i) {
-        if ((channels_[i].intflags & 0x01) && (channels_[i].intctrl & 0x01)) {
+        const u8 pending = static_cast<u8>(channels_[i].intflags & channels_[i].intctrl & 0x03U);
+        if (pending != 0U) {
             request.vector_index = desc_.vector_index;
-            channels_[i].intflags &= ~0x01;
             return true;
         }
     }

@@ -81,12 +81,23 @@ public:
     // Hand a received character to the shared data register.
     void set_rx_word(u16 word) noexcept {
         udr_rx_ = word; // widened: the EUSART shares this register
+        rx_fifo_[0] = RxFifoEntry{word, ((word >> 8U) & 0x01U) != 0U, false, false};
+        rx_fifo_read_idx_ = 0U;
+        rx_fifo_write_idx_ = 1U;
+        rx_fifo_count_ = 1U;
         ucsra_ |= desc_.rxc_mask;
         update_interrupt_state();
     }
     [[nodiscard]] u16 rx_word() const noexcept { return udr_rx_; }
 
 private:
+    struct RxFifoEntry {
+        u16 data {};
+        bool bit9 {};
+        bool fe {};
+        bool upe {};
+    };
+
     std::string name_;
     UartDescriptor desc_;
     PinMux* pin_mux_;
@@ -101,6 +112,12 @@ private:
     u8 ucsrc_ {};
     u8 ubrrh_ {};
     u8 ubrrl_ {};
+    bool ucsrc_read_next_ {};
+
+    std::array<RxFifoEntry, 2> rx_fifo_ {};
+    u8 rx_fifo_read_idx_ {};
+    u8 rx_fifo_write_idx_ {};
+    u8 rx_fifo_count_ {};
 
     // Bit-level simulation
     bool tx_active_ {};
@@ -129,6 +146,8 @@ private:
 
     std::deque<u16> tx_output_queue_;
 
+    void push_rx_fifo(u16 data, bool fe, bool upe) noexcept;
+    void load_front_rx_entry() noexcept;
     [[nodiscard]] bool power_reduction_enabled() const noexcept;
     void update_interrupt_state() noexcept;
 };

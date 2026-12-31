@@ -87,7 +87,7 @@ inline constexpr DeviceDescriptor atmega3250pa {
     .timers8 = {{ {
             .tcnt_address = 0x46U, .ocra_address = 0x47U, .ocrb_address = 0x0U, .tifr_address = 0x35U, .timsk_address = 0x6EU, .tccra_address = 0x44U, .tccrb_address = 0x0U, .assr_address = 0x0U,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .assr_reset = 0x0U,
-            .compare_a_vector_index = 0U,
+            .compare_a_vector_index = 10U,
             .compare_b_vector_index = 0U,
             .overflow_vector_index = 11U,
             .ocra_pin_address = 0x0U, .ocra_pin_bit = 0U, .ocrb_pin_address = 0x0U, .ocrb_pin_bit = 0U,
@@ -110,7 +110,7 @@ inline constexpr DeviceDescriptor atmega3250pa {
         {
             .tcnt_address = 0xB2U, .ocra_address = 0xB3U, .ocrb_address = 0x0U, .tifr_address = 0x37U, .timsk_address = 0x70U, .tccra_address = 0xB0U, .tccrb_address = 0x0U, .assr_address = 0xB6U,
             .tccra_reset = 0x0U, .tccrb_reset = 0x0U, .assr_reset = 0x0U,
-            .compare_a_vector_index = 0U,
+            .compare_a_vector_index = 4U,
             .compare_b_vector_index = 0U,
             .overflow_vector_index = 5U,
             .ocra_pin_address = 0x0U, .ocra_pin_bit = 0U, .ocrb_pin_address = 0x0U, .ocrb_pin_bit = 0U,
@@ -218,31 +218,31 @@ inline constexpr DeviceDescriptor atmega3250pa {
     
     .pcint_count = 4U,
     .pcints = {{ {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6BU,
-            .pcicr_enable_mask = 0x1U, .pcifr_flag_mask = 0x1U,
+            .pcicr_enable_mask = 0x10U, .pcifr_flag_mask = 0x10U,
             .vector_index = 2U
         },
         {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6CU,
-            .pcicr_enable_mask = 0x2U, .pcifr_flag_mask = 0x2U,
+            .pcicr_enable_mask = 0x20U, .pcifr_flag_mask = 0x20U,
             .vector_index = 3U
         },
         {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6DU,
-            .pcicr_enable_mask = 0x4U, .pcifr_flag_mask = 0x4U,
+            .pcicr_enable_mask = 0x40U, .pcifr_flag_mask = 0x40U,
             .vector_index = 23U
         },
         {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x73U,
-            .pcicr_enable_mask = 0x8U, .pcifr_flag_mask = 0x8U,
+            .pcicr_enable_mask = 0x80U, .pcifr_flag_mask = 0x80U,
             .vector_index = 24U
         } }},
     
@@ -259,6 +259,17 @@ inline constexpr DeviceDescriptor atmega3250pa {
     
     .twi_count = 0U,
     .twis = {{  }},
+
+    .usi_count = 1U,
+    .usis = {{
+        {
+            .usicr_address = 0xB8U,
+            .usisr_address = 0xB9U,
+            .usidr_address = 0xBAU,
+            .start_vector_index = 16U,
+            .overflow_vector_index = 17U,
+        }
+    }},
 
     .twi8x_count = 0U,
     .twis8x = {{  }},

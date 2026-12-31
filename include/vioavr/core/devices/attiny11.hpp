@@ -26,6 +26,7 @@ inline constexpr DeviceDescriptor attiny11 {
     .acs = {{
         {
             .acsr_address = 0x28U,
+            .vector_index = 4U,
         }
     }},
 
@@ -42,14 +43,18 @@ inline constexpr DeviceDescriptor attiny11 {
     .ext_interrupt_count = 1U,
     .ext_interrupts = {{
         {
+            .eicra_address = 0x55U,
+            .eimsk_address = 0x5BU,
+            .eifr_address = 0x5AU,
             .vector_indices = { 1U, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF },
+            .int_masks = {{ 0x40U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U }}
         }
     }},
 
     .wdt_count = 1U,
     .wdts = {{
         {
-            .wdtcsr_address = 0x21U,
+            .wdtcsr_address = 0x41U,
         }
     }},
 

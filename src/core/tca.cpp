@@ -108,6 +108,8 @@ void Tca::update_direction_from_events() noexcept {
         counting_up_ = !last_event_level_a_;
     } else if (b_dir) {
         counting_up_ = !last_event_level_b_;
+    } else {
+        counting_up_ = (ctrle_ & 0x01U) == 0U;
     }
 }
 
@@ -219,12 +221,7 @@ u8 Tca::read(u16 address) noexcept {
         if (address == desc_.cmp1_address + 1) return cmp1_h();
         if (address == desc_.cmp2_address) return cmp2_l();
         if (address == desc_.cmp2_address + 1) return cmp2_h();
-        // Split mode: BUF addresses map to H-timer registers
-        if (address == desc_.perbuf_address) return per_h();
-        if (address == desc_.cmp0buf_address) return cmp0_h();
-        if (address == desc_.cmp1buf_address) return cmp1_h();
-        if (address == desc_.cmp2buf_address) return cmp2_h();
-        
+        // Split mode has no double-buffer registers (0x36-0x3D are reserved)
         return 0;
     }
 
@@ -299,40 +296,58 @@ void Tca::write(u16 address, u8 value) noexcept {
     } else if (address == desc_.ctrlc_address) {
         ctrlc_ = value;
     } else if (address == desc_.ctrld_address) {
+        const bool was_split = is_split_mode();
         ctrld_ = value;
+        if (!was_split && is_split_mode()) {
+            cnt_l() = 0xFFU;
+            cnt_h() = 0xFFU;
+        }
         update_interrupt_state();
     } else if (address == desc_.evctrl_address) {
         evctrl_ = value;
+        update_direction_from_events();
     } else if (address == desc_.intctrl_address) {
         intctrl_ = value;
         update_interrupt_state();
     } else if (address == desc_.intflags_address) {
         intflags_ &= static_cast<u8>(~value); // Clear on write 1
         update_interrupt_state();
+    } else if (desc_.dbgctrl_address != 0U && address == desc_.dbgctrl_address) {
+        dbgctrl_ = value;
     } else if (address == desc_.temp_address) {
         temp_ = value;
     } else if (address == desc_.ctrleclr_address || address == desc_.ctrleset_address) {
-        // Bit layout (ATDF NVMCTRL-independent: TCA CTRLE, datasheet
-        // 21.5.5 normal / 21.7.5 split): CMD = bits 3:2. Normal mode has
-        // DIR = bit 0 and LUPD = bit 1, split mode has CMDEN = bits 1:0.
+        // Bit layout: CMD = bits 3:2 (executed only on CTRLESET).
+        // Normal mode: DIR = bit 0, LUPD = bit 1. Split mode: CMDEN = bits 1:0.
         const bool set = address == desc_.ctrleset_address;
         const u8 cmd = static_cast<u8>((value & 0x0CU) >> 2U);
         if (is_split_mode()) {
             const u8 cmden = value & 0x03U;
-            if (cmden == 0x03U) handle_split_cmd(cmd); // CMDEN = BOTH
+            if (set && cmden != 0U) handle_split_cmd(cmd, cmden);
         } else {
             if (value & 0x01U) {
                 if (set) ctrle_ |= 0x01U; else ctrle_ &= 0xFEU; // DIR
+                counting_up_ = (ctrle_ & 0x01U) == 0U;
             }
             if (value & 0x02U) {
                 if (set) ctrle_ |= 0x02U; else ctrle_ &= 0xFDU; // LUPD
             }
-            handle_cmd(cmd);
+            if (set && cmd != 0U) {
+                handle_cmd(cmd);
+            }
         }
     } else if (address == desc_.ctrlfclr_address) {
-        ctrlf_ &= static_cast<u8>(~value);
+        ctrlf_ = static_cast<u8>((ctrlf_ & static_cast<u8>(~value)) & 0x0FU);
+        buf_.per_valid = (ctrlf_ & 0x01U) != 0U;
+        buf_.cmp0_valid = (ctrlf_ & 0x02U) != 0U;
+        buf_.cmp1_valid = (ctrlf_ & 0x04U) != 0U;
+        buf_.cmp2_valid = (ctrlf_ & 0x08U) != 0U;
     } else if (address == desc_.ctrlfset_address) {
-        ctrlf_ |= value;
+        ctrlf_ = static_cast<u8>((ctrlf_ | value) & 0x0FU);
+        buf_.per_valid = (ctrlf_ & 0x01U) != 0U;
+        buf_.cmp0_valid = (ctrlf_ & 0x02U) != 0U;
+        buf_.cmp1_valid = (ctrlf_ & 0x04U) != 0U;
+        buf_.cmp2_valid = (ctrlf_ & 0x08U) != 0U;
     }
     // Data Registers
     else if (is_split_mode()) {
@@ -346,14 +361,11 @@ void Tca::write(u16 address, u8 value) noexcept {
         else if (address == desc_.cmp1_address + 1) cmp1_h() = value;
         else if (address == desc_.cmp2_address) cmp2_l() = value;
         else if (address == desc_.cmp2_address + 1) cmp2_h() = value;
-        // Split mode: BUF addresses map to H-timer registers (HPER, HCMP0-2)
-        else if (address == desc_.perbuf_address) { per_h() = value; }
-        else if (address == desc_.cmp0buf_address) { cmp0_h() = value; }
-        else if (address == desc_.cmp1buf_address) { cmp1_h() = value; }
-        else if (address == desc_.cmp2buf_address) { cmp2_h() = value; }
+        // Split mode: PERBUF/CMPnBUF addresses (0x36-0x3D) are reserved
     } else {
         // Normal (16-bit) mode with TEMP logic
         // GCC writes low byte first, then high byte
+        const bool alupd = (ctrlb_ & 0x08U) != 0U;
         if (address == desc_.tcnt_address) temp_ = value;
         else if (address == desc_.tcnt_address + 1) norm_.tcnt = (static_cast<u16>(value) << 8U) | temp_;
         else if (address == desc_.period_address) temp_ = value;
@@ -371,24 +383,28 @@ void Tca::write(u16 address, u8 value) noexcept {
             buf_.per = (static_cast<u16>(value) << 8U) | temp_;
             buf_.per_valid = true;
             ctrlf_ |= 0x01U; // PERBV
+            if (alupd) ctrle_ |= 0x02U; // Lock update until CMP2BUF write
         }
         else if (address == desc_.cmp0buf_address) temp_ = value;
         else if (address == desc_.cmp0buf_address + 1) {
             buf_.cmp0 = (static_cast<u16>(value) << 8U) | temp_;
             buf_.cmp0_valid = true;
             ctrlf_ |= 0x02U; // CMP0BV
+            if (alupd) ctrle_ |= 0x02U;
         }
         else if (address == desc_.cmp1buf_address) temp_ = value;
         else if (address == desc_.cmp1buf_address + 1) {
             buf_.cmp1 = (static_cast<u16>(value) << 8U) | temp_;
             buf_.cmp1_valid = true;
             ctrlf_ |= 0x04U; // CMP1BV
+            if (alupd) ctrle_ |= 0x02U;
         }
         else if (address == desc_.cmp2buf_address) temp_ = value;
         else if (address == desc_.cmp2buf_address + 1) {
             buf_.cmp2 = (static_cast<u16>(value) << 8U) | temp_;
             buf_.cmp2_valid = true;
             ctrlf_ |= 0x08U; // CMP2BV
+            if (alupd) ctrle_ &= 0xFDU; // Auto-unlock on CMP2BUF write
         }
     }
     update_outputs();
@@ -407,6 +423,16 @@ void Tca::tick(u64 elapsed_cycles) noexcept {
     // CNT_HIGHLVL: count prescaled cycles only while the event is high.
     if (!is_split_mode() && (evctrl_ & 0x01U) != 0U && action == 2U &&
         !last_event_level_a_) return;
+    // RESTART_HIGHLVL: hold counter in restarted state while event is high.
+    if (!is_split_mode() &&
+        (((evctrl_ & 0x01U) != 0U && action == 6U && last_event_level_a_) ||
+         ((evctrl_ & 0x10U) != 0U && evact_b() == 6U && last_event_level_b_))) {
+        norm_.tcnt = 0U;
+        counting_up_ = true;
+        prescaler_counter_ = 0U;
+        update_outputs();
+        return;
+    }
     
     bool ticked = false;
     for (u64 i = 0; i < elapsed_cycles; ++i) {
@@ -494,41 +520,22 @@ bool Tca::pending_interrupt_request(InterruptRequest& request) const noexcept {
 }
 
 bool Tca::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (pending_interrupt_request(request)) {
-        if (request.vector_index == desc_.luf_ovf_vector_index) {
-            intflags_ &= 0xFEU;
-        } else if (request.vector_index == desc_.hunf_vector_index) {
-            intflags_ &= 0xFDU;
-        } else if (request.vector_index == desc_.cmp0_vector_index ||
-                   request.vector_index == desc_.lcmp0_vector_index) {
-            intflags_ &= 0xEFU;
-        } else if (request.vector_index == desc_.cmp1_vector_index ||
-                   request.vector_index == desc_.lcmp1_vector_index) {
-            intflags_ &= 0xDFU;
-        } else if (request.vector_index == desc_.cmp2_vector_index ||
-                   request.vector_index == desc_.lcmp2_vector_index) {
-            intflags_ &= 0xBFU;
-        }
-        update_interrupt_state();
-        return true;
-    }
-    return false;
+    // AVR8X INTFLAGS are W1C only; hardware does not auto-clear on vectoring.
+    return pending_interrupt_request(request);
 }
 
-void Tca::handle_split_cmd(u8 cmd) noexcept {
-    // Split mode (datasheet 21.7.5): CMDEN = BOTH, so RESTART/RESET apply to
-    // both 8-bit timers. RESET is ignored while the timer is enabled, and
-    // split mode has no double buffering.
+void Tca::handle_split_cmd(u8 cmd, u8 cmden) noexcept {
+    // Split mode (datasheet 21.7.5): CMDEN bits select LOW (1), HIGH (2), or BOTH (3).
+    // RESTART reloads LCNT=LPER / HCNT=HPER and resets prescaler without clearing INTFLAGS.
     switch (cmd) {
     case 2: // RESTART
-        cnt_l() = 0;
-        cnt_h() = 0;
-        intflags_ = 0;
-        update_interrupt_state();
+        if (cmden & 0x01U) cnt_l() = per_l();
+        if (cmden & 0x02U) cnt_h() = per_h();
+        prescaler_counter_ = 0U;
         update_outputs();
         break;
-    case 3: // RESET
-        if (!is_enabled()) reset();
+    case 3: // RESET (ignored while enabled; requires CMDEN == BOTH)
+        if (!is_enabled() && cmden == 0x03U) reset();
         break;
     default: // NONE / reserved
         break;
@@ -550,12 +557,12 @@ void Tca::handle_cmd(u8 cmd) noexcept {
     case 1: // UPDATE
         if (!lupd) apply_buffers();
         break;
-    case 2: // RESTART
+    case 2: // RESTART (does not clear INTFLAGS; resets prescaler)
         norm_.tcnt = 0;
         counting_up_ = true;
-        intflags_ = 0;
+        ctrle_ &= 0xFEU; // DIR = 0 (up)
+        prescaler_counter_ = 0U;
         if (!lupd) apply_buffers();
-        update_interrupt_state();
         update_outputs();
         break;
     case 3: // RESET (ignored when enabled)
@@ -569,25 +576,33 @@ void Tca::handle_cmd(u8 cmd) noexcept {
 void Tca::perform_tick() {
     u8 wgmode = ctrlb_ & 0x07;
     bool update_cond = false;
-    bool ovf_at_bottom = false;
+    bool set_ovf = false;
+    bool matches_handled = false;
 
     if (wgmode == 0x01) { // FRQ
         if (norm_.tcnt >= norm_.cmp0) {
+            handle_matches();
+            matches_handled = true;
             norm_.tcnt = 0;
             update_cond = true;
+            set_ovf = true;
             wo_states_[0] = !wo_states_[0];
         } else {
             norm_.tcnt++;
         }
     } else if (wgmode >= 0x05) { // DUALSLOPE: 5=DSTOP, 6=DSBOTH, 7=DSBOTTOM
-        if (counting_up_) {
+        if (norm_.per == 0U) {
+            norm_.tcnt = 0U;
+            update_cond = true;
+            set_ovf = true;
+        } else if (counting_up_) {
             if (norm_.tcnt >= norm_.per) {
                 counting_up_ = false;
-                update_cond = true; // UPDATE at TOP in Dual Slope
+                // Dual-slope updates double buffers only at BOTTOM (not TOP)
                 if (wgmode == 0x05 || wgmode == 0x06) {
-                    ovf_at_bottom = true; // OVF at TOP for DSTOP (5) and DSBOTH (6)
+                    set_ovf = true; // OVF at TOP for DSTOP (5) and DSBOTH (6)
                 }
-                if (norm_.tcnt > 0) norm_.tcnt--;
+                norm_.tcnt--;
             } else {
                 norm_.tcnt++;
             }
@@ -596,7 +611,7 @@ void Tca::perform_tick() {
                 counting_up_ = true;
                 update_cond = true; // UPDATE at BOTTOM for dual slope
                 if (wgmode == 0x06 || wgmode == 0x07) {
-                    ovf_at_bottom = true; // OVF at BOTTOM for DSBOTH (6) and DSBOTTOM (7)
+                    set_ovf = true; // OVF at BOTTOM for DSBOTH (6) and DSBOTTOM (7)
                 }
                 norm_.tcnt++;
             } else {
@@ -604,37 +619,34 @@ void Tca::perform_tick() {
             }
         }
     } else { // Normal / Single Slope
-        // EVACTA/EVACTB = UPDOWN: the event level(s) select the count
-        // direction, counting down while an enabled event input is high
-        // (DS40002036 20.5.9, DS40002233A 21.5.9).
-        const bool updown = !is_split_mode() &&
-                            (((evctrl_ & 0x01U) != 0U && evact_a() == 3U) ||
-                             ((evctrl_ & 0x10U) != 0U && evact_b() == 3U));
-        if (updown && !counting_up_) {
+        // Direction controlled by CTRLE.DIR (bit 0) or EVACTA/B == UPDOWN
+        if (!counting_up_) {
             if (norm_.tcnt == 0U) {
                 norm_.tcnt = norm_.per;
                 update_cond = true;
-                ovf_at_bottom = true;
+                set_ovf = true;
             } else {
                 norm_.tcnt--;
             }
         } else if (norm_.tcnt >= norm_.per) {
             norm_.tcnt = 0;
             update_cond = true;
-            ovf_at_bottom = true;
+            set_ovf = true;
         } else {
             norm_.tcnt++;
         }
     }
 
-    handle_matches();
+    if (!matches_handled) {
+        handle_matches();
+    }
+
+    if (set_ovf) {
+        intflags_ |= 0x01; // OVF
+        if (evsys_ && desc_.ovf_generator_id != 0) evsys_->trigger_event(desc_.ovf_generator_id);
+    }
 
     if (update_cond) {
-        if (ovf_at_bottom) {
-            intflags_ |= 0x01; // OVF
-            if (evsys_ && desc_.ovf_generator_id != 0) evsys_->trigger_event(desc_.ovf_generator_id);
-        }
-
         if ((ctrle_ & 0x02U) == 0U) { // Honor LUPD (lock update)
             if (buf_.per_valid) { norm_.per = buf_.per; buf_.per_valid = false; ctrlf_ &= 0xFEU; }
             if (buf_.cmp0_valid) { norm_.cmp0 = buf_.cmp0; buf_.cmp0_valid = false; ctrlf_ &= 0xFDU; }
@@ -647,29 +659,20 @@ void Tca::perform_tick() {
 }
 
 void Tca::perform_tick_split() {
-    // Low byte
-    bool update_l = false;
-    if (cnt_l() >= per_l()) {
-        cnt_l() = 0;
-        intflags_ |= 0x01; // LUNF/OVF
-        update_l = true;
+    // Split mode counts DOWN from LPER/HPER to 0 and reloads on underflow; no double-buffering.
+    if (cnt_l() == 0U) {
+        cnt_l() = per_l();
+        intflags_ |= 0x01U; // LUNF
+        if (evsys_ && desc_.ovf_generator_id != 0U) evsys_->trigger_event(desc_.ovf_generator_id);
     } else {
-        cnt_l()++;
+        cnt_l()--;
     }
 
-    if (update_l) {
-        if (buf_.per_valid) { per_l() = static_cast<u8>(buf_.per & 0xFFU); buf_.per_valid = false; ctrlf_ &= 0xFEU; }
-        if (buf_.cmp0_valid) { cmp0_l() = static_cast<u8>(buf_.cmp0 & 0xFFU); buf_.cmp0_valid = false; ctrlf_ &= 0xFDU; }
-        if (buf_.cmp1_valid) { cmp1_l() = static_cast<u8>(buf_.cmp1 & 0xFFU); buf_.cmp1_valid = false; ctrlf_ &= 0xFBU; }
-        if (buf_.cmp2_valid) { cmp2_l() = static_cast<u8>(buf_.cmp2 & 0xFFU); buf_.cmp2_valid = false; ctrlf_ &= 0xF7U; }
-    }
-
-    // High byte (completely independent in split mode)
-    if (cnt_h() >= per_h()) {
-        cnt_h() = 0;
-        intflags_ |= 0x02; // HUNF is bit 1
+    if (cnt_h() == 0U) {
+        cnt_h() = per_h();
+        intflags_ |= 0x02U; // HUNF
     } else {
-        cnt_h()++;
+        cnt_h()--;
     }
 
     handle_matches();
@@ -725,10 +728,12 @@ void Tca::update_outputs() {
             port_mux_->drive_tca0_wo(u8(3 + i), get_wo_level(u8(3 + i)), en_h);
         }
     } else {
-        const bool frq = (ctrlb_ & 0x07) == 0x01; // FRQ drives WO0 only
+        const u8 wgmode = ctrlb_ & 0x07U;
+        const bool normal_mode = (wgmode == 0x00U);
+        const bool frq = (wgmode == 0x01U); // FRQ drives WO0 only
         for (u8 i = 0; i < 3; ++i) {
             bool en = ctrlb_ & (1U << (4 + i));        // CMPxEN (CTRLB bits 4-6)
-            port_mux_->drive_tca0_wo(i, get_wo_level(i), en && (!frq || i == 0));
+            port_mux_->drive_tca0_wo(i, get_wo_level(i), en && !normal_mode && (!frq || i == 0));
         }
         for (u8 i = 3; i < 6; ++i) port_mux_->drive_tca0_wo(i, false, false);
     }

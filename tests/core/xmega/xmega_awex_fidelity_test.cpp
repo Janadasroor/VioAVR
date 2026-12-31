@@ -43,6 +43,10 @@ TEST_CASE("XMEGA AWEX Fidelity: Dead Time Insertion") {
     awex.write(d.dtboth_address, 5);   // 5 cycles dead time
 
     awex.set_wo_level(0, true);
+    // During rising dead-time, both DH and DL are held LOW (no shoot-through)
+    CHECK(awex.get_dh_level(0) == false);
+    CHECK(awex.get_dl_level(0) == false);
+    awex.tick(5);
     CHECK(awex.get_dh_level(0) == true);
     CHECK(awex.get_dl_level(0) == false);
 

@@ -113,6 +113,8 @@ TEST_CASE("Rtc — INTCTRL OVFIE enables OVF interrupt") {
     CHECK(f.rtc.pending_interrupt_request(req));
     CHECK(req.vector_index == D.ovf_vector_index);
     CHECK(f.rtc.consume_interrupt_request(req));
+    CHECK(f.rtc.pending_interrupt_request(req));
+    f.rtc.write(D.intflags_address, 0x01U); // W1C
     CHECK_FALSE(f.rtc.pending_interrupt_request(req));
 }
 
@@ -163,6 +165,8 @@ TEST_CASE("Rtc — PITINTCTRL enables PIT interrupt") {
     CHECK(f.rtc.pending_interrupt_request(req));
     CHECK(req.vector_index == D.pit_vector_index);
     CHECK(f.rtc.consume_interrupt_request(req));
+    CHECK(f.rtc.pending_interrupt_request(req));
+    f.rtc.write(D.pitintflags_address, 0x01U); // W1C
     CHECK_FALSE(f.rtc.pending_interrupt_request(req));
 }
 

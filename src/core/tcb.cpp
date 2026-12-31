@@ -43,8 +43,9 @@ u32 Tcb::sibling_tca_divisor(const char* name) const noexcept {
 bool Tcb::is_event_cascaded(const char* name) const noexcept {
     if (bus_ == nullptr || name == nullptr) return false;
     if (effective_clksel() != 2U) {
-        // AVR-Dx/Ex only: CLKSEL = 3 selects TCA1 instead of TCA0/TCE0.
-        if (!(clksel_width() == 3U && effective_clksel() == 3U)) return false;
+        // AVR-Dx only: CLKSEL = 3 selects TCA1 instead of TCA0/TCE0.
+        const bool is_dx = nvm_family_for_name(bus_->device().name) == NvmFamily::Dx;
+        if (!(is_dx && clksel_width() == 3U && effective_clksel() == 3U)) return false;
     }
     IoPeripheral* p = bus_->get_peripheral_by_name(name);
     if (p == nullptr) return false;
@@ -54,8 +55,9 @@ bool Tcb::is_event_cascaded(const char* name) const noexcept {
 
 void Tcb::on_cascade_clock() noexcept {
     if (!is_enabled()) return;
-    const bool is_ex = bus_ != nullptr
-        && nvm_family_for_name(bus_->device().name) == NvmFamily::Ex;
+    const bool is_ex = bus_ != nullptr && nvm_family_for_name(bus_->device().name) == NvmFamily::Ex;
+    const bool is_dx = bus_ != nullptr && nvm_family_for_name(bus_->device().name) == NvmFamily::Dx;
+    if (effective_clksel() == 3U && !is_dx) return;
     const char* name = effective_clksel() == 3U ? "TCA1" : (is_ex ? "TCE0" : "TCA0");
     if (!is_event_cascaded(name)) return;
     // The TCA's own prescaler is bypassed in event-clock mode, so one
@@ -106,6 +108,8 @@ void Tcb::reset() noexcept {
     cnt_ = 0;
     ccmp_ = 0;
     prescaler_counter_ = 0;
+    last_event_level_ = false;
+    last_count_event_level_ = false;
     update_interrupt_state();
     update_active_state();
 }
@@ -135,6 +139,11 @@ u8 Tcb::read(u16 address) noexcept {
     
     if (address == desc_.ccmp_address) {
         temp_ = static_cast<u8>((ccmp_ >> 8U) & 0xFFU);
+        const u8 mode = get_mode();
+        if (mode >= 2U && mode <= 5U && (intflags_ & 0x01U) != 0U) {
+            intflags_ &= static_cast<u8>(~0x01U);
+            update_interrupt_state();
+        }
         return static_cast<u8>(ccmp_ & 0xFFU);
     }
     if (address == desc_.ccmp_address + 1) return temp_;
@@ -145,7 +154,16 @@ u8 Tcb::read(u16 address) noexcept {
 
 void Tcb::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
+        const bool was_enabled = is_enabled();
         ctrla_ = value;
+        if (!was_enabled && is_enabled() && get_mode() == 6U) {
+            if ((evctrl_ & 0x01U) == 0U && cnt_ < ccmp_) {
+                status_ |= 0x01U;
+            } else {
+                status_ &= ~0x01U;
+            }
+        }
+        update_interrupt_state();
         update_active_state();
     } else if (address == desc_.ctrlb_address) {
         ctrlb_ = value;
@@ -157,16 +175,29 @@ void Tcb::write(u16 address, u8 value) noexcept {
     } else if (address == desc_.intflags_address) {
         intflags_ &= ~value;
         update_interrupt_state();
+    } else if (desc_.dbgctrl_address != 0U && address == desc_.dbgctrl_address) {
+        dbgctrl_ = value;
     } else if (address == desc_.temp_address) {
         temp_ = value;
-    } else if (address == desc_.cnt_address + 1) {
-        cnt_ = (cnt_ & 0x00FFU) | (static_cast<u16>(value) << 8U);
     } else if (address == desc_.cnt_address) {
-        cnt_ = (cnt_ & 0xFF00U) | value;
-    } else if (address == desc_.ccmp_address + 1) {
-        ccmp_ = (ccmp_ & 0x00FFU) | (static_cast<u16>(value) << 8U);
+        temp_ = value;
+    } else if (address == desc_.cnt_address + 1) {
+        cnt_ = (static_cast<u16>(value) << 8U) | temp_;
+        if (is_enabled() && get_mode() == 6U && cnt_ < ccmp_) {
+            status_ |= 0x01U;
+        }
     } else if (address == desc_.ccmp_address) {
-        ccmp_ = (ccmp_ & 0xFF00U) | value;
+        if (get_mode() == 7U) {
+            ccmp_ = (ccmp_ & 0xFF00U) | value; // PWM8: independent 8-bit CCMPL
+        } else {
+            temp_ = value;
+        }
+    } else if (address == desc_.ccmp_address + 1) {
+        if (get_mode() == 7U) {
+            ccmp_ = (ccmp_ & 0x00FFU) | (static_cast<u16>(value) << 8U); // PWM8: independent 8-bit CCMPH
+        } else {
+            ccmp_ = (static_cast<u16>(value) << 8U) | temp_;
+        }
     }
     update_outputs();
 }
@@ -235,10 +266,17 @@ void Tcb::perform_tick(bool clock_event) {
     u8 mode = get_mode();
 
     // Periodic Interrupt / PWM
+    auto raise_capt = [&]() {
+        intflags_ |= 0x01U;
+        if (evsys_ && desc_.capt_generator_id != 0U) {
+            evsys_->trigger_event(desc_.capt_generator_id);
+        }
+    };
+
     if (mode == 0) { // Periodic Interrupt
         if (cnt_ >= ccmp_) {
             cnt_ = 0;
-            intflags_ |= 0x01; // CAPT/OVF
+            raise_capt();
         } else {
             cnt_++;
         }
@@ -246,7 +284,7 @@ void Tcb::perform_tick(bool clock_event) {
         if (status_ & 0x01) { // RUN: started by a start edge in on_event
             cnt_++;
             if (cnt_ >= ccmp_) {
-                intflags_ |= 0x01; // CAPT: TOP reached before the stop edge
+                raise_capt(); // CAPT: TOP reached before the stop edge
                 status_ &= ~0x01U; // stop; CNT holds TOP until restarted
             }
         }
@@ -256,24 +294,26 @@ void Tcb::perform_tick(bool clock_event) {
         u8 cnt_l = static_cast<u8>(cnt_ & 0xFFU);
         if (cnt_l >= per) {
             cnt_l = 0;
-            intflags_ |= 0x01;
+            raise_capt();
         } else {
             cnt_l++;
         }
         cnt_ = (cnt_ & 0xFF00U) | cnt_l;
-    } else if (mode == 6) { // Single-shot
-        if (cnt_ >= ccmp_) {
-            cnt_ = 0; // Reset on match
-            status_ &= ~0x01U; // Clear RUN in STATUS (do not disable ENABLE)
-            intflags_ |= 0x01;
-        } else {
-            cnt_++;
+    } else if (mode == 6) { // Single-shot: runs only while STATUS.RUN is set
+        if (status_ & 0x01U) {
+            if (cnt_ >= ccmp_) {
+                cnt_ = 0;
+                status_ &= ~0x01U; // Clear RUN in STATUS
+                raise_capt();
+            } else {
+                cnt_++;
+            }
         }
     } else {
-        // Measurement Modes (2-5): counter free-runs
+        // Measurement Modes (2-5): counter free-runs; overflow sets OVF (bit 1) on AVR-Dx/Ex
         cnt_++;
-        if (cnt_ == 0) { // Overflow
-            intflags_ |= 0x01; // CAPT
+        if (cnt_ == 0U && clksel_width() == 3U) {
+            intflags_ |= 0x02U; // OVF
         }
     }
 }
@@ -281,41 +321,62 @@ void Tcb::perform_tick(bool clock_event) {
 void Tcb::set_event_system(EventSystem* evsys) noexcept {
     evsys_ = evsys;
     if (evsys_) {
-        // 1. Capture Trigger
-        if (desc_.user_event_address != 0) {
-            u8 user_index = static_cast<u8>(desc_.user_event_address - evsys_->users_base());
+        const u16 base = evsys_->users_base();
+        if (desc_.user_event_address != 0U && desc_.user_event_address >= base) {
+            u8 user_index = static_cast<u8>(desc_.user_event_address - base);
             evsys_->register_user_callback(user_index, [this](bool level) { on_event(level); });
         }
-        
-        // NOTE: no generator callback here. A cascaded TCB (CLKSEL = TCA0/TCE0/
-    // TCA1) derives its rate from the sibling timer in tick(); an
-    // EVENT-clocked TCB (CLKSEL=7) advances in on_event() via the EVSYS user
-    // channel above.
+        if (desc_.count_user_event_address != 0U && desc_.count_user_event_address >= base) {
+            u8 count_index = static_cast<u8>(desc_.count_user_event_address - base);
+            evsys_->register_user_callback(count_index, [this](bool level) { on_count_event(level); });
+        }
+    }
+}
+
+void Tcb::on_count_event(bool level) noexcept {
+    const bool rising = level;
+    last_count_event_level_ = level;
+    if (!is_enabled()) return;
+    if (clksel_width() == 3U && effective_clksel() == 7U && rising) {
+        perform_tick(true);
+        update_interrupt_state();
+        update_outputs();
     }
 }
 
 void Tcb::on_event(bool level) noexcept {
+    const bool rising = level;
+    const bool falling = !level && last_event_level_;
+    last_event_level_ = level;
+
     if (!is_enabled()) return;
 
-    u8 mode = get_mode();
-    bool edge_select = (evctrl_ & 0x10) != 0; // bit 4: 0=Rising, 1=Falling
-    bool match_edge = (level != edge_select);
+    const u8 mode = get_mode();
+    const bool edge_select = (evctrl_ & 0x10U) != 0U; // bit 4: 0=Rising, 1=Falling
+    const bool match_edge = edge_select ? falling : rising;
+    const bool opposite_edge = edge_select ? rising : falling;
 
-    // EVENT clock select (CLKSEL=7, 3-bit families only): the event input is
-    // the counter clock, so it ticks regardless of CAPTEI. Capture below
-    // still applies when enabled.
-    if (clksel_width() == 3U && effective_clksel() == 7U && match_edge) {
+    // Fallback EVENT clock on CAPT user channel when no separate COUNT user channel exists
+    if (desc_.count_user_event_address == 0U &&
+        clksel_width() == 3U && effective_clksel() == 7U && match_edge) {
         perform_tick(true);
         update_interrupt_state();
     }
 
-    if (!(evctrl_ & 0x01)) return; // CAPTEI
+    if (!(evctrl_ & 0x01U)) return; // CAPTEI
+
+    auto raise_capt = [&]() {
+        intflags_ |= 0x01U;
+        if (evsys_ && desc_.capt_generator_id != 0U) {
+            evsys_->trigger_event(desc_.capt_generator_id);
+        }
+    };
 
     bool updated = false;
 
     if (mode == 1) { // Time-Out Check: matching edges alternate start/stop
         if (match_edge) {
-            if (status_ & 0x01) {
+            if (status_ & 0x01U) {
                 status_ &= ~0x01U; // stop edge: freeze, CNT holds elapsed
             } else {
                 cnt_ = 0U; // start edge: restart from BOTTOM
@@ -325,28 +386,46 @@ void Tcb::on_event(bool level) noexcept {
         return;
     }
 
-    if (mode == 2) { // Input Capture (do not overwrite CCMP in Periodic mode 0)
+    if (mode == 6) { // Single-Shot: trigger pulse on matching edge
+        if (match_edge) {
+            cnt_ = 0U;
+            status_ |= 0x01U;
+            update_outputs();
+        }
+        return;
+    }
+
+    if (mode == 2) { // Input Capture
         if (match_edge) {
             ccmp_ = cnt_;
-            intflags_ |= 0x01; // CAPT
+            raise_capt();
             updated = true;
         }
     } else if (mode == 3) { // Frequency Measurement
         if (match_edge) {
             ccmp_ = cnt_;
             cnt_ = 0;
-            intflags_ |= 0x01; // CAPT
+            raise_capt();
             updated = true;
         }
-    } else if (mode == 4 || mode == 5) { // Pulse Width or Frequency/Pulse Width
-        // Mode 4: Capture on opposite edge, reset on match edge
+    } else if (mode == 4) { // Pulse Width Measurement
         if (match_edge) {
             cnt_ = 0;
-            status_ |= 0x01; // Mark as "Running"
-        } else if (status_ & 0x01) { // Opposite edge
+            status_ |= 0x01U;
+        } else if (opposite_edge && (status_ & 0x01U)) {
             ccmp_ = cnt_;
-            status_ &= ~0x01;
-            intflags_ |= 0x01; // CAPT
+            status_ &= ~0x01U;
+            raise_capt();
+            updated = true;
+        }
+    } else if (mode == 5) { // Frequency and Pulse-Width Measurement (FRQPW)
+        if (match_edge) {
+            cnt_ = 0;
+            status_ |= 0x01U;
+        } else if (opposite_edge && (status_ & 0x01U)) {
+            // Capture pulse width into CCMP and keep counting for full period
+            ccmp_ = cnt_;
+            raise_capt();
             updated = true;
         }
     }
@@ -356,7 +435,8 @@ void Tcb::on_event(bool level) noexcept {
 }
 
 bool Tcb::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    if ((intflags_ & 0x01) && (intctrl_ & 0x01)) {
+    const u8 mask = (clksel_width() == 3U) ? 0x03U : 0x01U;
+    if ((intflags_ & intctrl_ & mask) != 0U) {
         request.vector_index = desc_.vector_index;
         return true;
     }
@@ -364,23 +444,18 @@ bool Tcb::pending_interrupt_request(InterruptRequest& request) const noexcept {
 }
 
 bool Tcb::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (pending_interrupt_request(request)) {
-        intflags_ &= ~0x01;
-        update_interrupt_state();
-        return true;
-    }
-    return false;
+    // AVR8X INTFLAGS are W1C (or cleared on CCMP read in capture modes), never auto-cleared on vectoring.
+    return pending_interrupt_request(request);
 }
 
 bool Tcb::get_wo_level() const noexcept {
-    if (!is_enabled()) return false;
-    u8 mode = get_mode();
-    bool wo = false;
-    if (mode == 0) wo = cnt_ < ccmp_;
-    else if (mode == 7) wo = (cnt_ & 0xFF) < (ccmp_ >> 8); // CCMPH is duty
-    else if (mode == 2) wo = cnt_ < ccmp_;
-    
-    return wo;
+    const bool init_high = (ctrlb_ & 0x20U) != 0U; // CCMPINIT
+    if (!is_enabled()) return init_high;
+    const u8 mode = get_mode();
+    if (mode == 0) return cnt_ < ccmp_;
+    if (mode == 6) return (status_ & 0x01U) ? true : init_high;
+    if (mode == 7) return (cnt_ & 0xFFU) < (ccmp_ >> 8U); // CCMPH is duty
+    return false; // Capture modes (2-5) and timeout check (1) do not drive WO
 }
 
 void Tcb::on_routing_changed() noexcept {
@@ -394,7 +469,8 @@ void Tcb::update_outputs() noexcept {
 }
 
 void Tcb::update_interrupt_state() noexcept {
-    bool pending = (intflags_ & 0x01) && (intctrl_ & 0x01);
+    const u8 mask = (clksel_width() == 3U) ? 0x03U : 0x01U;
+    bool pending = (intflags_ & intctrl_ & mask) != 0U;
     set_interrupt_pending(pending);
 }
 

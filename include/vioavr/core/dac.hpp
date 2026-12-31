@@ -41,6 +41,7 @@ public:
      * @brief Get current output voltage (normalized 0.0 to 1.0).
      */
     [[nodiscard]] double voltage() const noexcept { return voltage_; }
+    [[nodiscard]] double output_voltage() const noexcept { return voltage_ * vref_; }
 
 private:
     void update_voltage() noexcept;

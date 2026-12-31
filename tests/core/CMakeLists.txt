@@ -348,6 +348,8 @@ set(CAN_GROUP_SRCS
 set(NON_DOCTEST_TESTS
     c_api_test.c
     c_api_misuse_test.c
+    peripheral_register_fuzzer_test.cpp
+    cpu/cpu_jit_differential_fuzzer_test.cpp
 )
 
 if(NOT WIN32)
@@ -509,6 +511,18 @@ set(ALL_DOCTEST_SRCS
     ${ATTINY_GROUP_SRCS}
     ${CAN_GROUP_SRCS}
 )
+add_doctest_group(vioavr_audit_p0_regression peripherals/audit_p0_regression_test.cpp)
+add_doctest_group(vioavr_audit_p1_regression peripherals/audit_p1_regression_test.cpp)
+add_doctest_group(vioavr_jit_parity_regression cpu/cpu_jit_parity_regression_test.cpp)
+add_doctest_group(vioavr_cpu_core_audit_regression cpu/cpu_core_audit_regression_test.cpp)
+add_doctest_group(vioavr_interrupt_sleep_wdt_audit_regression cpu/interrupt_sleep_wdt_audit_regression_test.cpp)
+add_doctest_group(vioavr_timer_audit_regression peripherals/timer_audit_regression_test.cpp)
+add_doctest_group(vioavr_wave_a_audit_regression wave_a_audit_regression_test.cpp)
+add_doctest_group(vioavr_wave_b_audit_regression wave_b_audit_regression_test.cpp)
+add_doctest_group(vioavr_wave_c_audit_regression wave_c_audit_regression_test.cpp)
+add_doctest_group(vioavr_wave_d_audit_regression wave_d_audit_regression_test.cpp)
+add_doctest_group(vioavr_golden_firmware_e2e_test golden_firmware_e2e_test.cpp)
+add_doctest_group(vioavr_cross_peripheral_cosim_stress_test cross_peripheral_cosim_stress_test.cpp)
 add_doctest_group(vioavr_tests ${ALL_DOCTEST_SRCS})
 target_precompile_headers(vioavr_tests PRIVATE
     "doctest.h"
@@ -542,7 +556,7 @@ foreach(src ${NON_DOCTEST_TESTS})
     add_executable(${target_name} ${src})
     target_link_libraries(${target_name} PRIVATE VioAVR::core VioAVR::paths)
     add_test(NAME ${target_name} COMMAND ${target_name})
-    set_tests_properties(${target_name} PROPERTIES TIMEOUT 45)
+    set_tests_properties(${target_name} PROPERTIES TIMEOUT 120)
 
     # c_api_test needs a real .hex file; inject the path via environment so
     # there are no hardcoded machine-local paths in the source code.

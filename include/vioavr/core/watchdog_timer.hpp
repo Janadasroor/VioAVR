@@ -15,6 +15,7 @@ public:
 
     [[nodiscard]] std::string_view name() const noexcept override;
     [[nodiscard]] std::span<const AddressRange> mapped_ranges() const noexcept override;
+    [[nodiscard]] ClockDomain clock_domain() const noexcept override { return ClockDomain::watchdog; }
 
     void reset() noexcept override;
     void tick(u64 elapsed_cycles) noexcept override;
@@ -43,6 +44,7 @@ private:
     bool timed_sequence_active_ {false};
     u8 timed_sequence_cycles_left_ {0};
     bool interrupt_pending_ {false};
+    bool auto_interrupt_armed_ {false};
 
 };
 

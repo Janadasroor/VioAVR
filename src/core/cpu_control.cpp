@@ -74,6 +74,19 @@ void CpuControl::set_reset_cause(ResetCause cause) noexcept
         case ResetCause::external: mcusr_ |= MCUSR_EXTRF; break;
         case ResetCause::brown_out: mcusr_ |= MCUSR_BORF; break;
         case ResetCause::watchdog: mcusr_ |= MCUSR_WDRF; break;
+        case ResetCause::software: break;
+    }
+}
+
+void CpuControl::preserve_and_set_reset_cause(u8 prev_mcusr, ResetCause cause) noexcept
+{
+    mcusr_ = prev_mcusr;
+    switch (cause) {
+        case ResetCause::power_on: mcusr_ = MCUSR_PORF; break;
+        case ResetCause::external: mcusr_ |= MCUSR_EXTRF; break;
+        case ResetCause::brown_out: mcusr_ |= MCUSR_BORF; break;
+        case ResetCause::watchdog: mcusr_ |= MCUSR_WDRF; break;
+        case ResetCause::software: break;
     }
 }
  
@@ -126,6 +139,7 @@ void CpuControl::tick(const u64 elapsed_cycles) noexcept
 
 u8 CpuControl::read(const u16 address) noexcept
 {
+    if (address == 0U) return 0U;
     const auto& d = cpu_.bus().device();
     if (address == d.mcusr_address) return mcusr_;
     if (address == d.mcucr_address) return mcucr_;
@@ -152,6 +166,7 @@ u8 CpuControl::read(const u16 address) noexcept
 
 void CpuControl::write(const u16 address, const u8 value) noexcept
 {
+    if (address == 0U) return;
     const auto& d = cpu_.bus().device();
     if (address == d.mcusr_address) {
         mcusr_ &= value; // Classic AVR MCUSR flags are cleared by writing 0

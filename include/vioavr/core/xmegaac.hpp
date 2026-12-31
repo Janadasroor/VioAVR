@@ -16,6 +16,7 @@ public:
 
     void set_memory_bus(MemoryBus* bus) noexcept override { bus_ = bus; }
     void set_analog_signal_bank(AnalogSignalBank* bank) noexcept { signal_bank_ = bank; }
+    void set_vcc(double vcc) noexcept { vcc_ = vcc; }
 
     [[nodiscard]] std::string_view name() const noexcept override { return "AC"; }
     [[nodiscard]] std::span<const AddressRange> mapped_ranges() const noexcept override { return {ranges_.data(), ranges_.size()}; }
@@ -43,6 +44,7 @@ private:
     MemoryBus* bus_ {};
     AnalogSignalBank* signal_bank_ {};
     std::array<AddressRange, 1> ranges_ {};
+    double vcc_ {3.3};
 
     CompRegs comps_[2] {};
     u8 ctrla_ {};
@@ -52,7 +54,6 @@ private:
 
     bool prev_comp_out_[2] {};
     u8 prev_wstate_ {};
-    bool pending_int_ {};
 };
 
 } // namespace vioavr::core

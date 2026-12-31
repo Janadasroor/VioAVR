@@ -86,6 +86,7 @@ struct AdcDescriptor {
     u8 mux5_mask {0x20U};
     std::array<AdcMuxEntry, 64> mux_table {};
     u16 admuxb_address {0U};
+    double internal_ref_voltage {1.1};
 };
 
 struct Adc8xDescriptor {
@@ -300,6 +301,7 @@ struct ExtInterruptDescriptor {
     std::array<u8, 8> vector_indices {};
     std::array<u16, 8> pin_addresses {};
     std::array<u8, 8> pin_bit_indices {};
+    std::array<u8, 8> int_masks {};
 };
 
 struct Uart8xDescriptor {
@@ -510,6 +512,11 @@ struct PortMuxDescriptor {
     // WO-to-pin-bit mapping for TCA outputs (default: direct 0-5)
     // ATtiny chips use reversed mapping: WO3→bit0, WO2→bit1, WO1→bit2, WO0→bit3
     u8 tca_wo_pin_bit[6] {0, 1, 2, 3, 4, 5};
+    // Optional TCB WO pin mappings (default/alt): pin_addr[alt], pin_bit[alt] (0xFF = unmapped)
+    u16 tcb_pin_addr[4][2] {};
+    u8 tcb_pin_bit[4][2] {
+        {0xFFU, 0xFFU}, {0xFFU, 0xFFU}, {0xFFU, 0xFFU}, {0xFFU, 0xFFU}
+    };
 };
 
 struct PinChangeInterruptDescriptor {
@@ -1058,7 +1065,7 @@ struct UsbDescriptor {
     u8 ueintx_stalledi_mask {0x02U};
     u8 ueintx_rwal_mask {0x20U};
     u8 ueintx_fifocon_mask {0x80U};
-    u8 ueconx_stallrq_mask {0x02U};
+    u8 ueconx_stallrq_mask {0x20U};
     u8 udaddr_adden_mask {0x80U};
 
     u16 pr_address {0U};

@@ -41,7 +41,10 @@ void Rtc::reset() noexcept {
     internal_ticks_ = 0;
     pit_ticks_ = 0;
     calib_accum_ = 0;
-    sync_busy_cycles_rtc_ = 0;
+    sync_busy_cycles_ctrla_ = 0;
+    sync_busy_cycles_per_ = 0;
+    sync_busy_cycles_cmp_ = 0;
+    sync_busy_cycles_cnt_ = 0;
     sync_busy_cycles_pit_ = 0;
 }
 
@@ -94,7 +97,7 @@ void Rtc::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
         ctrla_ = value;
         status_ |= 0x01; // CTRLABUSY
-        sync_busy_cycles_rtc_ = 64;
+        sync_busy_cycles_ctrla_ = 64;
     } else if (address == desc_.intctrl_address) {
         intctrl_ = value;
     } else if (address == desc_.intflags_address) {
@@ -106,20 +109,20 @@ void Rtc::write(u16 address, u8 value) noexcept {
         temp_ = value;
     } else if (address == desc_.cnt_address + 1) {
         cnt_ = (static_cast<u16>(value) << 8U) | temp_;
-        status_ |= 0x10; // CNTBUSY
-        sync_busy_cycles_rtc_ = 64;
+        status_ |= 0x02U; // CNTBUSY
+        sync_busy_cycles_cnt_ = 64;
     } else if (address == desc_.per_address) {
         temp_ = value;
     } else if (address == desc_.per_address + 1) {
         per_ = (static_cast<u16>(value) << 8U) | temp_;
-        status_ |= 0x02; // PERBUSY
-        sync_busy_cycles_rtc_ = 64;
+        status_ |= 0x04U; // PERBUSY
+        sync_busy_cycles_per_ = 64;
     } else if (address == desc_.cmp_address) {
         temp_ = value;
     } else if (address == desc_.cmp_address + 1) {
         cmp_ = (static_cast<u16>(value) << 8U) | temp_;
         status_ |= 0x08; // CMPBUSY
-        sync_busy_cycles_rtc_ = 64;
+        sync_busy_cycles_cmp_ = 64;
 
     } else if (address == desc_.pitctrla_address) {
         pitctrla_ = value;
@@ -141,23 +144,22 @@ void Rtc::write(u16 address, u8 value) noexcept {
 void Rtc::tick(u64 elapsed_cycles) noexcept {
     if (elapsed_cycles == 0) return;
 
-    if (sync_busy_cycles_rtc_ > 0) {
-        if (elapsed_cycles >= sync_busy_cycles_rtc_) {
-            sync_busy_cycles_rtc_ = 0;
-            status_ = 0; // Clear busy bits
-        } else {
-            sync_busy_cycles_rtc_ -= static_cast<u32>(elapsed_cycles);
+    auto advance_busy = [&](u32& timer, u8& reg, u8 bit) {
+        if (timer > 0U) {
+            if (elapsed_cycles >= timer) {
+                timer = 0U;
+                reg &= static_cast<u8>(~bit);
+            } else {
+                timer -= static_cast<u32>(elapsed_cycles);
+            }
         }
-    }
+    };
 
-    if (sync_busy_cycles_pit_ > 0) {
-        if (elapsed_cycles >= sync_busy_cycles_pit_) {
-            sync_busy_cycles_pit_ = 0;
-            pitstatus_ = 0;
-        } else {
-            sync_busy_cycles_pit_ -= static_cast<u32>(elapsed_cycles);
-        }
-    }
+    advance_busy(sync_busy_cycles_ctrla_, status_, 0x01U);
+    advance_busy(sync_busy_cycles_cnt_, status_, 0x02U);
+    advance_busy(sync_busy_cycles_per_, status_, 0x04U);
+    advance_busy(sync_busy_cycles_cmp_, status_, 0x08U);
+    advance_busy(sync_busy_cycles_pit_, pitstatus_, 0x01U);
 
     if (!(ctrla_ & 0x01) && !(pitctrla_ & 0x01)) return;
 
@@ -252,22 +254,8 @@ bool Rtc::pending_interrupt_request(InterruptRequest& request) const noexcept {
 }
 
 bool Rtc::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if ((intflags_ & intctrl_) & 0x01U) {
-        request.vector_index = desc_.ovf_vector_index;
-        intflags_ &= ~0x01U;
-        return true;
-    }
-    if ((intflags_ & intctrl_) & 0x02U) {
-        request.vector_index = desc_.ovf_vector_index;
-        intflags_ &= ~0x02U;
-        return true;
-    }
-    if ((pitintflags_ & 0x01) && (pitintctrl_ & 0x01)) {
-        request.vector_index = desc_.pit_vector_index;
-        pitintflags_ &= ~0x01;
-        return true;
-    }
-    return false;
+    // INTFLAGS / PITINTFLAGS are sticky W1C — do not auto-clear on dispatch (RTC-01).
+    return pending_interrupt_request(request);
 }
 
 } // namespace vioavr::core

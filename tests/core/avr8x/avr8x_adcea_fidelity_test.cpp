@@ -101,10 +101,10 @@ TEST_CASE("AVR8X AdcEa Fidelity: Differential Mode with PGA") {
     CHECK_MESSAGE((bus.read_data(0x0605) & 0x01) != 0, "RESRDY should be set");
 
     u16 result = bus.read_data(0x0610) | (bus.read_data(0x0611) << 8);
-    // Vdiff = 1.0 - 0.5 = 0.5V
-    // Result = (0.5 / 5.0) * 2047 + 2048 = 2253
-    CHECK_MESSAGE(result >= 2200, "Differential result should be near 2253");
-    CHECK_MESSAGE(result <= 2300, "Differential result should be near 2253");
+    // Vdiff = 1.0 - 0.5 = 0.5V (signed two's complement per AVR-EA datasheet)
+    // Result = (0.5 / 5.0) * 2047 = 205
+    CHECK_MESSAGE(result >= 195, "Differential result should be near 205");
+    CHECK_MESSAGE(result <= 215, "Differential result should be near 205");
 }
 
 TEST_CASE("AVR8X AdcEa Fidelity: Free Running Mode") {

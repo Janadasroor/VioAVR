@@ -272,6 +272,7 @@ inline constexpr DeviceDescriptor avr32db28 {
             .generator_id = 19U,
         },
         },
+        .vector_index = 7U,
     },
 
     .portmux = {

@@ -68,6 +68,7 @@ public:
     void set_hc05_pty_fd(int fd) noexcept { hc05_pty_fd_ = fd; }
 
     std::vector<PinStateChange> consume_pin_changes();
+    std::vector<PinStateChange> consume_pin_changes(size_t max_count);
     [[nodiscard]] std::optional<u32> get_external_id(std::string_view port_name, u8 bit_index) const;
     std::vector<double> get_analog_outputs();
 
@@ -76,6 +77,11 @@ public:
         CpuSnapshot cpu;
         std::vector<u8> data_space_copy;
         std::vector<PinStateChange> pending_pin_changes;
+        double cycle_accumulator {0.0};
+        u64 cycles {0};
+        CpuState state {CpuState::running};
+        u8 pcint_pcicr {0};
+        u8 pcint_pcifr {0};
     };
     [[nodiscard]] Snapshot save_snapshot() const;
     void restore_snapshot(const Snapshot& snap);
@@ -112,6 +118,7 @@ private:
     AnalogSignalBank analog_signal_bank_;
     Timer8* timer2_ {};
     std::vector<Dac*> dacs_;
+    std::vector<class Dac8x*> dac8xs_;
     std::vector<XmegaDac*> xmega_dacs_;
     std::vector<GpioPort*> ports_;
     std::unordered_map<std::string, GpioPort*> port_map_;

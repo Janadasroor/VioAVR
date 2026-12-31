@@ -509,6 +509,15 @@ inline void MemoryBus::write_data(const u16 address, const u8 value) noexcept
 
     // 2. High-performance path for Registers/Peripherals
     if (IoPeripheral* peripheral = dispatch_table_[address]; peripheral != nullptr) {
+        const u64 now = scheduler_.current_cycle();
+        const u64 start = peripheral->last_update_cycle_;
+        if (start < now) {
+            peripheral->last_update_cycle_ = now;
+            const u8 domain_bit = static_cast<u8>(peripheral->clock_domain());
+            if (domain_bit == 0U || (current_active_domains_ & domain_bit) != 0U) {
+                peripheral->tick(now - start);
+            }
+        }
         peripheral->write(address, value);
         return;
     }

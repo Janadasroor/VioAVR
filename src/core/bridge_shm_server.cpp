@@ -7,8 +7,10 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <cmath>
 #include <iostream>
 #include <cstring>
+#include <limits>
 
 namespace vioavr::core {
 
@@ -21,36 +23,62 @@ BridgeShmServer::BridgeShmServer(const DeviceDescriptor& device, std::string ins
         throw std::runtime_error("Failed to create shared memory: " + shm_name_);
     }
 
-    size_t size = sizeof(VioBridgeShm);
-    if (ftruncate(shm_fd_, size) == -1) {
-        throw std::runtime_error("Failed to size shared memory");
-    }
+    const size_t size = sizeof(VioBridgeShm);
+    bool sem_req_init = false;
+    bool sem_ack_init = false;
+    auto cleanup_on_error = [&]() {
+        if (sem_ack_init) sem_destroy(&shm_->sem_ack);
+        if (sem_req_init) sem_destroy(&shm_->sem_req);
+        if (shm_ && shm_ != MAP_FAILED) {
+            munmap(shm_, size);
+            shm_ = nullptr;
+        } else {
+            shm_ = nullptr;
+        }
+        if (shm_fd_ != -1) {
+            close(shm_fd_);
+            shm_fd_ = -1;
+            shm_unlink(shm_name_.c_str());
+        }
+    };
 
-    shm_ = static_cast<VioBridgeShm*>(mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd_, 0));
-    if (shm_ == MAP_FAILED) {
-        throw std::runtime_error("Failed to map shared memory");
-    }
+    try {
+        if (ftruncate(shm_fd_, size) == -1) {
+            throw std::runtime_error("Failed to size shared memory");
+        }
 
-    // 2. Initialize Struct (if new)
-    shm_->magic = VIOAVR_BRIDGE_MAGIC;
-    shm_->version = VIOAVR_BRIDGE_VERSION;
-    shm_->status.store(BridgeStatus::Idle);
-    shm_->command.store(0);
-    shm_->request_cycles = 0;
+        shm_ = static_cast<VioBridgeShm*>(mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, shm_fd_, 0));
+        if (shm_ == MAP_FAILED) {
+            shm_ = nullptr;
+            throw std::runtime_error("Failed to map shared memory");
+        }
 
-    shm_->digital_inputs.fill(0);
-    shm_->digital_outputs.fill(0);
-    shm_->analog_inputs.fill(0.0f);
-    shm_->vih_threshold.fill(3.0f); // Default 3.0V for 5V systems
-    shm_->vil_threshold.fill(1.5f); // Default 1.5V for 5V systems
-    shm_->analog_outputs.fill(0.0f);
-    
-    // Initialize semaphores
-    if (sem_init(&shm_->sem_req, 1, 0) == -1) {
-        throw std::runtime_error("Failed to init req semaphore");
-    }
-    if (sem_init(&shm_->sem_ack, 1, 0) == -1) {
-        throw std::runtime_error("Failed to init ack semaphore");
+        // 2. Initialize Struct
+        shm_->magic = VIOAVR_BRIDGE_MAGIC;
+        shm_->version = VIOAVR_BRIDGE_VERSION;
+        shm_->status.store(BridgeStatus::Idle);
+        shm_->command.store(0);
+        shm_->request_cycles = 0;
+
+        shm_->digital_inputs.fill(0);
+        shm_->digital_outputs.fill(0);
+        shm_->analog_inputs.fill(std::numeric_limits<float>::quiet_NaN());
+        shm_->vih_threshold.fill(3.0f); // Default 3.0V for 5V systems
+        shm_->vil_threshold.fill(1.5f); // Default 1.5V for 5V systems
+        shm_->analog_outputs.fill(0.0f);
+        
+        // Initialize semaphores
+        if (sem_init(&shm_->sem_req, 1, 0) == -1) {
+            throw std::runtime_error("Failed to init req semaphore");
+        }
+        sem_req_init = true;
+        if (sem_init(&shm_->sem_ack, 1, 0) == -1) {
+            throw std::runtime_error("Failed to init ack semaphore");
+        }
+        sem_ack_init = true;
+    } catch (...) {
+        cleanup_on_error();
+        throw;
     }
 
     // Setup default pin mapping matching XSpice/VioAVR standard
@@ -87,9 +115,11 @@ BridgeShmServer::~BridgeShmServer() {
         sem_destroy(&shm_->sem_req);
         sem_destroy(&shm_->sem_ack);
         munmap(shm_, sizeof(VioBridgeShm));
+        shm_ = nullptr;
     }
     if (shm_fd_ != -1) {
         close(shm_fd_);
+        shm_fd_ = -1;
         shm_unlink(shm_name_.c_str());
     }
 }
@@ -105,7 +135,9 @@ void BridgeShmServer::start_gdb(uint16_t port) {
 void BridgeShmServer::stop() {
     running_ = false;
     // Release any waiting clients or self
-    sem_post(&shm_->sem_req);
+    if (shm_) {
+        sem_post(&shm_->sem_req);
+    }
 }
 
 void BridgeShmServer::run_loop() {
@@ -124,6 +156,7 @@ void BridgeShmServer::run_loop() {
         // Check for Quit status from client
         if (shm_->status.load() == BridgeStatus::Quit) {
             running_ = false;
+            sem_post(&shm_->sem_ack);
             break;
         }
 
@@ -147,29 +180,21 @@ void BridgeShmServer::handle_step() {
     // 1. Sync inputs from SHM to VioSpice
     for (uint32_t i = 0; i < 128; ++i) {
         // High-fidelity threshold evaluation (Hysteresis/Schmitt Trigger)
+        // Only apply when an explicit finite analog input voltage is set.
         float v = shm_->analog_inputs[i];
-        float vih = shm_->vih_threshold[i];
-        float vil = shm_->vil_threshold[i];
-        
-        // If vih/vil are non-zero, we perform analog-to-digital mapping
-        if (vih > 0.0f || vil > 0.0f) {
-            if (v >= vih) shm_->digital_inputs[i] = 1;
-            else if (v <= vil) shm_->digital_inputs[i] = 0;
-            // Between vil and vih, status remains unchanged (hysteresis)
+        if (std::isfinite(v)) {
+            float vih = shm_->vih_threshold[i];
+            float vil = shm_->vil_threshold[i];
+            if (vih > 0.0f || vil > 0.0f) {
+                if (v >= vih) shm_->digital_inputs[i] = 1;
+                else if (v <= vil) shm_->digital_inputs[i] = 0;
+                // Between vil and vih, status remains unchanged (hysteresis)
+            }
+            // Direct analog inputs (ADC/Signal Bank)
+            avr_.set_external_voltage(i, v);
         }
 
         avr_.set_external_pin(i, shm_->digital_inputs[i] ? PinLevel::high : PinLevel::low);
-    }
-    
-    for (uint32_t i = 0; i < 128; ++i) {
-        // Direct analog inputs (ADC/Signal Bank)
-        avr_.set_external_voltage(i, shm_->analog_inputs[i]);
-    }
-
-    // Direct analog outputs (DAC)
-    auto analog_outs = avr_.get_analog_outputs();
-    for (size_t i = 0; i < analog_outs.size() && i < 32; ++i) {
-        shm_->analog_outputs[i] = analog_outs[i];
     }
 
     // 2. Step the CPU
@@ -188,8 +213,13 @@ void BridgeShmServer::handle_step() {
         avr_.step_duration(1000.0 / 16000000.0);
     }
 
-    // 3. Sync outputs from VioSpice to SHM
-    // We consume changes and update the output array
+    // 3. Export direct analog outputs (DAC) AFTER stepping
+    auto analog_outs = avr_.get_analog_outputs();
+    for (size_t i = 0; i < analog_outs.size() && i < 32; ++i) {
+        shm_->analog_outputs[i] = static_cast<float>(analog_outs[i]);
+    }
+
+    // 4. Sync digital outputs from VioSpice to SHM
     auto changes = avr_.consume_pin_changes();
     for (const auto& ch : changes) {
         auto ext_id = avr_.get_external_id(ch.port_name, ch.bit_index);
@@ -200,7 +230,8 @@ void BridgeShmServer::handle_step() {
     
     // Update VCD if active
     if (vcd_writer_) {
-        vcd_writer_->next_timestamp(avr_.cpu().cycles() * (1000000000.0 / avr_.frequency()));
+        const double freq = avr_.frequency() > 0.0 ? avr_.frequency() : 16000000.0;
+        vcd_writer_->next_timestamp(avr_.cpu().cycles() * (1000000000.0 / freq));
         for (uint32_t i = 0; i < 32; ++i) { // Log first 32 pins for now
             std::string code = "p";
             code += std::to_string(i);
@@ -219,7 +250,8 @@ void BridgeShmServer::handle_command(uint32_t cmd) {
         avr_.reset();
     }
     if (cmd & 0x02) { // LOAD_HEX
-        std::string hex_path(shm_->command_arg);
+        const size_t path_len = strnlen(shm_->command_arg, sizeof(shm_->command_arg));
+        std::string hex_path(shm_->command_arg, path_len);
         std::cout << "[DEBUG] Received command: LOAD_HEX path='" << hex_path << "'" << std::endl;
         if (!hex_path.empty()) {
             bool ok = avr_.load_hex(hex_path);

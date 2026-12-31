@@ -28,15 +28,15 @@ void Cfd::on_edge() noexcept {
     update_interrupt_pending();
 }
 
-void Cfd::tick(u64) noexcept {
-    if (!(xfdcsr_ & 0x01)) return;
+void Cfd::tick(u64 elapsed_cycles) noexcept {
+    if (!(xfdcsr_ & 0x01U)) return;
     u64 limit = 1024; // default: failure after ~1024 cycles
-    if (xfdcsr_ & 0x40) limit = 4096;
-    else if (xfdcsr_ & 0x20) limit = 256;
-    else if (xfdcsr_ & 0x10) limit = 128;
-    edge_counter_++;
+    if (xfdcsr_ & 0x40U) limit = 4096;
+    else if (xfdcsr_ & 0x20U) limit = 256;
+    else if (xfdcsr_ & 0x10U) limit = 128;
+    edge_counter_ += elapsed_cycles;
     if (edge_counter_ >= limit) {
-        intflags_ |= 0x02;
+        intflags_ |= 0x02U;
         update_interrupt_pending();
     }
 }
@@ -55,22 +55,25 @@ u8 Cfd::read(u16 address) noexcept {
 void Cfd::write(u16 address, u8 value) noexcept {
     u16 offset = address - desc_.xfdcsr_address;
     switch (offset) {
-        case 0: xfdcsr_ = (xfdcsr_ & 0x02) | (value & 0xFD); break;
+        case 0: xfdcsr_ = (xfdcsr_ & 0x02U) | (value & 0xFDU); break;
         case 1: clkdiv_ = value; break;
         case 2:
-            intflags_ &= ~(value & 0x03);
-            if (!(intflags_ & 0x03)) int_pending_ = false;
+            intflags_ &= ~(value & 0x03U);
+            update_interrupt_pending();
             break;
-        case 3: intctrl_ = value & 0x03; break;
+        case 3:
+            intctrl_ = value & 0x03U;
+            update_interrupt_pending();
+            break;
     }
 }
 
 void Cfd::update_interrupt_pending() noexcept {
-    int_pending_ = (intflags_ & intctrl_) != 0;
+    int_pending_ = (intflags_ & intctrl_) != 0U;
 }
 
 bool Cfd::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    if (int_pending_ && desc_.vector_index != 0xFF) {
+    if (int_pending_ && desc_.vector_index != 0xFFU) {
         request.vector_index = desc_.vector_index;
         return true;
     }
@@ -78,9 +81,9 @@ bool Cfd::pending_interrupt_request(InterruptRequest& request) const noexcept {
 }
 
 bool Cfd::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (int_pending_ && desc_.vector_index != 0xFF) {
+    if (int_pending_ && desc_.vector_index != 0xFFU) {
         request.vector_index = desc_.vector_index;
-        int_pending_ = false;
+        // W1C flags remain pending until firmware clears them (CFD-02).
         return true;
     }
     return false;

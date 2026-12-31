@@ -61,7 +61,7 @@ std::span<const AddressRange> CanBus::mapped_ranges() const noexcept { return ra
 
 void CanBus::reset() noexcept {
     cangcon_ = 0;
-    cangsta_ = 0x02; // ERRA (bit 1), ENA=0
+    cangsta_ = 0x00U;
     cangit_ = 0;
     cangie_ = 0;
     canen1_ = 0;
@@ -105,7 +105,7 @@ void CanBus::tick(u64 elapsed_cycles) noexcept {
             timer_prescaler_cycles_ -= cycles_per_tq;
             cantim_++;
             if (cantim_ == 0) {
-                cangit_ |= 0x10U; // OVRIT (bit 4)
+                cangit_ |= 0x20U; // OVRTIM (bit 5)
                 evaluate_interrupts();
             }
         }
@@ -122,7 +122,6 @@ void CanBus::tick(u64 elapsed_cycles) noexcept {
                 // Tx Complete
                 auto& mob = mobs_[current_tx_mob_];
                 mob.canstmob |= 0x40U; // TXOK
-                cangit_ |= 0x10U; // TXOK bit
                 
                 // Decrement TEC on successful transmission
                 if (cantec_ > 0) cantec_--;
@@ -214,7 +213,8 @@ void CanBus::write(u16 address, u8 value) noexcept {
             reset(); // SWRES
             evaluate_interrupts();
         }
-        cangcon_ = value;
+        cangcon_ = static_cast<u8>(value & ~0x01U);
+        evaluate_error_state();
     } else if (address == desc_.cangie_address) {
         cangie_ = value;
         evaluate_interrupts();
@@ -233,8 +233,8 @@ void CanBus::write(u16 address, u8 value) noexcept {
     } else if (address == desc_.canpage_address) {
         canpage_ = value;
     } else if (address == desc_.cangit_address) {
-        // CANGIT bits are cleared by writing 1
-        cangit_ &= ~value;
+        // CANGIT bits [6:0] are cleared by writing 1; CANIT (bit 7) is read-only
+        cangit_ &= static_cast<u8>(~(value & 0x7FU));
         evaluate_interrupts();
     } else if (address == desc_.cantcon_address) {
         cantcon_ = value;
@@ -259,6 +259,10 @@ void CanBus::write(u16 address, u8 value) noexcept {
             } else {
                 if (current_mob_idx < 8) canen2_ &= ~(1 << current_mob_idx);
                 else canen1_ &= ~(1 << (current_mob_idx - 8));
+                if (static_cast<int>(current_mob_idx) == current_tx_mob_) {
+                    current_tx_mob_ = -1;
+                    tx_wait_cycles_ = 0U;
+                }
             }
 
             if (conmob == 0x01U) { // Transmit
@@ -287,21 +291,39 @@ void CanBus::evaluate_interrupts() noexcept {
     cansit2_ = 0;
 
     for (size_t i = 0; i < mobs_.size(); ++i) {
-        if (mobs_[i].canstmob & 0xFEU) {
+        const u8 st = mobs_[i].canstmob;
+        if (st & 0xFFU) {
             bool enabled = false;
             if (i < 8) {
-                cansit2_ |= (1 << i);
-                if (canie2_ & (1 << i)) enabled = true;
+                cansit2_ |= static_cast<u8>(1U << i);
+                if (canie2_ & (1U << i)) enabled = true;
             } else {
-                cansit1_ |= (1 << (i - 8));
-                if (canie1_ & (1 << (i - 8))) enabled = true;
+                cansit1_ |= static_cast<u8>(1U << (i - 8));
+                if (canie1_ & (1U << (i - 8))) enabled = true;
             }
-            if (enabled) it_pending = true;
+            if (enabled) {
+                if (((st & 0x40U) && (cangie_ & 0x10U)) || // TXOK -> ENTX
+                    ((st & 0x20U) && (cangie_ & 0x20U)) || // RXOK -> ENRX
+                    ((st & 0x1FU) && (cangie_ & 0x08U))) { // BERR/SERR/CERR/FERR/AERR -> ENERR
+                    it_pending = true;
+                }
+            }
         }
     }
 
-    if (cangit_ & cangie_) it_pending = true;
-    canit_pending_ = it_pending && (cangie_ & 0x01U);
+    if (((cangit_ & 0x40U) && (cangie_ & 0x40U)) || // BOFFIT -> ENBOFF
+        ((cangit_ & 0x20U) && (cangie_ & 0x01U)) || // OVRTIM -> ENOVRT
+        ((cangit_ & 0x10U) && (cangie_ & 0x04U)) || // BXOK   -> ENBX
+        ((cangit_ & 0x0FU) && (cangie_ & 0x02U))) { // SERG/CERG/FERG/AERG -> ENERG
+        it_pending = true;
+    }
+
+    if (it_pending) {
+        cangit_ |= 0x80U; // Read-only CANIT mirror
+    } else {
+        cangit_ &= ~0x80U;
+    }
+    canit_pending_ = it_pending && ((cangie_ & 0x80U) != 0U);
 }
 
 bool CanBus::pending_interrupt_request(InterruptRequest& request) const noexcept {
@@ -317,14 +339,17 @@ bool CanBus::consume_interrupt_request(InterruptRequest& request) noexcept {
 }
 
 void CanBus::evaluate_error_state() noexcept {
-    cangsta_ &= ~0x0EU; // Clear ERRA, ERRP, BOFF
-    if (cantec_ > 255) {
-        cangsta_ |= 0x08U; // BOFF
+    cangsta_ &= ~0x07U; // Clear ENFG (bit 2), BOFF (bit 1), ERRP (bit 0)
+    if (cantec_ >= 255U) {
+        cangsta_ |= 0x02U; // BOFF (bit 1)
         cangcon_ &= ~0x02U; // Disable CAN (bus off)
-    } else if (cantec_ >= 128 || canrec_ >= 128) {
-        cangsta_ |= 0x04U; // ERRP
     } else {
-        cangsta_ |= 0x02U; // ERRA
+        if (cangcon_ & 0x02U) {
+            cangsta_ |= 0x04U; // ENFG (bit 2)
+        }
+        if (cantec_ >= 128U || canrec_ >= 128U) {
+            cangsta_ |= 0x01U; // ERRP (bit 0)
+        }
     }
 }
 
@@ -342,9 +367,9 @@ void CanBus::find_high_priority_mob() noexcept {
                      (static_cast<u32>(mob.canidtags[1]) << 5U) |
                      (static_cast<u32>(mob.canidtags[0] >> 3U));
             } else {
-                // Standard 11-bit: CANIDT3[7:5]=ID10:ID8, CANIDT0[7:0]=ID7:ID0
-                id = ((static_cast<u32>(mob.canidtags[3] & 0xE0U)) << 3U) |
-                     static_cast<u32>(mob.canidtags[0]);
+                // Standard 11-bit: CANIDT3[7:0]=ID10:ID3, CANIDT2[7:5]=ID2:ID0
+                id = (static_cast<u32>(mob.canidtags[3]) << 3U) |
+                     (static_cast<u32>(mob.canidtags[2]) >> 5U);
             }
             if (id < best_id) {
                 best_id = id;
@@ -360,7 +385,7 @@ void CanBus::find_high_priority_mob() noexcept {
             auto& mob = mobs_[best_idx];
             u8 dlc = mob.cancdmob & 0x0FU;
             bool ext_id = (mob.cancdmob & 0x10U) != 0;
-            tx_wait_cycles_ = compute_cycles_per_bit() * compute_frame_bits(dlc, ext_id);
+            tx_wait_cycles_ = static_cast<u64>(compute_cycles_per_bit()) * static_cast<u64>(compute_frame_bits(dlc, ext_id));
         }
     } else {
         canhpmob_ = 0;
@@ -398,20 +423,19 @@ void CanBus::receive_message(const CanMessage& msg) noexcept {
             
             if ((msg.id & mob_mask) != (mob_id & mob_mask)) match = false;
         } else {
-            // Standard 11-bit: CANIDT3[7:5]=ID10:ID8, CANIDT0[7:0]=ID7:ID0
-            u32 mob_id = ((static_cast<u32>(mob.canidtags[3] & 0xE0U)) << 3U) |
-                         static_cast<u32>(mob.canidtags[0]);
+            // Standard 11-bit: CANIDT3[7:0]=ID10:ID3, CANIDT2[7:5]=ID2:ID0
+            u32 mob_id = (static_cast<u32>(mob.canidtags[3]) << 3U) |
+                         (static_cast<u32>(mob.canidtags[2]) >> 5U);
             
-            u32 mob_mask = ((static_cast<u32>(mob.canidmasks[3] & 0xE0U)) << 3U) |
-                          static_cast<u32>(mob.canidmasks[0]);
+            u32 mob_mask = (static_cast<u32>(mob.canidmasks[3]) << 3U) |
+                           (static_cast<u32>(mob.canidmasks[2]) >> 5U);
             
             if ((msg.id & mob_mask) != (mob_id & mob_mask)) match = false;
         }
 
         if (match) {
-            // Check if MOb already has unread message — overrun
+            // Check if MOb already has unread message — drop without setting timer overrun (OVRTIM)
             if ((mob.canstmob & 0x20U) != 0) {
-                cangit_ |= 0x40U; // OVRTIM bit
                 continue;
             }
             // MOb Match found!
@@ -423,8 +447,6 @@ void CanBus::receive_message(const CanMessage& msg) noexcept {
             
             mob.canstmob |= 0x20U; // RXOK
             if (rx_dlc != mob_dlc) mob.canstmob |= 0x80U; // DLCW
-
-            cangit_ |= 0x20U; // RXOK bit
 
             // Decrement REC on successful reception
             if (canrec_ > 0) canrec_--;
@@ -445,7 +467,7 @@ void CanBus::inject_message(const CanMessage& msg) noexcept {
 }
 
 void CanBus::simulate_bus_error() noexcept {
-    cantec_ += 8; // Standard CAN error increment
+    cantec_ = static_cast<u16>(std::min<u32>(static_cast<u32>(cantec_) + 8U, 255U));
     evaluate_error_state();
     evaluate_interrupts();
 }
@@ -460,9 +482,10 @@ u32 CanBus::compute_cycles_per_bit() const noexcept {
 }
 
 u32 CanBus::compute_frame_bits(u8 dlc, bool ext_id) const noexcept {
+    const u8 clamped_dlc = std::min<u8>(dlc, 8U);
     u32 overhead = 1 + 11 + 1 + 1 + 1 + 4; // SOF + ID + RTR + IDE + r0 + DLC
     if (ext_id) overhead += 18;
-    u32 data_bits = 8 * dlc;
+    u32 data_bits = 8 * clamped_dlc;
     u32 stuffable = overhead + data_bits + 15; // CRC included in stuffing
     u32 stuffing = stuffable / 5;
     return stuffable + stuffing + 1 + 1 + 1 + 7 + 3; // CRC delim + ACK slot + ACK delim + EOF + IFS

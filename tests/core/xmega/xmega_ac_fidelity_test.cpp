@@ -37,8 +37,8 @@ TEST_CASE("XMEGA AC — Register access") {
     ac.write(d.ctrla_address, 0x03U);
     CHECK(ac.read(d.ctrla_address) == 0x03U);
 
-    ac.write(d.winctrl_address, 0x33U);
-    CHECK(ac.read(d.winctrl_address) == 0x33U);
+    ac.write(d.winctrl_address, 0x1FU);
+    CHECK(ac.read(d.winctrl_address) == 0x1FU);
 }
 
 TEST_CASE("XMEGA AC — AC0 evaluates input voltages") {
@@ -176,7 +176,7 @@ TEST_CASE("XMEGA AC — Window mode") {
     // Signal = 2V → below window (both comparators: 0)
     bank.set_voltage(0, 2.0);
     bank.set_voltage(1, 2.0);
-    ac.write(d.winctrl_address, 0x01U); // WINEN
+    ac.write(d.winctrl_address, 0x10U); // WEN (bit 4)
     ac.tick(1);
     // ATxmega AU Manual §29.8.6: WSTATE[1:0] in bits 7:6 (0x80=BELOW, 0x40=INSIDE, 0x00=ABOVE)
     CHECK((ac.read(d.status_address) & 0xC0U) == 0x80U);

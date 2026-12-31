@@ -73,7 +73,7 @@ TEST_CASE("ATtiny412 — TCA basic PWM via full Machine") {
     bus.write_data(tca_desc.period_address + 1, 0x00U);
     bus.write_data(tca_desc.cmp0_address, 0x40U);
     bus.write_data(tca_desc.cmp0_address + 1, 0x00U);
-    bus.write_data(tca_desc.ctrlb_address, 0x10U);
+    bus.write_data(tca_desc.ctrlb_address, 0x13U); // CMP0EN | WGMODE=SINGLESLOPE
 
     bus.tick_peripherals(512);
 
@@ -397,8 +397,9 @@ TEST_CASE("tinyAVR 0/1-series header fixes: CPU.SPH, PORTMUX CTRLB, and TCA0 WO 
     CHECK(attiny1616.portmux.tca_wo_pin_bit[4] == 4U);
     CHECK(attiny1616.portmux.tca_wo_pin_bit[5] == 5U);
 
-    // Confirm vector_index (0xFFU = unset) was preserved on PORTA/B
-    CHECK(attiny406.ports[1].vector_index == 255U);
+    // ATDF-verified PORTB_PORT vector (4) and PIN0CTRL base (0x430) on ATtiny406
+    CHECK(attiny406.ports[1].vector_index == 4U);
+    CHECK(attiny406.ports[1].pin_ctrl_base == 0x430U);
 }
 
 TEST_CASE("classic ATtiny header fixes: vectors, AVR8L ports, ACSRA, UART1, and Timer0/1") {
@@ -450,7 +451,7 @@ TEST_CASE("tinyAVR 0/1-series EVSYS split ASYNC/SYNC, DAC0/1/2, SYSCFG.REVID, an
         bus.write_data(0x181U, 0x03U); // SYNCSTROBE
         bus.write_data(0x18AU, 0x05U); // SYNCCH0
         bus.write_data(0x1A2U, 0x01U); // SYNCUSER0
-        CHECK(bus.read_data(0x181U) == 0x03U);
+        CHECK(bus.read_data(0x181U) == 0x00U);
         CHECK(bus.read_data(0x18AU) == 0x05U);
         CHECK(bus.read_data(0x1A2U) == 0x01U);
         CHECK(attiny412.adcs8x[0].user_event_address == 0x193U);

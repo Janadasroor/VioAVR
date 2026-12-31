@@ -59,8 +59,7 @@ std::span<const AddressRange> Timer8::mapped_ranges() const noexcept
 
 ClockDomain Timer8::clock_domain() const noexcept
 {
-    // Timer2 is usually the only 8-bit timer with AS2 bit in ASSR
-    return has_async_status_register() ? ClockDomain::async_timer : ClockDomain::io;
+    return async_mode_enabled() ? ClockDomain::async_timer : ClockDomain::io;
 }
 
 void Timer8::reset() noexcept
@@ -70,15 +69,19 @@ void Timer8::reset() noexcept
     ocrb_ = 0U;
     ocra_buffer_ = 0U;
     ocrb_buffer_ = 0U;
-    tccra_ = 0U;
-    tccrb_ = 0U;
-    assr_ = 0U;
+    tccra_ = desc_.tccra_reset;
+    tccrb_ = desc_.tccrb_reset;
+    assr_ = desc_.assr_reset;
     timsk_ = 0U;
     tifr_ = 0U;
     mode_ = Mode::normal;
     counting_up_ = true;
     cycle_accumulator_ = 0U;
+    tosc_accumulator_ = 0U;
+    async_busy_countdown_ = 0U;
     last_clk_pin_state_ = 0U;
+    last_tosc1_state_ = 0U;
+    update_mode();
     update_pin_ownership();
     update_interrupt_state();
     update_active_state();
@@ -114,7 +117,7 @@ void Timer8::tick(const u64 elapsed_cycles) noexcept
             const u64 tosc_ticks = tosc_accumulator_ / tosc_div;
             tosc_accumulator_ %= tosc_div;
             if (tosc_ticks > 0) {
-                tick_async(tosc_ticks);
+                tick_async(tosc_ticks, false);
             }
         }
         return;
@@ -146,12 +149,10 @@ void Timer8::tick(const u64 elapsed_cycles) noexcept
     }
 }
 
-void Timer8::tick_async(const u64 elapsed_ticks) noexcept
+void Timer8::tick_async(const u64 elapsed_ticks, const bool retire_busy) noexcept
 {
-    if (elapsed_ticks > 0U) {
-        // In async mode, busy bits retire based on TOSC ticks too 
-        // but we'll stick to CPU cycles for consistency in synchronization.
-        retire_async_busy(elapsed_ticks * 512); // Heuristic
+    if (retire_busy && elapsed_ticks > 0U) {
+        retire_async_busy(elapsed_ticks * 512U);
     }
     if (!async_mode_enabled()) {
         return;
@@ -176,13 +177,13 @@ void Timer8::tick_async(const u64 elapsed_ticks) noexcept
 
 bool Timer8::on_external_pin_change(u16 address, u8 bit, PinLevel level) noexcept
 {
-    if (address == desc_.tosc1_pin_address && bit == desc_.tosc1_pin_bit) {
+    if (desc_.tosc1_pin_address != 0U && address == desc_.tosc1_pin_address && bit == desc_.tosc1_pin_bit) {
         if (async_mode_enabled()) {
             bool high = (level == PinLevel::high);
-            if (last_tosc1_state_ == 0 && high) { // Rising edge
-                tick_async(1);
+            if (last_tosc1_state_ == 0U && high) { // Rising edge
+                tick_async(1U, true);
             }
-            last_tosc1_state_ = high ? 1 : 0;
+            last_tosc1_state_ = high ? 1U : 0U;
             return true;
         }
     }
@@ -228,26 +229,44 @@ void Timer8::write(const u16 address, const u8 value) noexcept
         }
         mark_async_busy(address);
     }
-    else if (address == desc_.tccra_address) {
+    else if (desc_.tccra_address != 0U && address == desc_.tccra_address) {
         tccra_ = value;
         update_mode();
+        if (mode_ == Mode::normal || mode_ == Mode::ctc_ocra) {
+            ocra_ = ocra_buffer_;
+            ocrb_ = ocrb_buffer_;
+        }
         update_pin_ownership();
         mark_async_busy(address);
     }
-    else if (address == desc_.tccrb_address) {
-        tccrb_ = value;
+    else if (desc_.tccrb_address != 0U && address == desc_.tccrb_address) {
+        const u8 foc_mask = static_cast<u8>(desc_.foca_mask | (desc_.tccra_address != 0U ? desc_.focb_mask : 0U));
+        tccrb_ = static_cast<u8>(value & ~foc_mask);
         update_mode();
-        update_pin_ownership();
-        // Force Output Compare: only in non-PWM modes
         if (mode_ == Mode::normal || mode_ == Mode::ctc_ocra) {
-            if (value & desc_.foca_mask) handle_compare_match_a();
-            if (value & desc_.focb_mask) handle_compare_match_b();
+            ocra_ = ocra_buffer_;
+            ocrb_ = ocrb_buffer_;
+        }
+        update_pin_ownership();
+        // Force Output Compare: only in non-PWM modes; drives OCnx pin only (no OCFnx, no interrupt/triggers)
+        if (mode_ == Mode::normal || mode_ == Mode::ctc_ocra) {
+            if (value & desc_.foca_mask) {
+                apply_pin_action(pin_a_, get_pin_action_a());
+            }
+            if (desc_.tccra_address != 0U && (value & desc_.focb_mask)) {
+                apply_pin_action(pin_b_, get_pin_action_b());
+            }
         }
         mark_async_busy(address);
         update_active_state();
     }
-    else if (address == desc_.assr_address) {
+    else if (desc_.assr_address != 0U && address == desc_.assr_address) {
+        const u8 old_as2 = assr_ & desc_.as2_mask;
         assr_ = static_cast<u8>((assr_ & (desc_.tcn2ub_mask | desc_.ocr2aub_mask | desc_.ocr2bub_mask | desc_.tcr2aub_mask | desc_.tcr2bub_mask)) | (value & (desc_.as2_mask | desc_.exclk_mask)));
+        if ((assr_ & desc_.as2_mask) != old_as2) {
+            cycle_accumulator_ = 0U;
+            tosc_accumulator_ = 0U;
+        }
     }
     else if (address == desc_.timsk_address) {
         timsk_ = value;
@@ -343,27 +362,51 @@ void Timer8::perform_tick() noexcept
     const bool is_fast_pwm = (mode_ == Mode::fast_pwm_ff || mode_ == Mode::fast_pwm_ocra);
 
     // 2. Perform the counter increment/wrap logic
-    u8 prev_tcnt = tcnt_;
+    bool pc_match_up = counting_up_;
+    bool pc_flip_after_match = false;
     if (is_phase_correct) {
-        if (counting_up_) {
+        if (top == 0U) {
+            tcnt_ = 0U;
+            ocra_ = ocra_buffer_;
+            ocrb_ = ocrb_buffer_;
+            handle_overflow();
+            pc_match_up = counting_up_;
+            pc_flip_after_match = true;
+        } else if (counting_up_) {
             if (tcnt_ == top) {
                 counting_up_ = false;
-                if (tcnt_ > 0) tcnt_--;
+                tcnt_--;
+                pc_match_up = false;
+            } else if (tcnt_ > top) {
+                // Counter started above TOP: count up to MAX and wrap to 0
+                if (tcnt_ == 0xFFU) {
+                    tcnt_ = 0U;
+                    handle_overflow();
+                } else {
+                    tcnt_++;
+                }
+                pc_match_up = true;
             } else {
                 tcnt_++;
+                pc_match_up = true;
                 if (tcnt_ == top) {
-                    counting_up_ = false;
                     ocra_ = ocra_buffer_;
                     ocrb_ = ocrb_buffer_;
+                    pc_flip_after_match = true;
                 }
             }
         } else {
-            if (tcnt_ == 0) {
+            if (tcnt_ == 0U) {
                 counting_up_ = true;
-                handle_overflow();
                 tcnt_++;
+                pc_match_up = true;
             } else {
                 tcnt_--;
+                pc_match_up = false;
+                if (tcnt_ == 0U) {
+                    handle_overflow();
+                    pc_flip_after_match = true;
+                }
             }
         }
     } else if (is_fast_pwm) {
@@ -381,6 +424,10 @@ void Timer8::perform_tick() noexcept
             // clears before MAX so no overflow; with TOP==MAX both flags set.
             if (mode_ != Mode::ctc_ocra || top == 0xFFU) handle_overflow();
             tcnt_ = 0;
+        } else if (tcnt_ == 0xFFU) {
+            // CTC with TCNT > OCR0A wraps MAX -> 0 and sets TOV0
+            handle_overflow();
+            tcnt_ = 0;
         } else {
             tcnt_++;
         }
@@ -388,28 +435,23 @@ void Timer8::perform_tick() noexcept
 
     // 3. Sample matches (single match per ramp crossing to avoid PC-PWM double match)
     if (is_phase_correct) {
-        if (desc_.ocra_address != 0U && tcnt_ == ocra_) handle_compare_match_a();
-        if (desc_.ocrb_address != 0U && tcnt_ == ocrb_) handle_compare_match_b();
+        if (desc_.ocra_address != 0U && tcnt_ == ocra_) handle_compare_match_a(pc_match_up);
+        if (desc_.ocrb_address != 0U && tcnt_ == ocrb_) handle_compare_match_b(pc_match_up);
+        if (pc_flip_after_match) {
+            counting_up_ = !counting_up_;
+        }
     } else {
-        if (desc_.ocra_address != 0U && tcnt_ == ocra_) handle_compare_match_a();
-        if (desc_.ocrb_address != 0U && tcnt_ == ocrb_) handle_compare_match_b();
-        
-        // Fast PWM: Set pins at BOTTOM (tcnt_ == 0 and we just wrapped)
-        // Wait, the previous logic checked if tcnt_ == top before increment. 
-        // If it wrapped this tick, tcnt_ is now 0.
-        if (is_fast_pwm && tcnt_ == 0 && top != 0) { // wrapped
-            for (auto* p : {&pin_a_, &pin_b_}) {
-                auto action = (p == &pin_a_) ? get_pin_action_a() : get_pin_action_b();
-                if (action == PinAction::clear) apply_pin_action(*p, PinAction::set);
-                else if (action == PinAction::set) apply_pin_action(*p, PinAction::clear);
-            }
-        } else if (is_fast_pwm && top == 0) {
+        // Fast PWM: Update pins at BOTTOM first, then apply compare matches so
+        // OCRnx == 0 clears (or sets) the pin instead of being overwritten to 100% DC.
+        if (is_fast_pwm && (tcnt_ == 0 || top == 0)) {
             for (auto* p : {&pin_a_, &pin_b_}) {
                 auto action = (p == &pin_a_) ? get_pin_action_a() : get_pin_action_b();
                 if (action == PinAction::clear) apply_pin_action(*p, PinAction::set);
                 else if (action == PinAction::set) apply_pin_action(*p, PinAction::clear);
             }
         }
+        if (desc_.ocra_address != 0U && tcnt_ == ocra_) handle_compare_match_a();
+        if (desc_.ocrb_address != 0U && tcnt_ == ocrb_) handle_compare_match_b();
     }
 }
 
@@ -440,7 +482,7 @@ void Timer8::connect_usi_timer0_clock(Usi& usi) noexcept
     usi_timer0_trigger_ = &usi;
 }
 
-void Timer8::handle_compare_match_a() noexcept
+void Timer8::handle_compare_match_a(const bool counting_up_override) noexcept
 {
     tifr_ |= desc_.compare_a_enable_mask;
     update_interrupt_state();
@@ -448,9 +490,9 @@ void Timer8::handle_compare_match_a() noexcept
     PinAction action = get_pin_action_a();
     if (mode_ == Mode::pc_pwm_ff || mode_ == Mode::pc_pwm_ocra) {
         if (action == PinAction::clear) { // Non-inverting
-            action = counting_up_ ? PinAction::clear : PinAction::set;
+            action = counting_up_override ? PinAction::clear : PinAction::set;
         } else if (action == PinAction::set) { // Inverting
-            action = counting_up_ ? PinAction::set : PinAction::clear;
+            action = counting_up_override ? PinAction::set : PinAction::clear;
         }
     }
     
@@ -467,16 +509,16 @@ void Timer8::handle_compare_match_a() noexcept
     }
 }
 
-void Timer8::handle_compare_match_b() noexcept
+void Timer8::handle_compare_match_b(const bool counting_up_override) noexcept
 {
     tifr_ |= desc_.compare_b_enable_mask;
     update_interrupt_state();
     PinAction action = get_pin_action_b();
     if (mode_ == Mode::pc_pwm_ff || mode_ == Mode::pc_pwm_ocra) {
         if (action == PinAction::clear) { // Non-inverting
-            action = counting_up_ ? PinAction::clear : PinAction::set;
+            action = counting_up_override ? PinAction::clear : PinAction::set;
         } else if (action == PinAction::set) { // Inverting
-            action = counting_up_ ? PinAction::set : PinAction::clear;
+            action = counting_up_override ? PinAction::set : PinAction::clear;
         }
     }
     apply_pin_action(pin_b_, action);

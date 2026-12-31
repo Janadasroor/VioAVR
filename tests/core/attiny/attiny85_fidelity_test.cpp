@@ -60,7 +60,8 @@ TEST_CASE("ATtiny85 — EEPROM read/write") {
 
     bus.write_data(0x3EU, 0x10U);
     bus.write_data(0x3DU, 0x42U);
-    bus.write_data(0x3CU, 0x06U);
+    bus.write_data(0x3CU, 0x04U); // EEMPE
+    bus.write_data(0x3CU, 0x02U); // EEPE
     bus.tick_peripherals(10);
 
     bus.write_data(0x3EU, 0x10U);

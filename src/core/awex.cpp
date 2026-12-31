@@ -104,21 +104,36 @@ bool Awex::dt_enabled_for_channel(u8 ch) const noexcept {
 }
 
 bool Awex::get_dh_level(u8 ch) const noexcept {
-    if (outoven_ & (1 << ch)) {
-        return (outoven_ >> (ch + 4)) & 0x01;
+    // OUTOVEN bits 3:0 override outputs per channel; bits 7:4 hold override values
+    if (outoven_ & (1U << ch)) {
+        return ((outoven_ >> (ch + 4U)) & 0x01U) != 0U;
+    }
+    if (status_ & 0x01U) { // FDF fault active: force outputs inactive
+        return false;
     }
     if (dt_pending_[ch]) {
-        return (wo_levels_ >> ch) & 0x01;
+        // During dead-time, hold high-side output LOW until dt_counters_[ch] expires
+        return false;
     }
-    return (wo_levels_ >> ch) & 0x01;
+    // PGM (CTRL bit 5 = 0x20): Pattern Generation Mode routes WO[0] to all channels
+    const u8 src_ch = (ctrl_ & 0x20U) ? 0U : ch;
+    return ((wo_levels_ >> src_ch) & 0x01U) != 0U;
 }
 
 bool Awex::get_dl_level(u8 ch) const noexcept {
+    if (outoven_ & (1U << ch)) {
+        return ((outoven_ >> (ch + 4U)) & 0x01U) == 0U;
+    }
+    if (status_ & 0x01U) { // FDF fault active
+        return false;
+    }
     if (dt_pending_[ch]) {
         // During dead-time, hold low-side output LOW until dt_counters_[ch] expires
         return false;
     }
-    return !get_dh_level(ch);
+    const u8 src_ch = (ctrl_ & 0x20U) ? 0U : ch;
+    const bool dh = ((wo_levels_ >> src_ch) & 0x01U) != 0U;
+    return !dh;
 }
 
 u8 Awex::read(u16 address) noexcept {
@@ -142,17 +157,33 @@ void Awex::write(u16 address, u8 value) noexcept {
         drive_outputs();
     }
     else if (address == desc_.fdemask_address) fdemask_ = value;
-    else if (address == desc_.fdctrl_address) fdctrl_ = value & 0x17;
-    else if (address == desc_.status_address) status_ &= ~value;
+    else if (address == desc_.fdctrl_address) {
+        fdctrl_ = value & 0x17;
+    }
+    else if (address == desc_.status_address) {
+        status_ &= ~value; // W1C (FDF, DTHSBUFV, DTLSBUFV)
+        drive_outputs();
+    }
     else if (address == desc_.dtboth_address) {
         dtboth_ = value;
         drive_outputs();
     }
-    else if (address == desc_.dtbothbuf_address) dtbothbuf_ = value;
+    else if (address == desc_.dtbothbuf_address) {
+        dtbothbuf_ = value;
+        dtlsbuf_ = value;
+        dthsbuf_ = value;
+        status_ |= 0x06U; // DTLSBUFV | DTHSBUFV
+    }
     else if (address == desc_.dtls_address) dtls_ = value;
     else if (address == desc_.dths_address) dths_ = value;
-    else if (address == desc_.dtlsbuf_address) dtlsbuf_ = value;
-    else if (address == desc_.dthsbuf_address) dthsbuf_ = value;
+    else if (address == desc_.dtlsbuf_address) {
+        dtlsbuf_ = value;
+        status_ |= 0x02U; // DTLSBUFV
+    }
+    else if (address == desc_.dthsbuf_address) {
+        dthsbuf_ = value;
+        status_ |= 0x04U; // DTHSBUFV
+    }
     else if (address == desc_.outoven_address) {
         outoven_ = value & 0xFF;
         drive_outputs();
@@ -180,9 +211,8 @@ static void drive_dh_dl_pins(PinMux* pm, u8 port_idx, u8 channel, bool dh, bool 
 void Awex::drive_outputs(u8 port_override) noexcept {
     if (!port_mux_ && !pin_mux_) return;
     u8 port_idx = (port_override != 0xFF) ? port_override : port_index_;
-    bool awex_enabled = (ctrl_ & 0x01) != 0;
     for (u8 ch = 0; ch < 4; ++ch) {
-        bool enabled = awex_enabled;
+        const bool enabled = dt_enabled_for_channel(ch) || ((outoven_ & (1U << ch)) != 0U) || ((ctrl_ & 0x30U) != 0U);
         if (port_mux_ && port_mux_->has_tc_routing()) {
             port_mux_->drive_awex_dh_dl(ch, enabled ? get_dh_level(ch) : false,
                                         enabled ? get_dl_level(ch) : false, enabled, port_idx);

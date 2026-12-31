@@ -57,6 +57,7 @@ void Ptc::reset() noexcept {
     result_ = 0;
     intstat_ = 0;
     converting_ = false;
+    conversion_cycles_ = 0;
     conversion_start_cycle_ = 0;
     int_pending_ = false;
 }
@@ -132,6 +133,10 @@ void Ptc::tick(u64 elapsed_cycles) noexcept {
             result_ = capacitance_;
             intflags_ |= INT_EOC;
             intstat_ |= INT_EOC;
+            if ((wcompctrl_ & 0x01U) != 0U) {
+                intflags_ |= INT_WCOMP;
+                intstat_ |= INT_WCOMP;
+            }
             update_interrupt_pending();
             Logger::debug("PTC conversion complete, result=0x" + Logger::hex(result_));
         }
@@ -139,12 +144,13 @@ void Ptc::tick(u64 elapsed_cycles) noexcept {
 }
 
 bool Ptc::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    if (!int_pending_) return false;
-    if (intflags_ & INT_EOC) {
+    const u8 active = static_cast<u8>(intflags_ & intctrl_);
+    if (!int_pending_ || active == 0U) return false;
+    if (active & INT_EOC) {
         request = InterruptRequest{.vector_index = desc_.eoc_vector_index, .source_id = 0U};
         return true;
     }
-    if (intflags_ & INT_WCOMP) {
+    if (active & INT_WCOMP) {
         request = InterruptRequest{.vector_index = desc_.wcomp_vector_index, .source_id = 0U};
         return true;
     }
@@ -152,20 +158,19 @@ bool Ptc::pending_interrupt_request(InterruptRequest& request) const noexcept {
 }
 
 bool Ptc::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (!int_pending_) return false;
-    if (intflags_ & INT_EOC) {
+    const u8 active = static_cast<u8>(intflags_ & intctrl_);
+    if (!int_pending_ || active == 0U) return false;
+    if (active & INT_EOC) {
         request = InterruptRequest{.vector_index = desc_.eoc_vector_index, .source_id = 0U};
         intflags_ &= ~INT_EOC;
         intstat_ &= ~INT_EOC;
-        if (!intflags_) int_pending_ = false;
         update_interrupt_pending();
         return true;
     }
-    if (intflags_ & INT_WCOMP) {
+    if (active & INT_WCOMP) {
         request = InterruptRequest{.vector_index = desc_.wcomp_vector_index, .source_id = 0U};
         intflags_ &= ~INT_WCOMP;
         intstat_ &= ~INT_WCOMP;
-        if (!intflags_) int_pending_ = false;
         update_interrupt_pending();
         return true;
     }

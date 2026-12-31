@@ -20,11 +20,13 @@ void Mvio::reset() noexcept {
     int_pending_ = false;
     vddio2_ = 0.0;
     prev_vddio2_ok_ = false;
+    update_interrupt_pending();
 }
 
 void Mvio::tick(u64) noexcept {
     if (desc_.intctrl_address == 0) return;
-    bool ok = vddio2_ > 1.8;
+    // Schmitt-trigger hysteresis around 1.8V (1.85V rising, 1.75V falling)
+    bool ok = prev_vddio2_ok_ ? (vddio2_ >= 1.75) : (vddio2_ >= 1.85);
     if (ok) status_ |= 0x01;
     else status_ &= ~0x01;
 
@@ -52,17 +54,23 @@ u8 Mvio::read(u16 address) noexcept {
 void Mvio::write(u16 address, u8 value) noexcept {
     u16 offset = address - desc_.intctrl_address;
     switch (offset) {
-        case 0: intctrl_ = value & 0x03; break;
+        case 0:
+            intctrl_ = value & 0x03;
+            update_interrupt_pending();
+            break;
         case 1:
             intflags_ &= ~(value & 0x03);
-            if (!(intflags_ & 0x03)) int_pending_ = false;
+            update_interrupt_pending();
             break;
-        case 2: status_ = (status_ & 0x01) | (value & 0xFE); break;
+        case 2:
+            // STATUS register is read-only
+            break;
     }
 }
 
 void Mvio::update_interrupt_pending() noexcept {
     int_pending_ = (intflags_ & intctrl_) != 0;
+    set_interrupt_pending(int_pending_);
 }
 
 bool Mvio::pending_interrupt_request(InterruptRequest& request) const noexcept {

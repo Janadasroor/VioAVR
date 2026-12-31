@@ -61,6 +61,7 @@ int main(void) {
     TEST("vioavr_step_duration(h, 1e9)");
     err = vioavr_step_duration(h, 1e9);
     CHECK(err == VIOAVR_OK || err == VIOAVR_ERR_INVALID_PARAM, "Extreme duration handled");
+    vioavr_destroy(h);
 
     // Note: use-after-destroy and double-destroy are UB (not testable)
 
@@ -174,6 +175,7 @@ int main(void) {
     VioSpiceHandle h8 = vioavr_create("atmega328p");
     vioavr_add_pin_mapping(h8, NULL, 0, 100); // should not crash
     CHECK(1, "no crash on NULL port name");
+    vioavr_destroy(h8);
 
     // ── HC-05 without enabling ──
     TEST("HC-05 without enable");

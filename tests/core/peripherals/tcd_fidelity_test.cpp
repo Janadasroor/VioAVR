@@ -34,7 +34,7 @@ TEST_CASE("TCD: Register defaults after reset") {
     CHECK(tcd.read(desc.base_address + 0x09) == 0x00); // EVCTRLB
     CHECK(tcd.read(desc.base_address + 0x0C) == 0x00); // INTCTRL
     CHECK(tcd.read(desc.base_address + 0x0D) == 0x00); // INTFLAGS
-    CHECK(tcd.read(desc.base_address + 0x0E) == 0x00); // STATUS
+    CHECK(tcd.read(desc.base_address + 0x0E) == 0x03); // STATUS (ENRDY|CMDRDY)
     CHECK(tcd.read(desc.base_address + 0x10) == 0x00); // INPUTCTRLA
     CHECK(tcd.read(desc.base_address + 0x11) == 0x00); // INPUTCTRLB
     CHECK(tcd.read(desc.base_address + 0x12) == 0x00); // FAULTCTRL
@@ -126,13 +126,12 @@ TEST_CASE("TCD: OVF interrupt on period match in ONERAMP mode") {
     auto desc = make_desc();
     Tcd tcd{desc};
 
-    // Enable OVF interrupt
-    tcd.write(desc.base_address + 0x0C, 0x01); // INTCTRL.OVF
-    tcd.write(desc.base_address + 0x00, 0x01); // CTRLA.ENABLE
-
-    // Set period via CMPBCLR
+    // Set period via CMPBCLR before enabling (or issue CTRLE.SYNC)
     tcd.write(desc.base_address + 0x2E, 0x10); // CMPBCLR low
     tcd.write(desc.base_address + 0x2F, 0x00); // CMPBCLR high (period = 16)
+    // Enable OVF interrupt and TCD
+    tcd.write(desc.base_address + 0x0C, 0x01); // INTCTRL.OVF
+    tcd.write(desc.base_address + 0x00, 0x01); // CTRLA.ENABLE
 
     // Tick enough cycles for ~17 counter steps
     tcd.tick(400);
@@ -147,23 +146,24 @@ TEST_CASE("TCD: OVF interrupt on period match in ONERAMP mode") {
 
     CHECK(tcd.consume_interrupt_request(req));
     CHECK(req.vector_index == 14);
+    // AVR8X INTFLAGS is W1C (not auto-cleared on vectoring)
     flags = tcd.read(desc.base_address + 0x0D);
-    CHECK((flags & 0x01) == 0);
+    CHECK((flags & 0x01) != 0);
+    tcd.write(desc.base_address + 0x0D, 0x01);
+    CHECK((tcd.read(desc.base_address + 0x0D) & 0x01) == 0);
 }
 
 TEST_CASE("TCD: TRIGA interrupt on CMPASET match") {
     auto desc = make_desc();
     Tcd tcd{desc};
 
-    tcd.write(desc.base_address + 0x0C, 0x04); // INTCTRL.TRIGA
-    tcd.write(desc.base_address + 0x00, 0x01); // CTRLA.ENABLE
-
-    // Set compare set values
+    // Set compare set values and period before enabling
     tcd.write(desc.base_address + 0x28, 0x08); // CMPASET low (set at 8)
     tcd.write(desc.base_address + 0x29, 0x00); // CMPASET high
-    // Period via CMPBCLR
     tcd.write(desc.base_address + 0x2E, 0x20); // CMPBCLR low
     tcd.write(desc.base_address + 0x2F, 0x00); // CMPBCLR high (period = 32)
+    tcd.write(desc.base_address + 0x0C, 0x04); // INTCTRL.TRIGA
+    tcd.write(desc.base_address + 0x00, 0x01); // CTRLA.ENABLE
 
     // Tick past CMPASET
     tcd.tick(400);
@@ -179,16 +179,19 @@ TEST_CASE("TCD: TRIGA interrupt on CMPASET match") {
     CHECK(tcd.consume_interrupt_request(req));
     CHECK(req.vector_index == 15);
     flags = tcd.read(desc.base_address + 0x0D);
-    CHECK((flags & 0x04) == 0);
+    CHECK((flags & 0x04) != 0); // W1C
+    tcd.write(desc.base_address + 0x0D, 0x04);
+    CHECK((tcd.read(desc.base_address + 0x0D) & 0x04) == 0);
 }
 
 TEST_CASE("TCD: Clear interrupt flags via write-1-to-clear") {
     auto desc = make_desc();
     Tcd tcd{desc};
 
+    tcd.write(desc.base_address + 0x2E, 0x04); // CMPBCLR low (period = 4)
+    tcd.write(desc.base_address + 0x2F, 0x00); // CMPBCLR high
     tcd.write(desc.base_address + 0x0C, 0x01); // INTCTRL.OVF
     tcd.write(desc.base_address + 0x00, 0x01); // CTRLA.ENABLE
-    tcd.write(desc.base_address + 0x2E, 0x04); // CMPBCLR low (period = 4)
     tcd.tick(200);
 
     u8 flags = tcd.read(desc.base_address + 0x0D);
@@ -217,10 +220,14 @@ TEST_CASE("TCD: CMP registers 12-bit") {
     CHECK(tcd.read(desc.base_address + 0x28) == 0xFF);
     CHECK(tcd.read(desc.base_address + 0x29) == 0x0A);
 
+    tcd.write(desc.base_address + 0x28, 0xFF);
     tcd.write(desc.base_address + 0x29, 0x0F); // max high nibble
+    CHECK(tcd.read(desc.base_address + 0x28) == 0xFF);
     CHECK(tcd.read(desc.base_address + 0x29) == 0x0F);
 
-    tcd.write(desc.base_address + 0x29, 0x0F); // Should still be 12-bit
+    tcd.write(desc.base_address + 0x28, 0xFF);
+    tcd.write(desc.base_address + 0x29, 0xFF); // Upper 4 bits masked to 12-bit
+    CHECK(tcd.read(desc.base_address + 0x28) == 0xFF);
     CHECK(tcd.read(desc.base_address + 0x29) == 0x0F);
 }
 
@@ -247,14 +254,19 @@ TEST_CASE("TCD: RESTART strobe resets counter") {
     tcd.write(desc.base_address + 0x04, 0x04); // CTRLE.RESTART
 }
 
-TEST_CASE("TCD: DISEOC strobe disables timer") {
+TEST_CASE("TCD: DISEOC strobe disables timer at end of cycle") {
     auto desc = make_desc();
     Tcd tcd{desc};
 
+    tcd.write(desc.base_address + 0x2E, 0x08); // CMPBCLR = 8
+    tcd.write(desc.base_address + 0x2F, 0x00);
     tcd.write(desc.base_address + 0x00, 0x01); // ENABLE
     tcd.write(desc.base_address + 0x04, 0x80); // CTRLE.DISEOC
 
-    CHECK(tcd.read(desc.base_address + 0x00) == 0x00); // ENABLE cleared
+    // Still enabled until EOC
+    CHECK(tcd.read(desc.base_address + 0x00) == 0x01);
+    tcd.tick(10);
+    CHECK(tcd.read(desc.base_address + 0x00) == 0x00); // ENABLE cleared at EOC
 }
 
 TEST_CASE("TCD: Not pending when disabled") {

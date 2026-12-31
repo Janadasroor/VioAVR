@@ -257,11 +257,11 @@ TEST_CASE("Ac8x — enable disables toggle") {
 
     bus.write_data(AC_CTRLA, 0x00U);
     bus.tick_peripherals(1);
-    CHECK(ac->get_state());
+    CHECK_FALSE(ac->get_state());
 
     bank.set_voltage(0, 0.0);
     bus.tick_peripherals(1);
-    CHECK(ac->get_state());
+    CHECK_FALSE(ac->get_state());
 
     bus.write_data(AC_CTRLA, 0x01U);
     bus.tick_peripherals(1);

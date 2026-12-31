@@ -87,6 +87,7 @@ private:
     u32 current_sample_ {0};
     u32 accumulated_res_ {0};
     u16 res_latch_ {};
+    u32 result32_latch_ {};
     bool res_latch_valid_ {false};
     bool converting_ {false};
     const VRef* vref_periph_ {nullptr};

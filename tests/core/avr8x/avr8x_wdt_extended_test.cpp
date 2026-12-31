@@ -54,6 +54,8 @@ TEST_CASE("WDT8X — STATUS EWIF write-1-to-clear") {
     Wdt8x* wdt = wdts[0];
 
     bus.write_data(CPU_CCP, 0xD8);
+    bus.write_data(0x0061, 0x00); // Disable CLKCTRL prescaler -> 20MHz
+    bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x01);
 
     wdt->tick(80001);
@@ -94,6 +96,8 @@ TEST_CASE("WDT8X — Period 2 (16ms) timing") {
     RstCtrl* rst = rsts[0];
 
     bus.write_data(CPU_CCP, 0xD8);
+    bus.write_data(0x0061, 0x00); // Disable CLKCTRL prescaler -> 20MHz
+    bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x02);
 
     wdt->tick(319999);
@@ -114,6 +118,8 @@ TEST_CASE("WDT8X — Multiple WDR resets prevent timeout") {
     RstCtrl* rst = rsts[0];
 
     bus.write_data(CPU_CCP, 0xD8);
+    bus.write_data(0x0061, 0x00); // Disable CLKCTRL prescaler -> 20MHz
+    bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x01);
 
     for (int i = 0; i < 5; i++) {
@@ -131,6 +137,8 @@ TEST_CASE("WDT8X — EWIF early warning at 50%") {
     auto wdts = machine.peripherals_of_type<Wdt8x>();
     Wdt8x* wdt = wdts[0];
 
+    bus.write_data(CPU_CCP, 0xD8);
+    bus.write_data(0x0061, 0x00); // Disable CLKCTRL prescaler -> 20MHz
     bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x01);
 
@@ -178,6 +186,8 @@ TEST_CASE("WDT8X — STATUS unchanged by writes to other bits") {
     auto wdts = machine.peripherals_of_type<Wdt8x>();
     Wdt8x* wdt = wdts[0];
 
+    bus.write_data(CPU_CCP, 0xD8);
+    bus.write_data(0x0061, 0x00); // Disable CLKCTRL prescaler -> 20MHz
     bus.write_data(CPU_CCP, 0xD8);
     bus.write_data(CTRLA, 0x01);
 

@@ -23,7 +23,7 @@ void XmegaAc::reset() noexcept {
     prev_comp_out_[0] = false;
     prev_comp_out_[1] = false;
     prev_wstate_ = 0;
-    pending_int_ = false;
+    update_interrupt_state();
 }
 
 double XmegaAc::comp_input_positive(const CompRegs& regs) const noexcept {
@@ -36,8 +36,7 @@ double XmegaAc::comp_input_negative(const CompRegs& regs) const noexcept {
     u8 muxneg = regs.mux & 0x07U;
     if (muxneg == 0x05U) {
         // ATxmega CTRLB.SCALEFAC[5:0]: V_scaler = Vcc * (SCALEFAC + 1) / 64
-        const double vcc = signal_bank_ ? signal_bank_->voltage(0) : 3.3;
-        const double base_vcc = (vcc > 0.0) ? vcc : 3.3;
+        const double base_vcc = (vcc_ > 0.0) ? vcc_ : 3.3;
         return base_vcc * (static_cast<double>((ctrlb_ & 0x3FU) + 1U) / 64.0);
     }
     if (!signal_bank_) return 0.0;
@@ -77,24 +76,25 @@ void XmegaAc::evaluate(u8 comp_index) noexcept {
 
     if (new_out == old_out) return;
 
+    // ATxmega INTMODE[1:0]: 0=BOTHEDGES, 1=Reserved, 2=FALLING, 3=RISING
     u8 intmode = (regs.ctrl >> 1) & 0x03U;
     bool trigger = false;
     switch (intmode) {
         case 0: trigger = true; break;
-        case 1: trigger = new_out; break;
+        case 1: trigger = false; break;
         case 2: trigger = !new_out; break;
-        case 3: trigger = true; break;
+        case 3: trigger = new_out; break;
     }
 
     u8 intsel = (regs.ctrl >> 3) & 0x03U;
     if (trigger && intsel != 0) {
         status_ |= static_cast<u8>(0x01U << comp_index);
-        pending_int_ = true;
     }
 }
 
 void XmegaAc::update_window() noexcept {
-    if (!(winctrl_ & 0x01U)) return;
+    // ATxmega WINCTRL: WEN=bit 4 (0x10), WINTMODE=bits [3:2], WINTLVL=bits [1:0]
+    if (!(winctrl_ & 0x10U)) return;
 
     bool ac0_out = prev_comp_out_[0];
     bool ac1_out = prev_comp_out_[1];
@@ -112,19 +112,18 @@ void XmegaAc::update_window() noexcept {
     if (wstate == prev_wstate_) return;
     prev_wstate_ = wstate;
 
-    u8 wintmode = (winctrl_ >> 4) & 0x03U;
+    u8 wintmode = (winctrl_ >> 2) & 0x03U;
     if (wintmode == 0) return;
 
     bool trigger = false;
     switch (wintmode) {
-        case 1: trigger = (wstate >= 2); break;
-        case 2: trigger = (wstate == 0); break;
-        case 3: trigger = true; break;
+        case 1: trigger = (wstate == 3U); break; // ABOVE
+        case 2: trigger = (wstate == 0U); break; // BELOW
+        case 3: trigger = true; break;           // OUTSIDE/INSIDE change
     }
 
     if (trigger) {
         status_ |= 0x04U; // WIF
-        pending_int_ = true;
     }
 }
 
@@ -163,19 +162,21 @@ void XmegaAc::write(u16 address, u8 value) noexcept {
     } else if (address == desc_.ctrlb_address) {
         ctrlb_ = value & 0x3FU;
     } else if (address == desc_.winctrl_address) {
-        winctrl_ = value & 0x33U;
+        winctrl_ = value & 0x1FU;
     } else if (address == desc_.status_address && desc_.status_address != 0U) {
         // AC0IF (bit 0), AC1IF (bit 1), WIF (bit 2) are write-1-to-clear.
         status_ &= static_cast<u8>(~(value & 0x07U));
-        if ((status_ & 0x07U) == 0U) {
-            pending_int_ = false;
-        }
         update_interrupt_state();
     }
 }
 
 bool XmegaAc::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    if (pending_int_) {
+    const bool ac0_en = ((comps_[0].ctrl >> 3) & 0x03U) != 0U;
+    const bool ac1_en = ((comps_[1].ctrl >> 3) & 0x03U) != 0U;
+    const bool win_en = (winctrl_ & 0x03U) != 0U;
+    if (((status_ & 0x01U) != 0U && ac0_en) ||
+        ((status_ & 0x02U) != 0U && ac1_en) ||
+        ((status_ & 0x04U) != 0U && win_en)) {
         request.vector_index = desc_.vector_index;
         return true;
     }
@@ -183,9 +184,20 @@ bool XmegaAc::pending_interrupt_request(InterruptRequest& request) const noexcep
 }
 
 bool XmegaAc::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (pending_int_) {
+    const bool ac0_en = ((comps_[0].ctrl >> 3) & 0x03U) != 0U;
+    const bool ac1_en = ((comps_[1].ctrl >> 3) & 0x03U) != 0U;
+    const bool win_en = (winctrl_ & 0x03U) != 0U;
+    u8 clear_bit = 0U;
+    if ((status_ & 0x01U) != 0U && ac0_en) {
+        clear_bit = 0x01U;
+    } else if ((status_ & 0x02U) != 0U && ac1_en) {
+        clear_bit = 0x02U;
+    } else if ((status_ & 0x04U) != 0U && win_en) {
+        clear_bit = 0x04U;
+    }
+    if (clear_bit != 0U) {
         request.vector_index = desc_.vector_index;
-        pending_int_ = false;
+        status_ &= static_cast<u8>(~clear_bit);
         update_interrupt_state();
         return true;
     }
@@ -193,7 +205,8 @@ bool XmegaAc::consume_interrupt_request(InterruptRequest& request) noexcept {
 }
 
 void XmegaAc::update_interrupt_state() noexcept {
-    set_interrupt_pending(pending_int_);
+    InterruptRequest req{};
+    set_interrupt_pending(pending_interrupt_request(req));
 }
 
 } // namespace vioavr::core

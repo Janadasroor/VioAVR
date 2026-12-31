@@ -9,7 +9,11 @@ namespace vioavr::core {
 
 Ac8x::Ac8x(std::string name, const Ac8xDescriptor& desc) noexcept 
     : name_(std::move(name)), desc_(desc) {
-    ranges_[0] = {desc_.ctrla_address, static_cast<u16>(desc_.status_address)};
+    if (desc_.ctrla_address != 0U && desc_.status_address >= desc_.ctrla_address) {
+        ranges_[0] = {desc_.ctrla_address, static_cast<u16>(desc_.status_address)};
+    } else {
+        ranges_[0] = {0, 0};
+    }
 }
  
 void Ac8x::set_event_system(EventSystem* evsys) noexcept {
@@ -53,6 +57,7 @@ void Ac8x::reset() noexcept {
     pending_state_ = false;
     settle_counter_ = 0;
     vref_ = vdd_;
+    update_interrupt_state();
 }
 
 u8 Ac8x::read(u16 address) noexcept {
@@ -123,7 +128,11 @@ void Ac8x::evaluate() noexcept {
 
 void Ac8x::tick(u64 elapsed_cycles) noexcept {
     (void)elapsed_cycles;
-    if (!is_enabled()) return;
+    if (!is_enabled()) {
+        status_ &= ~0x10U;
+        settle_counter_ = 0;
+        return;
+    }
 
     evaluate();
 

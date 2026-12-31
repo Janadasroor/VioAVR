@@ -71,22 +71,23 @@ TEST_CASE("AVR8X TCA Fidelity: Split Mode Independent Counting") {
     tca.write(devices::atmega4809.timers_tca[0].ctrla_address, 0x01);
     tca.write(devices::atmega4809.timers_tca[0].ctrld_address, 0x01);
     
-    // LPER = 10 (11 cycles), HPER = 5 (6 cycles)
+    // LPER = 10 (11 cycles), HPER = 5 (6 cycles); RESTART loads LCNT=LPER, HCNT=HPER
     tca.write(devices::atmega4809.timers_tca[0].period_address, 10);
     tca.write(devices::atmega4809.timers_tca[0].period_address + 1, 5);
+    tca.write(devices::atmega4809.timers_tca[0].ctrleset_address, 0x08 | 0x03);
     
-    // Tick 6 times
+    // Tick 6 times (split mode counts DOWN)
     tca.tick(6);
     
-    // LCNT should be 6
-    CHECK(tca.read(devices::atmega4809.timers_tca[0].tcnt_address) == 6);
-    // HCNT should have reached 5, then reset to 0
-    CHECK(tca.read(devices::atmega4809.timers_tca[0].tcnt_address + 1) == 0);
+    // LCNT counted down 10 -> 4
+    CHECK(tca.read(devices::atmega4809.timers_tca[0].tcnt_address) == 4);
+    // HCNT counted down 5 -> 0 -> reloaded 5 on 6th tick
+    CHECK(tca.read(devices::atmega4809.timers_tca[0].tcnt_address + 1) == 5);
     
     // Tick another 5 times (total 11)
     tca.tick(5);
-    // LCNT should have reached 10, then reset to 0
-    CHECK(tca.read(devices::atmega4809.timers_tca[0].tcnt_address) == 0);
+    // LCNT counted down 4 -> 0 -> reloaded 10 on 11th tick
+    CHECK(tca.read(devices::atmega4809.timers_tca[0].tcnt_address) == 10);
 }
 TEST_CASE("AVR8X TCA Fidelity: Split Mode Dual Interrupts") {
     Tca tca("TCA0", devices::atmega4809.timers_tca[0]);
@@ -99,9 +100,10 @@ TEST_CASE("AVR8X TCA Fidelity: Split Mode Dual Interrupts") {
     // Enable interrupts: LUNF (bit 0) and HUNF (bit 1)
     tca.write(devices::atmega4809.timers_tca[0].intctrl_address, 0x03);
     
-    // LPER = 10, HPER = 5
+    // LPER = 10, HPER = 5; RESTART loads LCNT=10, HCNT=5
     tca.write(devices::atmega4809.timers_tca[0].period_address, 10);
     tca.write(devices::atmega4809.timers_tca[0].period_address + 1, 5);
+    tca.write(devices::atmega4809.timers_tca[0].ctrleset_address, 0x08 | 0x03);
     
     // Tick 6 times -> HUNF should fire
     tca.tick(6);
@@ -140,8 +142,8 @@ TEST_CASE("AVR8X TCA Fidelity: Software CMD UPDATE via CTRLECLR") {
     CHECK(tca.read(devices::atmega4809.timers_tca[0].period_address) == 10);
     CHECK((tca.read(devices::atmega4809.timers_tca[0].ctrlfclr_address) & 0x01) != 0);
 
-    // Software CMD UPDATE via CTRLECLR (CMD = bits 3:2 = 0x01 -> 0x04)
-    tca.write(devices::atmega4809.timers_tca[0].ctrleclr_address, 0x04);
+    // Software CMD UPDATE via CTRLESET (CMD = bits 3:2 = 0x01 -> 0x04)
+    tca.write(devices::atmega4809.timers_tca[0].ctrleset_address, 0x04);
 
     // PER should now be 20, PERBV cleared
     CHECK(tca.read(devices::atmega4809.timers_tca[0].period_address) == 20);
@@ -186,8 +188,8 @@ TEST_CASE("AVR8X TCA Fidelity: Software CMD RESTART via CTRLECLR") {
     tca.tick(5);
     CHECK(tca.read(devices::atmega4809.timers_tca[0].tcnt_address) == 5);
 
-    // Software CMD RESTART via CTRLECLR (CMD = bits 3:2 = 0x02 -> 0x08)
-    tca.write(devices::atmega4809.timers_tca[0].ctrleclr_address, 0x08);
+    // Software CMD RESTART via CTRLESET (CMD = bits 3:2 = 0x02 -> 0x08)
+    tca.write(devices::atmega4809.timers_tca[0].ctrleset_address, 0x08);
 
     // TCNT should be 0, timer still enabled
     CHECK(tca.read(devices::atmega4809.timers_tca[0].tcnt_address) == 0);
@@ -212,8 +214,8 @@ TEST_CASE("AVR8X TCA Fidelity: LUPD blocks software UPDATE") {
     tca.write(devices::atmega4809.timers_tca[0].perbuf_address, 20);
     tca.write(devices::atmega4809.timers_tca[0].perbuf_address + 1, 0x00);
 
-    // Software CMD UPDATE via CTRLECLR — should be blocked by LUPD
-    tca.write(devices::atmega4809.timers_tca[0].ctrleclr_address, 0x04);
+    // Software CMD UPDATE via CTRLESET — should be blocked by LUPD
+    tca.write(devices::atmega4809.timers_tca[0].ctrleset_address, 0x04);
 
     // PER should still be 10 (UPDATE blocked)
     CHECK(tca.read(devices::atmega4809.timers_tca[0].period_address) == 10);
@@ -223,7 +225,7 @@ TEST_CASE("AVR8X TCA Fidelity: LUPD blocks software UPDATE") {
     CHECK((tca.read(devices::atmega4809.timers_tca[0].ctrleclr_address) & 0x02) == 0);
 
     // Software CMD UPDATE again — should work now
-    tca.write(devices::atmega4809.timers_tca[0].ctrleclr_address, 0x04);
+    tca.write(devices::atmega4809.timers_tca[0].ctrleset_address, 0x04);
     CHECK(tca.read(devices::atmega4809.timers_tca[0].period_address) == 20);
 }
 

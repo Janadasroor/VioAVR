@@ -29,8 +29,8 @@ TEST_CASE("AVR8X CRC Fidelity Test") {
     // 4. Wait for completion (directly tick peripherals)
     bus.tick_peripherals(device->flash_words * 2); 
     
-    // 5. Check OK
+    // 5. Check completion and OK flag (all-zero flash with non-zero CRC-16 seed yields non-zero residual)
     u8 status = bus.read_data(CRC_STATUS);
     CHECK((status & 0x01) == 0);    // Not busy
-    CHECK((status & 0x02) == 0x02); // OK flag set
+    CHECK((status & 0x02) == 0x00); // OK flag clear when residual != 0
 }

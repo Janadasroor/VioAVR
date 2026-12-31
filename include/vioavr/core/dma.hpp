@@ -35,7 +35,7 @@ public:
 
 private:
     struct TransferState {
-        u16 beats_remaining{0};
+        u32 beats_remaining{0};
         u16 beats_in_burst{0};
         u8 block_size{1};
         u8 trigact{0};
@@ -50,7 +50,7 @@ private:
         u16 srcaddr{0};
         u16 dstaddr{0};
         u16 cnt{0};
-        u16 remaining_count{0};
+        u32 remaining_count{0};
         u16 descaddr{0};
         u8 trigsrc{0};
         u8 intctrl{0};
@@ -73,13 +73,17 @@ private:
     u8 intctrl_{0};
     u8 intflags_{0};
     u8 dbgctrl_{0};
-
-    bool int_pending_{false};
+    u8 last_channel_{0};
 
     void start_transfer(u8 channel_idx) noexcept;
     void process_transfer_beats(u8 channel_idx) noexcept;
     void try_reload_descriptor(u8 channel_idx) noexcept;
     void on_trigger(u8 trigger_id) noexcept;
+    void sync_global_intflags() noexcept;
+    [[nodiscard]] u8 compute_status() const noexcept;
+    [[nodiscard]] static u32 effective_transfer_count(u16 cnt) noexcept {
+        return cnt == 0U ? 65536U : static_cast<u32>(cnt);
+    }
 
     [[nodiscard]] bool is_enabled() const noexcept { return ctrla_ & 0x01; }
     [[nodiscard]] bool reload_enabled(u8 ctrlb) const noexcept { return (ctrlb & 0x80U) != 0; }

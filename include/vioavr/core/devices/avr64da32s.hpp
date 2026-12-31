@@ -274,6 +274,7 @@ inline constexpr DeviceDescriptor avr64da32s {
             .output_bit_index = 3U,
         },
         },
+        .vector_index = 5U,
     },
 
     .portmux = {

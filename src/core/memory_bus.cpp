@@ -258,7 +258,7 @@ void MemoryBus::tick_peripherals(u64 elapsed_cycles, u8 active_domains) noexcept
     if (__builtin_expect(lpm_special_mode_timeout_ > 0U, 0)) {
         if (elapsed_cycles >= lpm_special_mode_timeout_) {
             lpm_special_mode_timeout_ = 0U;
-            if (device_.spmcsr_address < data_.size())
+            if (device_.spmcsr_address != 0U && device_.spmcsr_address < data_.size())
                 data_[device_.spmcsr_address] &= ~(device_.sigrd_mask | device_.blbset_mask);
         } else {
             lpm_special_mode_timeout_ -= static_cast<u8>(elapsed_cycles);
@@ -268,6 +268,23 @@ void MemoryBus::tick_peripherals(u64 elapsed_cycles, u8 active_domains) noexcept
     current_active_domains_ = active_domains;
     cpu_cycles_ += elapsed_cycles;
     const u64 target = scheduler_.current_cycle() + elapsed_cycles;
+
+    auto catch_up_to = [this](u64 event_cycle) {
+        for (auto* peripheral : active_ticking_peripherals_) {
+            const u64 start = peripheral->last_update_cycle_;
+            if (start < event_cycle) {
+                peripheral->last_update_cycle_ = event_cycle;
+                const u8 domain_bit = static_cast<u8>(peripheral->clock_domain());
+                if (domain_bit == 0U || (current_active_domains_ & domain_bit) != 0U) {
+                    peripheral->tick(event_cycle - start);
+                }
+            }
+        }
+    };
+
+    if (__builtin_expect(!scheduler_.empty() && scheduler_.next_event_cycle() <= target, 0)) {
+        scheduler_.advance_to(target, catch_up_to);
+    }
 
     if (__builtin_expect(active_domains == 0xFFU, 1)) {
         for (auto* peripheral : active_ticking_peripherals_) {
@@ -293,18 +310,7 @@ void MemoryBus::tick_peripherals(u64 elapsed_cycles, u8 active_domains) noexcept
     if (__builtin_expect(scheduler_.empty() || scheduler_.next_event_cycle() > target, 1)) {
         scheduler_.set_current_cycle(target);
     } else {
-        scheduler_.advance_to(target, [this](u64 event_cycle) {
-            for (auto* peripheral : active_ticking_peripherals_) {
-                const u64 start = peripheral->last_update_cycle_;
-                if (start < event_cycle) {
-                    peripheral->last_update_cycle_ = event_cycle;
-                    const u8 domain_bit = static_cast<u8>(peripheral->clock_domain());
-                    if (domain_bit == 0U || (current_active_domains_ & domain_bit) != 0U) {
-                        peripheral->tick(event_cycle - start);
-                    }
-                }
-            }
-        });
+        scheduler_.advance_to(target, catch_up_to);
     }
 
     if (__builtin_expect(spm_busy_cycles_left_ > 0U, 0)) {
@@ -379,6 +385,16 @@ bool MemoryBus::pending_interrupt_request(InterruptRequest& request, const u8 ac
 
         InterruptRequest candidate {};
         if (peripheral->pending_interrupt_request(candidate)) {
+            if (cpu_int_ != nullptr && !cpu_int_->is_pmic()) {
+                // AVR8X CPUINT level masking: LVL1EX blocks all maskable interrupts;
+                // LVL0EX blocks all Level 0 interrupts while allowing Level 1 preemption.
+                if (cpu_int_->is_executing_lvl1()) {
+                    continue;
+                }
+                if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
+                    continue;
+                }
+            }
             bool replace = false;
             if (!found) {
                 replace = true;
@@ -395,11 +411,18 @@ bool MemoryBus::pending_interrupt_request(InterruptRequest& request, const u8 ac
                     // Same level (either both Level 1 or both Level 0)
                     u8 base = cpu_int_->highest_priority_vector();
                     u32 n = static_cast<u32>(device_.interrupt_vector_count);
-                    
-                    if (n > 0) {
-                        const u32 b = static_cast<u32>(base) % n;
-                        u32 p_candidate = (static_cast<u32>(candidate.vector_index) + n - b) % n;
-                        u32 p_best = (static_cast<u32>(best_request.vector_index) + n - b) % n;
+
+                    if (n > 1U) {
+                        const u32 num_vecs = n - 1U; // interrupt vectors are 1..(n-1), vector 0 is RESET
+                        u32 b = static_cast<u32>(base);
+                        if (b == 0U || b >= n) {
+                            b = 1U;
+                        }
+                        const u32 b_idx = b - 1U;
+                        const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                        const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                        const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                        const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
 
                         if (p_candidate < p_best) {
                             replace = true;
@@ -470,6 +493,14 @@ bool MemoryBus::consume_interrupt_request(InterruptRequest& request, const u8 ac
 
         InterruptRequest candidate {};
         if (peripheral->pending_interrupt_request(candidate)) {
+            if (cpu_int_ != nullptr && !cpu_int_->is_pmic()) {
+                if (cpu_int_->is_executing_lvl1()) {
+                    continue;
+                }
+                if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
+                    continue;
+                }
+            }
             bool replace = false;
             if (!found) {
                 replace = true;
@@ -485,10 +516,17 @@ bool MemoryBus::consume_interrupt_request(InterruptRequest& request, const u8 ac
                     u8 base = cpu_int_->highest_priority_vector();
                     u32 n = static_cast<u32>(device_.interrupt_vector_count);
 
-                    if (n > 0) {
-                        const u32 b = static_cast<u32>(base) % n;
-                        u32 p_candidate = (static_cast<u32>(candidate.vector_index) + n - b) % n;
-                        u32 p_best = (static_cast<u32>(best_request.vector_index) + n - b) % n;
+                    if (n > 1U) {
+                        const u32 num_vecs = n - 1U;
+                        u32 b = static_cast<u32>(base);
+                        if (b == 0U || b >= n) {
+                            b = 1U;
+                        }
+                        const u32 b_idx = b - 1U;
+                        const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                        const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                        const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                        const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
 
                         if (p_candidate < p_best) {
                             replace = true;
@@ -682,6 +720,21 @@ void MemoryBus::execute_nvm_command(u8 command, u32 address, u16 data) noexcept 
             flash_busy = false;
             ee_busy = true;
         }
+    } else if (family == NvmFamily::Xmega) {
+        if (command == 0x00U || command == 0x26U || command == 0x36U) { // NOOP / erase page buffer
+            cycles = 1U;
+            if (command == 0x26U) clear_flash_buf();
+            if (command == 0x36U) clear_ee_buf();
+            flash_busy = false;
+            ee_busy = false;
+        } else if (command == 0x40U) { // CHIPERASE
+            cycles = 1600000U;
+            flash_busy = true;
+            ee_busy = true;
+        } else if (command >= 0x30U && command <= 0x35U) { // EEPROM commands
+            flash_busy = false;
+            ee_busy = true;
+        }
     } else {
         // Legacy megaAVR-0/tiny mapping (unchanged behavior).
         if (command == 0x05) { // CHER (Chip Erase)
@@ -719,6 +772,7 @@ void MemoryBus::on_reti() noexcept {
     for (auto* peripheral : peripherals_) {
         peripheral->on_reti();
     }
+    interrupts_dirty_ = true;
 }
 
 bool MemoryBus::twi_broadcast(u8 address) noexcept {
@@ -1008,7 +1062,7 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
             const u8 lb = lockbit_ & 0x3FU;
             if ((lb & 0x03U) != 0x03U) {
                 Logger::warning("MemoryBus: Deferred NVM blocked by lockbits! Lock=0x" + std::to_string(lockbit_));
-                if (device_.spmcsr_address < data_.size()) {
+                if (device_.spmcsr_address != 0U && device_.spmcsr_address < data_.size()) {
                     data_[device_.spmcsr_address] &= ~0x1FU;
                 }
                 return;
@@ -1032,7 +1086,7 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
     }
 
     // Clear SPMCSR bits (Legacy)
-    if (device_.spmcsr_address < data_.size()) {
+    if (device_.spmcsr_address != 0U && device_.spmcsr_address < data_.size()) {
         data_[device_.spmcsr_address] &= ~0x1FU;
     }
 }

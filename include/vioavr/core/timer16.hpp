@@ -59,7 +59,8 @@ private:
     void recalculate_event() noexcept;
     void handle_matches() noexcept;
     void handle_input_capture() noexcept;
-    void update_pwm_pins(bool is_match = false, u8 channel_mask = 0x07) noexcept;
+    void advance_icp_noise_canceler(u64 clk_io_cycles) noexcept;
+    void update_pwm_pins(bool is_match = false, u8 channel_mask = 0x0F) noexcept;
     void update_mode() noexcept;
     void update_pin_ownership() noexcept;
 
@@ -116,6 +117,8 @@ private:
     u8 last_t1_state_ {0};
     u8 noise_canceler_register_ {0};
     u8 noise_canceler_counter_ {0};
+    bool icp_override_active_ {false};
+    bool icp_override_level_ {false};
     u64 cycle_accumulator_ {0};
     u64 last_sync_cycle_ {0};
     void update_interrupt_state() noexcept;

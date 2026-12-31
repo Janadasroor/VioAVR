@@ -23,8 +23,8 @@ TEST_CASE("AVR8X CRC - Register Readback") {
     CHECK(bus.read_data(CTRLB) == 0x00);
     CHECK(bus.read_data(STATUS) == 0x00);
     CHECK(bus.read_data(DATA) == 0x00);
-    CHECK(bus.read_data(CHECKSUML) == 0x00);
-    CHECK(bus.read_data(CHECKSUMH) == 0x00);
+    CHECK(bus.read_data(CHECKSUML) == 0xFF);
+    CHECK(bus.read_data(CHECKSUMH) == 0xFF);
 }
 
 TEST_CASE("AVR8X CRC - CTRLA Bit Masking") {
@@ -34,9 +34,9 @@ TEST_CASE("AVR8X CRC - CTRLA Bit Masking") {
     machine.reset();
     auto& bus = machine.bus();
 
-    // Only bits 0 (ENABLE), 1 (NMIEN), 7 (RESET) should be writable
+    // Only bits 0 (ENABLE), 1 (NMIEN) stay latched; bit 7 (RESET) is self-clearing
     bus.write_data(CTRLA, 0xFF);
-    CHECK((bus.read_data(CTRLA) & 0x83) == 0x83); // bits 0,1,7 set
+    CHECK((bus.read_data(CTRLA) & 0x83) == 0x03); // RESET self-cleared, bits 0,1 set
     CHECK((bus.read_data(CTRLA) & 0x7C) == 0x00); // bits 2-6 masked
 
     // Clear and write individual bits
@@ -109,7 +109,7 @@ TEST_CASE("AVR8X CRC - Checksum After Scan") {
     bus.tick_peripherals(device->flash_words + 1);
 
     CHECK((bus.read_data(STATUS) & 0x01) == 0);
-    CHECK((bus.read_data(STATUS) & 0x02) != 0);
+    CHECK((bus.read_data(STATUS) & 0x02) == 0);
 
     u16 cs = bus.read_data(CHECKSUML) | (bus.read_data(CHECKSUMH) << 8);
     CHECK(cs != 0);
@@ -151,14 +151,14 @@ TEST_CASE("AVR8X CRC - Consecutive Scans") {
 
     bus.write_data(CTRLA, 0x01);
     bus.tick_peripherals(device->flash_words + 1);
-    CHECK((bus.read_data(STATUS) & 0x02) != 0);
+    CHECK((bus.read_data(STATUS) & 0x03) == 0);
     u16 cs1 = bus.read_data(CHECKSUML) | (bus.read_data(CHECKSUMH) << 8);
 
     flash[0] = 0xDEAD;
     bus.load_flash(flash);
     bus.write_data(CTRLA, 0x01);
     bus.tick_peripherals(device->flash_words + 1);
-    CHECK((bus.read_data(STATUS) & 0x02) != 0);
+    CHECK((bus.read_data(STATUS) & 0x03) == 0);
     u16 cs2 = bus.read_data(CHECKSUML) | (bus.read_data(CHECKSUMH) << 8);
 
     CHECK(cs1 != cs2);
@@ -177,7 +177,7 @@ TEST_CASE("AVR8X CRC - Status OK Cleared On New Scan") {
 
     bus.write_data(CTRLA, 0x01);
     bus.tick_peripherals(device->flash_words + 1);
-    CHECK((bus.read_data(STATUS) & 0x02) != 0);
+    CHECK((bus.read_data(STATUS) & 0x03) == 0);
 
     bus.write_data(CTRLA, 0x01);
     CHECK((bus.read_data(STATUS) & 0x02) == 0);

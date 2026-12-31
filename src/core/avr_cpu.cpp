@@ -22,6 +22,14 @@ namespace vioavr::core {
 
 static constexpr bool is_avr8l_unsupported_opcode(const u16 op) noexcept;
 
+static inline u32 wrap_pc_words(const i64 target, const size_t flash_size) noexcept {
+    if (flash_size == 0U) return 0U;
+    const i64 fs = static_cast<i64>(flash_size);
+    i64 wrapped = target % fs;
+    if (wrapped < 0) wrapped += fs;
+    return static_cast<u32>(wrapped);
+}
+
 AvrCpu::AvrCpu(MemoryBus& bus) noexcept
     : bus_(&bus),
       control_regs_(std::make_unique<CpuControl>(*this, bus.device())),
@@ -63,6 +71,7 @@ AvrCpu::AvrCpu(MemoryBus& bus) noexcept
                 xclk->set_ccp_check_callback([this]() noexcept { return cpu_control().is_ccp_unlocked(); });
             } else if (auto* nvm = dynamic_cast<NvmCtrl*>(peripheral)) {
                 nvm->set_ccp_check_callback([this]() noexcept { return cpu_control().is_ccp_spm_unlocked(); });
+                nvm->set_ccp_ioreg_check_callback([this]() noexcept { return cpu_control().is_ccp_unlocked(); });
             } else if (auto* slp = dynamic_cast<SlpCtrl*>(peripheral)) {
                 slp_ctrl_ = slp;
             } else if (auto* rst = dynamic_cast<RstCtrl*>(peripheral)) {
@@ -91,8 +100,17 @@ void AvrCpu::reset(ResetCause cause) noexcept
 {
     Logger::info("Resetting AVR CPU");
 
+    const u8 prev_rstfr = rst_ctrl_ ? rst_ctrl_->reset_flags() : 0U;
+    const u8 prev_mcusr = control_regs_ ? control_regs_->mcusr() : 0U;
+    const u8 prev_wdt8x_ctrla = wdt8x_ ? wdt8x_->ctrla() : 0U;
+    const u8 prev_wdt8x_winctrla = wdt8x_ ? wdt8x_->winctrla() : 0U;
+
     if (bus_ != nullptr) {
         bus_->reset();
+    }
+
+    if (cause == ResetCause::watchdog && wdt8x_ != nullptr) {
+        wdt8x_->restore_config_after_wdt_reset(prev_wdt8x_ctrla, prev_wdt8x_winctrla);
     }
 
     gpr_.fill(0U);
@@ -124,13 +142,21 @@ void AvrCpu::reset(ResetCause cause) noexcept
         u8 cause_mask = 0x01U;
         switch (cause) {
             case ResetCause::power_on:  cause_mask = 0x01U; break;
-            case ResetCause::external:  cause_mask = 0x04U; break;
             case ResetCause::brown_out: cause_mask = 0x02U; break;
+            case ResetCause::external:  cause_mask = 0x04U; break;
             case ResetCause::watchdog:  cause_mask = 0x08U; break;
+            case ResetCause::software:  cause_mask = 0x10U; break;
         }
-        rst_ctrl_->set_reset_cause(cause_mask);
+        const u8 new_flags = (cause == ResetCause::power_on)
+            ? cause_mask
+            : static_cast<u8>(prev_rstfr | cause_mask);
+        rst_ctrl_->set_reset_cause(new_flags);
     } else if (control_regs_) {
-        control_regs_->set_reset_cause(cause);
+        if (cause == ResetCause::power_on) {
+            control_regs_->set_reset_cause(cause);
+        } else {
+            control_regs_->preserve_and_set_reset_cause(prev_mcusr, cause);
+        }
     }
 
     interrupt_delay_ = 0U;
@@ -168,14 +194,22 @@ void AvrCpu::set_watchdog_timer(WatchdogTimer* watchdog_timer) noexcept
 
 void AvrCpu::run(const u64 cycle_budget)
 {
-    if (state_ == CpuState::paused) {
+    CpuState entry_state = state_.load(std::memory_order_acquire);
+    if (entry_state == CpuState::paused) {
         return;
     }
 
     reset_triggered_ = false;
 
-    if (state_ != CpuState::sleeping) {
-        state_ = CpuState::running;
+    while (entry_state != CpuState::sleeping) {
+        if (entry_state == CpuState::paused) {
+            return;
+        }
+        if (state_.compare_exchange_weak(
+                entry_state, CpuState::running,
+                std::memory_order_acq_rel, std::memory_order_acquire)) {
+            break;
+        }
     }
     const u64 cycle_target = cycles_ + cycle_budget;
 
@@ -199,7 +233,13 @@ void AvrCpu::run(const u64 cycle_budget)
     jit::JitState jit_state;
 #endif
 
-    while (state_ == CpuState::running && cycles_ + pending_cycles < cycle_target) {
+    while (state_.load(std::memory_order_relaxed) == CpuState::running && cycles_ + pending_cycles < cycle_target) {
+        if (__builtin_expect(rst_ctrl_ != nullptr && rst_ctrl_->software_reset_requested(), 0)) {
+            rst_ctrl_->acknowledge_reset();
+            reset(ResetCause::software);
+            pending_cycles = 0;
+            break;
+        }
         if (__builtin_expect(reset_triggered_, 0)) {
             pending_cycles = 0;
             break;
@@ -216,11 +256,11 @@ void AvrCpu::run(const u64 cycle_budget)
             refresh_interrupt_pending();
             if (interrupt_pending_) {
                 if (service_interrupt_if_needed()) {
-                    if (state_ != CpuState::running) break;
+                    if (state_.load(std::memory_order_relaxed) != CpuState::running) break;
                     continue;
                 }
             }
-            if (state_ != CpuState::running) break;
+            if (state_.load(std::memory_order_relaxed) != CpuState::running) break;
         }
 
         // Handle CPU Stall (e.g. during EEPROM write or SPM)
@@ -268,11 +308,14 @@ void AvrCpu::run(const u64 cycle_budget)
             jit_state.spm_lock_timeout = spm_lock_timeout_;
             jit_state.jit_block_cycles = 0;
             jit_state.jit_synced_cycles = 0;
+            jit_state.cpu_cycles_ptr = &cycles_;
+            jit_state.reset_triggered_ptr = &reset_triggered_;
 
             bool ran_any_jit = false;
             const u16 sreg_addr = bus_->device().sreg_address;
             const u16 io_base = bus_->device().io_range.begin;
-            while (state_ == CpuState::running &&
+            const u16 spmcsr_addr = bus_->device().spmcsr_address;
+            while (state_.load(std::memory_order_relaxed) == CpuState::running &&
                    jit_state.cycles < cycle_target &&
                    !interrupt_pending_ &&
                    !reset_triggered_ &&
@@ -282,7 +325,7 @@ void AvrCpu::run(const u64 cycle_budget)
                    !bus_->should_stall_cpu(jit_state.pc)) {
                 jit::JitBlock* block = jit_->lookup_block(jit_state.pc);
                 if (!block) {
-                    if (!jit_->translate(jit_state.pc, flash, static_cast<u32>(bus_->device().flash_words), sreg_addr, io_base)) {
+                    if (!jit_->translate(jit_state.pc, flash, static_cast<u32>(bus_->device().flash_words), sreg_addr, io_base, spmcsr_addr)) {
                         break;
                     }
                     block = jit_->lookup_block(jit_state.pc);
@@ -339,8 +382,14 @@ void AvrCpu::run(const u64 cycle_budget)
 
         // Trace hook / GDB breakpoint support: fall through to slow path when active
         bool slow_path_needed = false;
+        auto write_reg = [&](const u8 idx, const u8 val) noexcept {
+            if (__builtin_expect(!is_avr8l || idx >= 16U, 1)) regs[idx] = val;
+        };
         if (__builtin_expect(trace_hook_ != nullptr, 0)) {
             slow_path_needed = true;
+        } else if (__builtin_expect(is_avr8l && is_avr8l_unsupported_opcode(opcode), 0)) {
+            pc += 1U;
+            pending_cycles += 1;
         } else {
             // Fast dispatch by opcode bits (no LUT access for common instructions)
             switch (opcode >> 10) {
@@ -358,7 +407,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 const u8 lhs = regs[dest];
                 const u8 rhs = regs[src];
                 const u8 res = static_cast<u8>(lhs + rhs);
-                regs[dest] = res;
+                write_reg(dest, res);
                 set_sreg_bit(kSregH, ((lhs & rhs) | (rhs & ~res) | (~res & lhs)) & 0x08);
                 set_sreg_bit(kSregV, ((lhs & rhs & ~res) | (~lhs & ~rhs & res)) & 0x80);
                 set_sreg_bit(kSregN, (res & 0x80));
@@ -378,7 +427,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 const u8 rhs = regs[src];
                 const bool carry_in = sreg_bit(kSregC);
                 const u8 res = static_cast<u8>(lhs + rhs + (carry_in ? 1U : 0U));
-                regs[dest] = res;
+                write_reg(dest, res);
                 set_sreg_bit(kSregH, ((lhs & rhs) | (rhs & ~res) | (~res & lhs)) & 0x08);
                 set_sreg_bit(kSregV, ((lhs & rhs & ~res) | (~lhs & ~rhs & res)) & 0x80);
                 set_sreg_bit(kSregN, (res & 0x80));
@@ -416,7 +465,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 const u8 lhs = regs[dest];
                 const u8 rhs = regs[src];
                 const u8 res = static_cast<u8>(lhs - rhs);
-                regs[dest] = res;
+                write_reg(dest, res);
                 set_sreg_bit(kSregH, ((~lhs & rhs) | (rhs & res) | (res & ~lhs)) & 0x08);
                 set_sreg_bit(kSregV, ((lhs & ~rhs & ~res) | (~lhs & rhs & res)) & 0x80);
                 set_sreg_bit(kSregN, (res & 0x80));
@@ -433,7 +482,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 src = static_cast<u8>((opcode & 0x0FU) | ((opcode >> 5U) & 0x10U));
                 const u8 res = static_cast<u8>(regs[dest] & regs[src]);
-                regs[dest] = res;
+                write_reg(dest, res);
                 set_sreg_bit(kSregV, false);
                 set_sreg_bit(kSregN, (res & 0x80));
                 set_sreg_bit(kSregZ, (res == 0));
@@ -448,7 +497,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 src = static_cast<u8>((opcode & 0x0FU) | ((opcode >> 5U) & 0x10U));
                 const u8 res = static_cast<u8>(regs[dest] ^ regs[src]);
-                regs[dest] = res;
+                write_reg(dest, res);
                 set_sreg_bit(kSregV, false);
                 set_sreg_bit(kSregN, (res & 0x80));
                 set_sreg_bit(kSregZ, (res == 0));
@@ -462,7 +511,7 @@ void AvrCpu::run(const u64 cycle_budget)
             if (__builtin_expect((opcode & 0xFC00) == 0x2C00, 1)) {
                 const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 src = static_cast<u8>((opcode & 0x0FU) | ((opcode >> 5U) & 0x10U));
-                regs[dest] = regs[src];
+                write_reg(dest, regs[src]);
                 pc += 1U;
                 pending_cycles += 1;
                 break;
@@ -496,7 +545,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 const u8 lhs = regs[dest];
                 const u8 rhs = regs[src];
                 const u8 res = static_cast<u8>(lhs - rhs - (carry_in ? 1U : 0U));
-                regs[dest] = res;
+                write_reg(dest, res);
                 const bool prev_zero = sreg_bit(kSregZ);
                 set_sreg_bit(kSregH, ((~lhs & rhs) | (rhs & res) | (res & ~lhs)) & 0x08);
                 set_sreg_bit(kSregV, ((lhs & ~rhs & ~res) | (~lhs & rhs & res)) & 0x80);
@@ -509,7 +558,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 break;
             }
             slow_path_needed = true; break;
-        case 12: // 0x3000-0x3FFF: CPI
+        case 12: case 13: case 14: case 15: // 0x3000-0x3FFF: CPI
             if (__builtin_expect((opcode & 0xF000) == 0x3000, 1)) {
                 const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
                 const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -526,7 +575,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 break;
             }
             slow_path_needed = true; break;
-        case 16: // 0x4000-0x4FFF: SBCI
+        case 16: case 17: case 18: case 19: // 0x4000-0x4FFF: SBCI
             if (__builtin_expect((opcode & 0xF000) == 0x4000, 1)) {
                 const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
                 const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -546,7 +595,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 break;
             }
             slow_path_needed = true; break;
-        case 20: // 0x5000-0x5FFF: SUBI
+        case 20: case 21: case 22: case 23: // 0x5000-0x5FFF: SUBI
             if (__builtin_expect((opcode & 0xF000) == 0x5000, 1)) {
                 const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
                 const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -564,7 +613,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 break;
             }
             slow_path_needed = true; break;
-        case 24: // 0x6000-0x6FFF: ORI
+        case 24: case 25: case 26: case 27: // 0x6000-0x6FFF: ORI
             if (__builtin_expect((opcode & 0xF000) == 0x6000, 1)) {
                 const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
                 const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -579,7 +628,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 break;
             }
             slow_path_needed = true; break;
-        case 28: // 0x7000-0x7FFF: ANDI
+        case 28: case 29: case 30: case 31: // 0x7000-0x7FFF: ANDI
             if (__builtin_expect((opcode & 0xF000) == 0x7000, 1)) {
                 const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
                 const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -598,18 +647,7 @@ void AvrCpu::run(const u64 cycle_budget)
         case 36: case 37: case 38: case 39:
         case 40: case 41: case 42: case 43:
         case 44: case 45: case 46: case 47: // 0x8000-0xBFFF: LDD, STD, IN, OUT
-            if (is_avr8l && is_avr8l_unsupported_opcode(opcode)) {
-                pc += 1U;
-                advance_cycles(1U, cached_domains);
-                cached_domains = active_clock_domains();
-                continue;
-            }
-            if (is_avr8l && is_avr8l_unsupported_opcode(opcode)) {
-            program_counter_ = pc + 1U;
-            advance_cycles(1U, active_clock_domains());
-            return;
-        }
-        if (is_avr8l && (opcode & 0xF000U) == 0xA000U) { // AVR8L 1-word LDS/STS
+            if (is_avr8l && (opcode & 0xF000U) == 0xA000U) { // AVR8L 1-word LDS/STS
                 if (pending_cycles > 0) {
                     advance_cycles(pending_cycles);
                     pending_cycles = 0;
@@ -632,10 +670,16 @@ void AvrCpu::run(const u64 cycle_budget)
                 const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                 const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
-                if (addr >= sram_begin && addr <= sram_end) [[likely]]
-                    regs[dest] = bus_data[addr];
-                else
-                    regs[dest] = read_data_bus(addr);
+                if (addr >= sram_begin && addr <= sram_end) [[likely]] {
+                    write_reg(dest, bus_data[addr]);
+                } else {
+                    if (pending_cycles > 0) {
+                        advance_cycles(pending_cycles, cached_domains);
+                        pending_cycles = 0;
+                        cached_domains = active_clock_domains();
+                    }
+                    write_reg(dest, read_data_bus(addr));
+                }
                 pc += 1U;
                 pending_cycles += 2;
                 break;
@@ -644,10 +688,16 @@ void AvrCpu::run(const u64 cycle_budget)
                 const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                 const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
-                if (addr >= sram_begin && addr <= sram_end) [[likely]]
-                    regs[dest] = bus_data[addr];
-                else
-                    regs[dest] = read_data_bus(addr);
+                if (addr >= sram_begin && addr <= sram_end) [[likely]] {
+                    write_reg(dest, bus_data[addr]);
+                } else {
+                    if (pending_cycles > 0) {
+                        advance_cycles(pending_cycles, cached_domains);
+                        pending_cycles = 0;
+                        cached_domains = active_clock_domains();
+                    }
+                    write_reg(dest, read_data_bus(addr));
+                }
                 pc += 1U;
                 pending_cycles += 2;
                 break;
@@ -656,10 +706,16 @@ void AvrCpu::run(const u64 cycle_budget)
                 const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                 const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
-                if (addr >= sram_begin && addr <= sram_end) [[likely]]
+                if (addr >= sram_begin && addr <= sram_end) [[likely]] {
                     bus_data[addr] = regs[src];
-                else
+                } else {
+                    if (pending_cycles > 0) {
+                        advance_cycles(pending_cycles, cached_domains);
+                        pending_cycles = 0;
+                        cached_domains = active_clock_domains();
+                    }
                     write_data_bus(addr, regs[src]);
+                }
                 pc += 1U;
                 pending_cycles += 2;
                 break;
@@ -668,10 +724,16 @@ void AvrCpu::run(const u64 cycle_budget)
                 const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                 const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
-                if (addr >= sram_begin && addr <= sram_end) [[likely]]
+                if (addr >= sram_begin && addr <= sram_end) [[likely]] {
                     bus_data[addr] = regs[src];
-                else
+                } else {
+                    if (pending_cycles > 0) {
+                        advance_cycles(pending_cycles, cached_domains);
+                        pending_cycles = 0;
+                        cached_domains = active_clock_domains();
+                    }
                     write_data_bus(addr, regs[src]);
+                }
                 pc += 1U;
                 pending_cycles += 2;
                 break;
@@ -683,7 +745,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 }
                 const u8 reg = static_cast<u8>((opcode >> 4U) & 0x1FU);
                 const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
-                regs[reg] = read_data_bus(bus_->io_address(io_offset));
+                write_reg(reg, read_data_bus(bus_->io_address(io_offset)));
                 pc += 1U;
                 pending_cycles += 1;
                 break;
@@ -707,14 +769,14 @@ void AvrCpu::run(const u64 cycle_budget)
                 }
                 const u16 addr = flash[pc + 1U];
                 if (addr >= sram_begin && addr <= sram_end) {
-                    regs[dest] = bus_data[addr];
+                    write_reg(dest, bus_data[addr]);
                 } else {
                     if (pending_cycles > 0) {
                         advance_cycles(pending_cycles, cached_domains);
                         pending_cycles = 0;
                         cached_domains = active_clock_domains();
                     }
-                    regs[dest] = read_data_bus(addr);
+                    write_reg(dest, read_data_bus(addr));
                 }
                 pc += 2U;
                 pending_cycles += 2;
@@ -797,7 +859,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 if ((displacement & 0x0800) != 0) {
                     displacement -= 0x1000;
                 }
-                pc = static_cast<u32>(static_cast<i32>(pc) + 1 + displacement);
+                pc = wrap_pc_words(static_cast<i64>(pc) + 1 + displacement, flash_size);
                 pending_cycles += 2;
                 break;
             }
@@ -824,10 +886,11 @@ void AvrCpu::run(const u64 cycle_budget)
                         state_ = CpuState::halted; break;
                     }
                     const u16 next_opcode = flash[pc + 1U];
-                    const bool is_2word = (next_opcode & 0xFE0EU) == 0x940CU ||
-                                          (next_opcode & 0xFE0EU) == 0x940EU ||
-                                          (next_opcode & 0xFE0FU) == 0x9000U ||
-                                          (next_opcode & 0xFE0FU) == 0x9200U;
+                    const bool is_2word = !is_avr8l &&
+                                          ((next_opcode & 0xFE0EU) == 0x940CU ||
+                                           (next_opcode & 0xFE0EU) == 0x940EU ||
+                                           (next_opcode & 0xFE0FU) == 0x9000U ||
+                                           (next_opcode & 0xFE0FU) == 0x9200U);
                     pc += is_2word ? 3U : 2U;
                     pending_cycles += is_2word ? 3U : 2U;
                 } else {
@@ -841,7 +904,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 if (sreg_bit(kSregZ)) {
                     i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                     if (d & 0x40) d -= 0x80;
-                    pc = static_cast<u32>(static_cast<i32>(pc) + 1 + d);
+                    pc = wrap_pc_words(static_cast<i64>(pc) + 1 + d, flash_size);
                     pending_cycles += 2;
                 } else {
                     pc += 1U;
@@ -852,7 +915,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 if (!sreg_bit(kSregZ)) {
                     i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                     if (d & 0x40) d -= 0x80;
-                    pc = static_cast<u32>(static_cast<i32>(pc) + 1 + d);
+                    pc = wrap_pc_words(static_cast<i64>(pc) + 1 + d, flash_size);
                     pending_cycles += 2;
                 } else {
                     pc += 1U;
@@ -863,7 +926,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 if (sreg_bit(kSregC)) {
                     i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                     if (d & 0x40) d -= 0x80;
-                    pc = static_cast<u32>(static_cast<i32>(pc) + 1 + d);
+                    pc = wrap_pc_words(static_cast<i64>(pc) + 1 + d, flash_size);
                     pending_cycles += 2;
                 } else {
                     pc += 1U;
@@ -874,7 +937,7 @@ void AvrCpu::run(const u64 cycle_budget)
                 if (!sreg_bit(kSregC)) {
                     i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                     if (d & 0x40) d -= 0x80;
-                    pc = static_cast<u32>(static_cast<i32>(pc) + 1 + d);
+                    pc = wrap_pc_words(static_cast<i64>(pc) + 1 + d, flash_size);
                     pending_cycles += 2;
                 } else {
                     pc += 1U;
@@ -916,7 +979,11 @@ void AvrCpu::run(const u64 cycle_budget)
     }
 
     // Fallback to standard step for complex states or pending interrupts
-    while ((state_ == CpuState::running || state_ == CpuState::sleeping) && !reset_triggered_ && cycles_ < cycle_target) {
+    while (!reset_triggered_ && cycles_ < cycle_target) {
+        const CpuState st = state_.load(std::memory_order_relaxed);
+        if (st != CpuState::running && st != CpuState::sleeping) {
+            break;
+        }
         step();
     }
 }
@@ -947,7 +1014,16 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                 }
             }
 
-            if (bus_->device().is_avr8l && (opcode & 0xF000U) == 0xA000U) { // AVR8L 1-word LDS/STS
+            const bool is_avr8l = bus_->device().is_avr8l;
+            auto write_reg = [&](const u8 idx, const u8 val) noexcept {
+                if (__builtin_expect(!is_avr8l || idx >= 16U, 1)) regs[idx] = val;
+            };
+            if (is_avr8l && is_avr8l_unsupported_opcode(opcode)) {
+                program_counter_ += 1U;
+                pending_cycles += 1;
+                return false;
+            }
+            if (is_avr8l && (opcode & 0xF000U) == 0xA000U) { // AVR8L 1-word LDS/STS
                 if (pending_cycles > 0) {
                     advance_cycles(pending_cycles);
                     pending_cycles = 0;
@@ -978,7 +1054,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                         regs[decode_source_register(opcode)];
                     const u8 lhs = regs[destination];
                     const u8 res = static_cast<u8>(lhs - rhs);
-                    if (descriptor_index == 22) regs[destination] = res;
+                    if (descriptor_index == 22) write_reg(destination, res);
                     set_sreg_bit(kSregH, ((~lhs & rhs) | (rhs & res) | (res & ~lhs)) & 0x08);
                     set_sreg_bit(kSregV, ((lhs & ~rhs & ~res) | (~lhs & rhs & res)) & 0x80);
                     set_sreg_bit(kSregN, (res & 0x80));
@@ -1032,7 +1108,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                         static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
                     const u16 addr = bus_->io_address(io_offset);
-                    if (descriptor_index == 43) regs[reg] = read_data_bus(addr);
+                    if (descriptor_index == 43) write_reg(reg, read_data_bus(addr));
                     else write_data_bus(addr, regs[reg]);
                     program_counter_ += 1U;
                     pending_cycles += 1;
@@ -1044,7 +1120,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     if (cond) {
                         i32 disp = static_cast<i32>((opcode >> 3U) & 0x7FU);
                         if (disp & 0x40) disp -= 0x80;
-                        program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + disp);
+                        program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + disp, flash_size);
                         pending_cycles += 2;
                     } else {
                         program_counter_ += 1U;
@@ -1060,7 +1136,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 rhs = regs[src];
                     const bool carry_in = sreg_bit(kSregC);
                     const u8 res = static_cast<u8>(lhs + rhs + (carry_in ? 1U : 0U));
-                    regs[dest] = res;
+                    write_reg(dest, res);
                     set_sreg_bit(kSregH, ((lhs & rhs) | (rhs & ~res) | (~res & lhs)) & 0x08);
                     set_sreg_bit(kSregV, ((lhs & rhs & ~res) | (~lhs & ~rhs & res)) & 0x80);
                     set_sreg_bit(kSregN, (res & 0x80));
@@ -1080,7 +1156,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 lhs = regs[dest];
                     const u8 rhs = regs[src];
                     const u8 res = static_cast<u8>(lhs - rhs - (carry_in ? 1U : 0U));
-                    regs[dest] = res;
+                    write_reg(dest, res);
                     const bool prev_zero = sreg_bit(kSregZ);
                     set_sreg_bit(kSregH, ((~lhs & rhs) | (rhs & res) | (res & ~lhs)) & 0x08);
                     set_sreg_bit(kSregV, ((lhs & ~rhs & ~res) | (~lhs & rhs & res)) & 0x80);
@@ -1116,7 +1192,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 src = static_cast<u8>((opcode & 0x0FU) | ((opcode >> 5U) & 0x10U));
                     const u8 res = static_cast<u8>(regs[dest] ^ regs[src]);
-                    regs[dest] = res;
+                    write_reg(dest, res);
                     set_sreg_bit(kSregV, false);
                     set_sreg_bit(kSregN, (res & 0x80));
                     set_sreg_bit(kSregZ, (res == 0));
@@ -1130,10 +1206,15 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                     const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
-                    if (addr >= sram_begin && addr <= sram_end) [[likely]]
-                        regs[dest] = bus_data[addr];
-                    else
-                        regs[dest] = read_data_bus(addr);
+                    if (addr >= sram_begin && addr <= sram_end) [[likely]] {
+                        write_reg(dest, bus_data[addr]);
+                    } else {
+                        if (pending_cycles > 0) {
+                            advance_cycles(pending_cycles);
+                            pending_cycles = 0;
+                        }
+                        write_reg(dest, read_data_bus(addr));
+                    }
                     program_counter_ += 1U;
                     pending_cycles += 2;
                 }
@@ -1143,10 +1224,15 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                     const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
-                    if (addr >= sram_begin && addr <= sram_end) [[likely]]
-                        regs[dest] = bus_data[addr];
-                    else
-                        regs[dest] = read_data_bus(addr);
+                    if (addr >= sram_begin && addr <= sram_end) [[likely]] {
+                        write_reg(dest, bus_data[addr]);
+                    } else {
+                        if (pending_cycles > 0) {
+                            advance_cycles(pending_cycles);
+                            pending_cycles = 0;
+                        }
+                        write_reg(dest, read_data_bus(addr));
+                    }
                     program_counter_ += 1U;
                     pending_cycles += 2;
                 }
@@ -1156,10 +1242,15 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                     const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
-                    if (addr >= sram_begin && addr <= sram_end) [[likely]]
+                    if (addr >= sram_begin && addr <= sram_end) [[likely]] {
                         bus_data[addr] = regs[src];
-                    else
+                    } else {
+                        if (pending_cycles > 0) {
+                            advance_cycles(pending_cycles);
+                            pending_cycles = 0;
+                        }
                         write_data_bus(addr, regs[src]);
+                    }
                     program_counter_ += 1U;
                     pending_cycles += 2;
                 }
@@ -1169,10 +1260,15 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                     const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
-                    if (addr >= sram_begin && addr <= sram_end) [[likely]]
+                    if (addr >= sram_begin && addr <= sram_end) [[likely]] {
                         bus_data[addr] = regs[src];
-                    else
+                    } else {
+                        if (pending_cycles > 0) {
+                            advance_cycles(pending_cycles);
+                            pending_cycles = 0;
+                        }
                         write_data_bus(addr, regs[src]);
+                    }
                     program_counter_ += 1U;
                     pending_cycles += 2;
                 }
@@ -1182,7 +1278,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     if (sreg_bit(kSregC)) {
                         i32 displacement = static_cast<i32>((opcode >> 3U) & 0x7FU);
                         if (displacement & 0x40) displacement -= 0x80;
-                        program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + displacement);
+                        program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + displacement, flash_size);
                         pending_cycles += 2;
                     } else {
                         program_counter_ += 1U;
@@ -1195,7 +1291,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     if (!sreg_bit(kSregC)) {
                         i32 disp = static_cast<i32>((opcode >> 3U) & 0x7FU);
                         if (disp & 0x40) disp -= 0x80;
-                        program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + disp);
+                        program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + disp, flash_size);
                         pending_cycles += 2;
                     } else {
                         program_counter_ += 1U;
@@ -1210,8 +1306,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     inst.opcode = opcode;
                     inst.word_address = program_counter_;
                     inst.words[0] = opcode;
-                    if ((opcode & 0xFE0EU) == 0x940CU || (opcode & 0xFE0EU) == 0x940EU ||
-                        (opcode & 0xFE0FU) == 0x9000U || (opcode & 0xFE0FU) == 0x9200U) {
+                    if (classify_word_size(opcode, is_avr8l) == 2U) {
                         inst.word_size = 2U;
                         if (program_counter_ + 1U < flash_size)
                             inst.words[1] = flash[program_counter_ + 1U];
@@ -1278,10 +1373,9 @@ void AvrCpu::run_duration(const double seconds)
 
 void AvrCpu::resume() noexcept
 {
-    if (state_ == CpuState::paused) {
-        // Return to functional state (running or sleeping)
-        state_ = control_regs_->is_sleeping() ? CpuState::sleeping : CpuState::running;
-    }
+    CpuState expected = CpuState::paused;
+    const CpuState target = control_regs_->is_sleeping() ? CpuState::sleeping : CpuState::running;
+    state_.compare_exchange_strong(expected, target, std::memory_order_acq_rel, std::memory_order_acquire);
 }
 
 // Oscillator start-up after Power-down/Power-save on classic AVRs, in clock
@@ -1291,7 +1385,7 @@ void AvrCpu::resume() noexcept
 u32 AvrCpu::classic_oscillator_startup_cycles() const noexcept
 {
     if (bus_ == nullptr) return 6U;
-    const u8 low = bus_->device().fuses[0];
+    const u8 low = bus_->fuse(0);
     const u8 cksel = static_cast<u8>(low & 0x0FU);
     if (cksel <= 0x03U) {
         return 6U; // External clock / reserved / internal RC / 128kHz.
@@ -1387,21 +1481,30 @@ void AvrCpu::step()
         return;
     }
 
+    if (__builtin_expect(rst_ctrl_ != nullptr && rst_ctrl_->software_reset_requested(), 0)) {
+        rst_ctrl_->acknowledge_reset();
+        reset(ResetCause::software);
+        return;
+    }
+
     refresh_interrupt_pending();
 
     if (state_ == CpuState::sleeping) {
-        if (!interrupt_pending_) {
+        const bool can_wake = interrupt_pending_ && flag(SregFlag::interrupt);
+        if (!can_wake) {
             ++sleep_cycles_;
             advance_cycles(1U);
+            refresh_interrupt_pending();
         }
 
-        if (interrupt_pending_) {
-            // Wake up latency (4-6 cycles depending on mode)
+        if (interrupt_pending_ && flag(SregFlag::interrupt)) {
+            // Wake up latency (oscillator startup + mode overhead; ISR 4-5 cycles charged below)
             const u32 latency = get_sleep_wake_latency();
             advance_cycles(latency);
 
             state_ = CpuState::running;
             cpu_control().exit_sleep();
+            interrupt_delay_ = 0U;
 
             if (service_interrupt_if_needed()) {
                 synchronize_if_needed();
@@ -1432,11 +1535,25 @@ void AvrCpu::step()
     const u16* flash = bus_->flash_ptr();
     const size_t flash_size = bus_->flash_size_words();
 
-    if (__builtin_expect(trace_hook_ == nullptr, 1))
-    switch (opcode >> 10) {
+    auto write_reg = [&](const u8 idx, const u8 val) noexcept {
+        if (__builtin_expect(!is_avr8l || idx >= 16U, 1)) regs[idx] = val;
+    };
+    auto finish_fast = [&](const u64 cyc) {
+        advance_cycles(cyc);
+        if (__builtin_expect(sync_engine_ != nullptr, 0)) {
+            synchronize_if_needed();
+        }
+    };
+    if (__builtin_expect(trace_hook_ == nullptr, 1)) {
+        if (__builtin_expect(is_avr8l && is_avr8l_unsupported_opcode(opcode), 0)) {
+            program_counter_ += 1U;
+            finish_fast(1U);
+            return;
+        }
+        switch (opcode >> 10) {
     case 0: // NOP
         if (__builtin_expect(opcode == 0x0000, 1)) {
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 3: // ADD
@@ -1446,14 +1563,14 @@ void AvrCpu::step()
             const u8 lhs = regs[dest];
             const u8 rhs = regs[src];
             const u8 res = static_cast<u8>(lhs + rhs);
-            regs[dest] = res;
+            write_reg(dest, res);
             set_sreg_bit(kSregH, ((lhs & rhs) | (rhs & ~res) | (~res & lhs)) & 0x08);
             set_sreg_bit(kSregV, ((lhs & rhs & ~res) | (~lhs & ~rhs & res)) & 0x80);
             set_sreg_bit(kSregN, (res & 0x80));
             set_sreg_bit(kSregZ, (res == 0));
             set_sreg_bit(kSregC, ((lhs & rhs) | (rhs & ~res) | (~res & lhs)) & 0x80);
             set_sreg_bit(kSregS, sreg_bit(kSregN) ^ sreg_bit(kSregV));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 7: // ADC
@@ -1464,7 +1581,7 @@ void AvrCpu::step()
             const u8 rhs = regs[src];
             const bool carry_in = sreg_bit(kSregC);
             const u8 res = static_cast<u8>(lhs + rhs + (carry_in ? 1U : 0U));
-            regs[dest] = res;
+            write_reg(dest, res);
             set_sreg_bit(kSregH, ((lhs & rhs) | (rhs & ~res) | (~res & lhs)) & 0x08);
             set_sreg_bit(kSregV, ((lhs & rhs & ~res) | (~lhs & ~rhs & res)) & 0x80);
             set_sreg_bit(kSregN, (res & 0x80));
@@ -1473,7 +1590,7 @@ void AvrCpu::step()
             // 5.1); keeping the old Z is the rule of SBC and CPC.
             set_sreg_bit(kSregZ, (res == 0));
             set_sreg_bit(kSregS, sreg_bit(kSregN) ^ sreg_bit(kSregV));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 5: // CP
@@ -1489,7 +1606,7 @@ void AvrCpu::step()
             set_sreg_bit(kSregZ, (res == 0));
             set_sreg_bit(kSregC, ((~lhs & rhs) | (rhs & res) | (res & ~lhs)) & 0x80);
             set_sreg_bit(kSregS, sreg_bit(kSregN) ^ sreg_bit(kSregV));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 6: // SUB
@@ -1499,14 +1616,14 @@ void AvrCpu::step()
             const u8 lhs = regs[dest];
             const u8 rhs = regs[src];
             const u8 res = static_cast<u8>(lhs - rhs);
-            regs[dest] = res;
+            write_reg(dest, res);
             set_sreg_bit(kSregH, ((~lhs & rhs) | (rhs & res) | (res & ~lhs)) & 0x08);
             set_sreg_bit(kSregV, ((lhs & ~rhs & ~res) | (~lhs & rhs & res)) & 0x80);
             set_sreg_bit(kSregN, (res & 0x80));
             set_sreg_bit(kSregZ, (res == 0));
             set_sreg_bit(kSregC, ((~lhs & rhs) | (rhs & res) | (res & ~lhs)) & 0x80);
             set_sreg_bit(kSregS, sreg_bit(kSregN) ^ sreg_bit(kSregV));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 8: // AND
@@ -1514,12 +1631,12 @@ void AvrCpu::step()
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 src = static_cast<u8>((opcode & 0x0FU) | ((opcode >> 5U) & 0x10U));
             const u8 res = static_cast<u8>(regs[dest] & regs[src]);
-            regs[dest] = res;
+            write_reg(dest, res);
             set_sreg_bit(kSregV, false);
             set_sreg_bit(kSregN, (res & 0x80));
             set_sreg_bit(kSregZ, (res == 0));
             set_sreg_bit(kSregS, sreg_bit(kSregN));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 9: // EOR
@@ -1527,20 +1644,20 @@ void AvrCpu::step()
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 src = static_cast<u8>((opcode & 0x0FU) | ((opcode >> 5U) & 0x10U));
             const u8 res = static_cast<u8>(regs[dest] ^ regs[src]);
-            regs[dest] = res;
+            write_reg(dest, res);
             set_sreg_bit(kSregV, false);
             set_sreg_bit(kSregN, (res & 0x80));
             set_sreg_bit(kSregZ, (res == 0));
             set_sreg_bit(kSregS, sreg_bit(kSregN));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 11: // MOV
         if (__builtin_expect((opcode & 0xFC00) == 0x2C00, 1)) {
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 src = static_cast<u8>((opcode & 0x0FU) | ((opcode >> 5U) & 0x10U));
-            regs[dest] = regs[src];
-            program_counter_ += 1U; advance_cycles(1U); return;
+            write_reg(dest, regs[src]);
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 1: // CPC
@@ -1558,7 +1675,7 @@ void AvrCpu::step()
             set_sreg_bit(kSregC, ((~lhs & rhs) | (rhs & res) | (res & ~lhs)) & 0x80);
             set_sreg_bit(kSregZ, prev_zero && (res == 0));
             set_sreg_bit(kSregS, sreg_bit(kSregN) ^ sreg_bit(kSregV));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 2: // SBC
@@ -1569,7 +1686,7 @@ void AvrCpu::step()
             const u8 lhs = regs[dest];
             const u8 rhs = regs[src];
             const u8 res = static_cast<u8>(lhs - rhs - (carry_in ? 1U : 0U));
-            regs[dest] = res;
+            write_reg(dest, res);
             const bool prev_zero = sreg_bit(kSregZ);
             set_sreg_bit(kSregH, ((~lhs & rhs) | (rhs & res) | (res & ~lhs)) & 0x08);
             set_sreg_bit(kSregV, ((lhs & ~rhs & ~res) | (~lhs & rhs & res)) & 0x80);
@@ -1577,10 +1694,10 @@ void AvrCpu::step()
             set_sreg_bit(kSregC, ((~lhs & rhs) | (rhs & res) | (res & ~lhs)) & 0x80);
             set_sreg_bit(kSregZ, prev_zero && (res == 0));
             set_sreg_bit(kSregS, sreg_bit(kSregN) ^ sreg_bit(kSregV));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
-    case 12: // CPI
+    case 12: case 13: case 14: case 15: // CPI
         if (__builtin_expect((opcode & 0xF000) == 0x3000, 1)) {
             const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
             const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -1592,10 +1709,10 @@ void AvrCpu::step()
             set_sreg_bit(kSregZ, (res == 0));
             set_sreg_bit(kSregC, ((~lhs & imm) | (imm & res) | (res & ~lhs)) & 0x80);
             set_sreg_bit(kSregS, sreg_bit(kSregN) ^ sreg_bit(kSregV));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
-    case 16: // SBCI
+    case 16: case 17: case 18: case 19: // SBCI
         if (__builtin_expect((opcode & 0xF000) == 0x4000, 1)) {
             const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
             const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -1610,10 +1727,10 @@ void AvrCpu::step()
             set_sreg_bit(kSregC, ((~lhs & imm) | (imm & res) | (res & ~lhs)) & 0x80);
             set_sreg_bit(kSregZ, prev_zero && (res == 0));
             set_sreg_bit(kSregS, sreg_bit(kSregN) ^ sreg_bit(kSregV));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
-    case 20: // SUBI
+    case 20: case 21: case 22: case 23: // SUBI
         if (__builtin_expect((opcode & 0xF000) == 0x5000, 1)) {
             const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
             const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -1626,10 +1743,10 @@ void AvrCpu::step()
             set_sreg_bit(kSregZ, (res == 0));
             set_sreg_bit(kSregC, ((~lhs & imm) | (imm & res) | (res & ~lhs)) & 0x80);
             set_sreg_bit(kSregS, sreg_bit(kSregN) ^ sreg_bit(kSregV));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
-    case 24: // ORI
+    case 24: case 25: case 26: case 27: // ORI
         if (__builtin_expect((opcode & 0xF000) == 0x6000, 1)) {
             const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
             const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -1639,10 +1756,10 @@ void AvrCpu::step()
             set_sreg_bit(kSregN, (res & 0x80));
             set_sreg_bit(kSregZ, (res == 0));
             set_sreg_bit(kSregS, sreg_bit(kSregN));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
-    case 28: // ANDI
+    case 28: case 29: case 30: case 31: // ANDI
         if (__builtin_expect((opcode & 0xF000) == 0x7000, 1)) {
             const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
             const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
@@ -1652,7 +1769,7 @@ void AvrCpu::step()
             set_sreg_bit(kSregN, (res & 0x80));
             set_sreg_bit(kSregZ, (res == 0));
             set_sreg_bit(kSregS, sreg_bit(kSregN));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 32: case 33: case 34: case 35:
@@ -1670,27 +1787,27 @@ void AvrCpu::step()
             } else { // STS k, Rr (0xA800..0xAFFF)
                 write_data_bus(addr, regs[reg]);
             }
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         if ((opcode & 0xD208) == 0x8008) { // LDD Y+q
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
             const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
             if (addr >= sram_begin && addr <= sram_end) [[likely]]
-                regs[dest] = bus_data[addr];
+                write_reg(dest, bus_data[addr]);
             else
-                regs[dest] = read_data_bus(addr);
-            program_counter_ += 1U; advance_cycles(2U); return;
+                write_reg(dest, read_data_bus(addr));
+            program_counter_ += 1U; finish_fast(2U); return;
         }
         if ((opcode & 0xD208) == 0x8000) { // LDD Z+q
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
             const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
             if (addr >= sram_begin && addr <= sram_end) [[likely]]
-                regs[dest] = bus_data[addr];
+                write_reg(dest, bus_data[addr]);
             else
-                regs[dest] = read_data_bus(addr);
-            program_counter_ += 1U; advance_cycles(2U); return;
+                write_reg(dest, read_data_bus(addr));
+            program_counter_ += 1U; finish_fast(2U); return;
         }
         if ((opcode & 0xD208) == 0x8208) { // STD Y+q
             const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
@@ -1700,7 +1817,7 @@ void AvrCpu::step()
                 bus_data[addr] = regs[src];
             else
                 write_data_bus(addr, regs[src]);
-            program_counter_ += 1U; advance_cycles(2U); return;
+            program_counter_ += 1U; finish_fast(2U); return;
         }
         if ((opcode & 0xD208) == 0x8200) { // STD Z+q
             const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
@@ -1710,41 +1827,42 @@ void AvrCpu::step()
                 bus_data[addr] = regs[src];
             else
                 write_data_bus(addr, regs[src]);
-            program_counter_ += 1U; advance_cycles(2U); return;
+            program_counter_ += 1U; finish_fast(2U); return;
         }
         if ((opcode & 0xF800) == 0xB000) { // IN
             const u8 reg = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
-            regs[reg] = read_data_bus(bus_->io_address(io_offset));
-            program_counter_ += 1U; advance_cycles(1U); return;
+            write_reg(reg, read_data_bus(bus_->io_address(io_offset)));
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         if ((opcode & 0xF800) == 0xB800) { // OUT
             const u8 reg = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 io_offset = static_cast<u8>(((opcode >> 5U) & 0x30U) | (opcode & 0x0FU));
             write_data_bus(bus_->io_address(io_offset), regs[reg]);
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         if ((opcode & 0xFE0F) == 0x9000) { // LDS
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
             if (program_counter_ + 1U >= flash_size) { state_ = CpuState::halted; return; }
             const u16 addr = bus_->read_program_word(program_counter_ + 1U);
-            regs[dest] = read_data_bus(addr);
-            program_counter_ += 2U; advance_cycles(2U); return;
+            write_reg(dest, read_data_bus(addr));
+            program_counter_ += 2U; finish_fast(2U); return;
         }
         if ((opcode & 0xFE0F) == 0x9200) { // STS
             const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
             if (program_counter_ + 1U >= flash_size) { state_ = CpuState::halted; return; }
             const u16 addr = bus_->read_program_word(program_counter_ + 1U);
             write_data_bus(addr, regs[src]);
-            program_counter_ += 2U; advance_cycles(2U); return;
+            if (!reset_triggered_) { program_counter_ += 2U; }
+            finish_fast(2U); return;
         }
         break;
     case 48: case 49: case 50: case 51: // RJMP
         if (__builtin_expect((opcode & 0xF000) == 0xC000, 1)) {
             i32 displacement = static_cast<i32>(opcode & 0x0FFFU);
             if ((displacement & 0x0800) != 0) displacement -= 0x1000;
-            program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + displacement);
-            advance_cycles(2U); return;
+            program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + displacement, flash_size);
+            finish_fast(2U); return;
         }
         break;
     case 56: case 57: case 58: case 59: // LDI / SER
@@ -1752,7 +1870,7 @@ void AvrCpu::step()
             const u8 dest = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
             const u8 imm = static_cast<u8>(((opcode >> 4U) & 0xF0U) | (opcode & 0x0FU));
             regs[dest] = imm;
-            program_counter_ += 1U; advance_cycles(1U); return;
+            program_counter_ += 1U; finish_fast(1U); return;
         }
         break;
     case 60: case 61: case 62: case 63: // Branches (BREQ, BRNE, BRCS, BRCC) + SBRS, SBRC
@@ -1766,15 +1884,16 @@ void AvrCpu::step()
                     state_ = CpuState::halted; return;
                 }
                 const u16 next_opcode = flash[program_counter_ + 1U];
-                const bool is_2word = (next_opcode & 0xFE0EU) == 0x940CU ||
-                                      (next_opcode & 0xFE0EU) == 0x940EU ||
-                                      (next_opcode & 0xFE0FU) == 0x9000U ||
-                                      (next_opcode & 0xFE0FU) == 0x9200U;
+                const bool is_2word = !is_avr8l &&
+                                      ((next_opcode & 0xFE0EU) == 0x940CU ||
+                                       (next_opcode & 0xFE0EU) == 0x940EU ||
+                                       (next_opcode & 0xFE0FU) == 0x9000U ||
+                                       (next_opcode & 0xFE0FU) == 0x9200U);
                 program_counter_ += is_2word ? 3U : 2U;
-                advance_cycles(is_2word ? 3U : 2U);
+                finish_fast(is_2word ? 3U : 2U);
             } else {
                 program_counter_ += 1U;
-                advance_cycles(1U);
+                finish_fast(1U);
             }
             return;
         }
@@ -1783,44 +1902,44 @@ void AvrCpu::step()
             if (sreg_bit(kSregZ)) {
                 i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                 if (d & 0x40) d -= 0x80;
-                program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + d);
-                advance_cycles(2U);
+                program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + d, flash_size);
+                finish_fast(2U);
             } else {
                 program_counter_ += 1U;
-                advance_cycles(1U);
+                finish_fast(1U);
             }
             return;
         case 0xF401: // BRNE
             if (!sreg_bit(kSregZ)) {
                 i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                 if (d & 0x40) d -= 0x80;
-                program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + d);
-                advance_cycles(2U);
+                program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + d, flash_size);
+                finish_fast(2U);
             } else {
                 program_counter_ += 1U;
-                advance_cycles(1U);
+                finish_fast(1U);
             }
             return;
         case 0xF000: // BRCS / BRLO
             if (sreg_bit(kSregC)) {
                 i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                 if (d & 0x40) d -= 0x80;
-                program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + d);
-                advance_cycles(2U);
+                program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + d, flash_size);
+                finish_fast(2U);
             } else {
                 program_counter_ += 1U;
-                advance_cycles(1U);
+                finish_fast(1U);
             }
             return;
         case 0xF400: // BRCC / BRSH
             if (!sreg_bit(kSregC)) {
                 i32 d = static_cast<i32>((opcode >> 3U) & 0x7FU);
                 if (d & 0x40) d -= 0x80;
-                program_counter_ = static_cast<u32>(static_cast<i32>(program_counter_) + 1 + d);
-                advance_cycles(2U);
+                program_counter_ = wrap_pc_words(static_cast<i64>(program_counter_) + 1 + d, flash_size);
+                finish_fast(2U);
             } else {
                 program_counter_ += 1U;
-                advance_cycles(1U);
+                finish_fast(1U);
             }
             return;
         default:
@@ -1829,6 +1948,7 @@ void AvrCpu::step()
         break;
     default:
         break;
+        }
     }
 
     // Slow path: LUT-based dispatch for rare instructions
@@ -1842,8 +1962,7 @@ void AvrCpu::step()
             instruction.word_address = program_counter_;
             instruction.words[0] = opcode;
 
-            if ((opcode & 0xFE0EU) == 0x940CU || (opcode & 0xFE0EU) == 0x940EU ||
-                (opcode & 0xFE0FU) == 0x9000U || (opcode & 0xFE0FU) == 0x9200U) {
+            if (classify_word_size(opcode, is_avr8l) == 2U) {
                 instruction.word_size = 2U;
                 instruction.words[1] = static_cast<u16>(bus_->read_program_word(program_counter_ + 1U));
             } else {
@@ -1864,6 +1983,12 @@ void AvrCpu::step()
                 }
             }
 
+            if (is_avr8l && is_avr8l_unsupported_opcode(opcode)) {
+                program_counter_ += 1U;
+                advance_cycles(1U);
+                synchronize_if_needed();
+                return;
+            }
             if (is_avr8l && (opcode & 0xF000U) == 0xA000U) {
                 const u8 reg = static_cast<u8>(16U + ((opcode >> 4U) & 0x0FU));
                 const u8 k6  = static_cast<u8>((opcode >> 8U) & 0x01U);
@@ -1891,7 +2016,7 @@ void AvrCpu::step()
 DecodedInstruction AvrCpu::fetch() const noexcept
 {
     const u16 opcode = static_cast<u16>(bus_ != nullptr ? bus_->read_program_word(program_counter_) : 0U);
-    const u8 word_size = classify_word_size(opcode);
+    const u8 word_size = classify_word_size(opcode, bus_ != nullptr && bus_->device().is_avr8l);
     return {
         .words = {
             opcode,
@@ -2054,7 +2179,7 @@ static constexpr bool is_avr8l_unsupported_opcode(const u16 op) noexcept
     if ((op & 0xFE0CU) == 0x9004U) return true; // LPM/ELPM Rd,Z(+)
     if ((op & 0xFF0FU) == 0x940BU) return true; // DES
     if ((op & 0xFF00U) == 0x0100U) return true; // MOVW
-    if ((op & 0xD000U) == 0x8000U && (op & 0x2C07U) != 0U) return true; // LDD/STD q!=0
+    if ((op & 0xF000U) == 0x8000U && (op & 0x0C07U) != 0U) return true; // LDD/STD q!=0 (0xA000..0xAFFF is valid AVR8L 1-word LDS/STS)
     if ((op & 0xFE0CU) == 0x9204U) return true; // XCH/LAS/LAC/LAT
     if ((op & 0xFE0FU) == 0x9000U || (op & 0xFE0FU) == 0x9200U) return true; // 2-word LDS/STS (valid 16-bit 0xA000..0xAFFF allowed)
     return false;
@@ -2198,11 +2323,23 @@ u8 AvrCpu::active_clock_domains_slow() const noexcept
     if (state_ == CpuState::sleeping) {
         SleepMode mode;
         if (slp_ctrl_) {
-            switch (slp_ctrl_->sleep_mode()) {
-                case 0: mode = SleepMode::idle; break;
-                case 1: mode = SleepMode::standby; break;
-                case 2: mode = SleepMode::power_down; break;
-                default: mode = SleepMode::power_down; break;
+            const u8 smode = slp_ctrl_->sleep_mode();
+            if (xmega_clk_ctrl_ != nullptr) {
+                switch (smode) {
+                    case 0: mode = SleepMode::idle; break;
+                    case 2: mode = SleepMode::power_down; break;
+                    case 3: mode = SleepMode::power_save; break;
+                    case 6: mode = SleepMode::standby; break;
+                    case 7: mode = SleepMode::extended_standby; break;
+                    default: mode = SleepMode::power_down; break;
+                }
+            } else {
+                switch (smode) {
+                    case 0: mode = SleepMode::idle; break;
+                    case 1: mode = SleepMode::standby; break;
+                    case 2: mode = SleepMode::power_down; break;
+                    default: mode = SleepMode::power_down; break;
+                }
             }
         } else {
             mode = control_regs_->current_sleep_mode();
@@ -2232,8 +2369,9 @@ u8 AvrCpu::active_clock_domains_slow() const noexcept
             break;
         case SleepMode::standby:
         case SleepMode::extended_standby:
-            // Oscillator runs, but clocks to peripherals gated similarly to Power Down/Save
-            if (mode == SleepMode::extended_standby) {
+            // Oscillator runs; AVR8X RUNSTDBY peripherals run in Standby, classic async timers in Extended Standby
+            if (mode == SleepMode::extended_standby ||
+                (slp_ctrl_ != nullptr && xmega_clk_ctrl_ == nullptr)) {
                 domains |= static_cast<u8>(ClockDomain::async_timer);
             }
             break;
@@ -2290,14 +2428,19 @@ bool AvrCpu::service_interrupt_if_needed()
     }
 
     const u32 old_pc = program_counter_;
-    set_flag(SregFlag::interrupt, false);
+    auto* cpu_int = bus_->cpu_int();
+    // Classic AVR clears SREG.I on ISR entry; AVR8X/XMEGA leaves SREG.I untouched
+    // and uses CPUINT/PMIC STATUS level-executing bits to mask same/lower levels.
+    if (cpu_int == nullptr) {
+        set_flag(SregFlag::interrupt, false);
+    }
     program_counter_ = interrupt_vector_word_address(request.vector_index);
     interrupt_pending_ = false;
     state_ = CpuState::running;
     ++interrupt_depth_;
 
     // Handle CPUINT Status
-    if (auto* cpu_int = bus_->cpu_int()) {
+    if (cpu_int != nullptr) {
         if (cpu_int->is_lvl1_vector(request.vector_index)) {
             cpu_int->set_executing_lvl1(true);
         } else {
@@ -2350,24 +2493,30 @@ bool AvrCpu::service_interrupt_if_needed()
 
 u32 AvrCpu::interrupt_vector_word_address(u8 vector_index) const noexcept
 {
-    u8 vec_size = bus_->device().interrupt_vector_size;
+    const u8 vec_size = bus_->device().interrupt_vector_size;
     u32 base_addr = 0;
 
     if (auto* cpu_int = bus_->cpu_int()) {
-        if (cpu_int->compact_vector_table()) {
-            vec_size = 2;
-        }
         if (cpu_int->ivsel()) {
-            // On AVR8X, IVSEL typically moves vectors to the start of the boot section.
-            // We use the boot_start_address from the device descriptor if available.
+            // On AVR8X, IVSEL moves vectors to the start of the boot section.
             base_addr = bus_->device().boot_start_address;
         } else if (bus_->reset_word_address() != 0U) {
             base_addr = bus_->reset_word_address();
         }
+        if (cpu_int->compact_vector_table() && !cpu_int->is_pmic() && vector_index != 0U) {
+            // AVR8X Compact Vector Table: vector 1 = NMI, vector 2 = LVL1, vector 3 = LVL0.
+            const u8 cvt_index = (vector_index == 1U)
+                ? 1U
+                : (cpu_int->is_lvl1_vector(vector_index) ? 2U : 3U);
+            return base_addr + static_cast<u32>(cvt_index) * (vec_size / 2U);
+        }
+    } else if (bus_->device().mcucr_address != 0U &&
+               (control_regs_->mcucr() & 0x02U) != 0U) {
+        base_addr = bus_->device().boot_start_address;
     }
 
     // interrupt_vector_size is in bytes, convert to words
-    return base_addr + static_cast<u32>(vector_index * (vec_size / 2U));
+    return base_addr + static_cast<u32>(vector_index) * (vec_size / 2U);
 }
 
 void AvrCpu::update_add_flags(const u8 lhs, const u8 rhs, const u8 result, const bool carry_in) noexcept
@@ -2530,11 +2679,11 @@ void AvrCpu::execute_store_indirect(const u16 address,
     }
 
     write_data_bus(address, gpr_[source]);
-    advance_cycles(2U);
     if (post_increment) {
         write_register_pair(pointer_low_register, static_cast<u16>(address + 1U));
     }
     ++program_counter_;
+    advance_cycles(2U);
 }
 
 void AvrCpu::execute_nop(const DecodedInstruction& instruction)
@@ -2913,7 +3062,7 @@ void AvrCpu::execute_cpse(const DecodedInstruction& instruction)
     const bool equal = gpr_[destination] == gpr_[source];
     if (equal) {
         const u16 next_opcode = bus_ != nullptr ? bus_->read_program_word(instruction.word_address + 1U) : 0U;
-        const u8 skip_words = classify_word_size(next_opcode);
+        const u8 skip_words = classify_word_size(next_opcode, bus_ != nullptr && bus_->device().is_avr8l);
         program_counter_ = instruction.word_address + 1U + skip_words;
         advance_cycles(skip_words == 2U ? 3U : 2U);
         return;
@@ -2930,7 +3079,7 @@ void AvrCpu::execute_sbrc(const DecodedInstruction& instruction)
     const bool bit_is_clear = (gpr_[destination] & (1U << bit_index)) == 0U;
     if (bit_is_clear) {
         const u16 next_opcode = bus_ != nullptr ? bus_->read_program_word(instruction.word_address + 1U) : 0U;
-        const u8 skip_words = classify_word_size(next_opcode);
+        const u8 skip_words = classify_word_size(next_opcode, bus_ != nullptr && bus_->device().is_avr8l);
         program_counter_ = instruction.word_address + 1U + skip_words;
         advance_cycles(skip_words == 2U ? 3U : 2U);
         return;
@@ -2947,7 +3096,7 @@ void AvrCpu::execute_sbrs(const DecodedInstruction& instruction)
     const bool bit_is_set = (gpr_[destination] & (1U << bit_index)) != 0U;
     if (bit_is_set) {
         const u16 next_opcode = bus_ != nullptr ? bus_->read_program_word(instruction.word_address + 1U) : 0U;
-        const u8 skip_words = classify_word_size(next_opcode);
+        const u8 skip_words = classify_word_size(next_opcode, bus_ != nullptr && bus_->device().is_avr8l);
         program_counter_ = instruction.word_address + 1U + skip_words;
         advance_cycles(skip_words == 2U ? 3U : 2U);
         return;
@@ -3094,7 +3243,7 @@ void AvrCpu::execute_sbic(const DecodedInstruction& instruction)
     const u16 address = bus_->io_address(io_offset);
     const bool bit_is_clear = (read_data_bus(address) & (1U << bit_index)) == 0U;
     if (bit_is_clear) {
-        const u8 skip_words = classify_word_size(bus_->read_program_word(instruction.word_address + 1U));
+        const u8 skip_words = classify_word_size(bus_->read_program_word(instruction.word_address + 1U), bus_->device().is_avr8l);
         program_counter_ = instruction.word_address + 1U + skip_words;
         advance_cycles(skip_words == 2U ? 3U : 2U);
         return;
@@ -3134,7 +3283,7 @@ void AvrCpu::execute_sbis(const DecodedInstruction& instruction)
     const u16 address = bus_->io_address(io_offset);
     const bool bit_is_set = (read_data_bus(address) & (1U << bit_index)) != 0U;
     if (bit_is_set) {
-        const u8 skip_words = classify_word_size(bus_->read_program_word(instruction.word_address + 1U));
+        const u8 skip_words = classify_word_size(bus_->read_program_word(instruction.word_address + 1U), bus_->device().is_avr8l);
         program_counter_ = instruction.word_address + 1U + skip_words;
         advance_cycles(skip_words == 2U ? 3U : 2U);
         return;
@@ -3662,7 +3811,9 @@ void AvrCpu::execute_sts(const DecodedInstruction& instruction)
 {
     // STS is 2 words. execute_store_indirect increments PC by 1.
     execute_store_indirect(instruction.words[1], decode_destination_register(instruction.opcode), false, 0U);
-    program_counter_ = instruction.word_address + 2U;
+    if (!reset_triggered_) {
+        program_counter_ = instruction.word_address + 2U;
+    }
 }
 
 void AvrCpu::execute_rcall(const DecodedInstruction& instruction)
@@ -3672,7 +3823,7 @@ void AvrCpu::execute_rcall(const DecodedInstruction& instruction)
         displacement -= 0x1000;
     }
     push_pc(instruction.word_address + 1U);
-    program_counter_ = static_cast<u32>(static_cast<i32>(instruction.word_address) + 1 + displacement);
+    program_counter_ = wrap_pc_words(static_cast<i64>(instruction.word_address) + 1 + displacement, bus_->flash_size_words());
     advance_cycles(bus_->device().pc_width_bytes() == 3U ? 4U : 3U);
 }
 
@@ -3683,7 +3834,7 @@ void AvrCpu::execute_rjmp(const DecodedInstruction& instruction)
         displacement -= 0x1000;
     }
     program_counter_ =
-        static_cast<u32>(static_cast<i32>(instruction.word_address) + 1 + displacement);
+        wrap_pc_words(static_cast<i64>(instruction.word_address) + 1 + displacement, bus_->flash_size_words());
     advance_cycles(2U);
 }
 
@@ -3762,7 +3913,9 @@ void AvrCpu::execute_reti(const DecodedInstruction& instruction)
 {
     (void)instruction;
     program_counter_ = pop_pc();
-    set_flag(SregFlag::interrupt, true);
+    if (bus_ == nullptr || bus_->cpu_int() == nullptr) {
+        set_flag(SregFlag::interrupt, true);
+    }
     if (interrupt_depth_ != 0U) {
         --interrupt_depth_;
     }
@@ -3900,7 +4053,7 @@ void AvrCpu::execute_brbc(const DecodedInstruction& instruction)
     const bool taken = !flag(decode_branch_sreg_bit(instruction.opcode));
     if (taken) {
         const i32 displacement = decode_relative_offset(instruction.opcode, 7U);
-        program_counter_ = static_cast<u32>(static_cast<i32>(instruction.word_address) + 1 + displacement);
+        program_counter_ = wrap_pc_words(static_cast<i64>(instruction.word_address) + 1 + displacement, bus_->flash_size_words());
         advance_cycles(2U);
         return;
     }
@@ -3914,7 +4067,7 @@ void AvrCpu::execute_brbs(const DecodedInstruction& instruction)
     const bool taken = flag(decode_branch_sreg_bit(instruction.opcode));
     if (taken) {
         const i32 displacement = decode_relative_offset(instruction.opcode, 7U);
-        program_counter_ = static_cast<u32>(static_cast<i32>(instruction.word_address) + 1 + displacement);
+        program_counter_ = wrap_pc_words(static_cast<i64>(instruction.word_address) + 1 + displacement, bus_->flash_size_words());
         advance_cycles(2U);
         return;
     }

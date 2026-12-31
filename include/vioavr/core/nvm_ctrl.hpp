@@ -39,6 +39,7 @@ public:
     using CcpCheckCallback = std::function<bool()>;
     void set_bus(class MemoryBus& bus) noexcept { bus_ = &bus; }
     void set_ccp_check_callback(CcpCheckCallback cb) noexcept { ccp_check_ = std::move(cb); }
+    void set_ccp_ioreg_check_callback(CcpCheckCallback cb) noexcept { ccp_ioreg_check_ = std::move(cb); }
 
     [[nodiscard]] Command current_command() const noexcept { return static_cast<Command>(ctrla_ & 0x7FU); }
     void clear_command() noexcept { ctrla_ &= ~0x7FU; }
@@ -49,8 +50,8 @@ public:
     }
     void set_done() noexcept { intflags_ |= 0x01U; }
 
-    void set_address(u32 address) noexcept { addr_ = static_cast<u16>(address); }
-    [[nodiscard]] u16 address() const noexcept { return addr_; }
+    void set_address(u32 address) noexcept { addr_ = address & 0x00FFFFFFU; }
+    [[nodiscard]] u32 address() const noexcept { return addr_; }
     [[nodiscard]] u16 data() const noexcept { return data_; }
     [[nodiscard]] u8 ctrlb() const noexcept { return ctrlb_; }
     [[nodiscard]] NvmFamily family() const noexcept { return desc_.family; }
@@ -63,10 +64,11 @@ private:
     u8 status_{0};
     u8 intctrl_{0};
     u8 intflags_{0};
-    u16 addr_{0};
+    u32 addr_{0};
     u16 data_{0};
     class MemoryBus* bus_ {nullptr};
     CcpCheckCallback ccp_check_;
+    CcpCheckCallback ccp_ioreg_check_;
     u32 busy_cycles_{0};
     std::array<AddressRange, 4> ranges_{};
 };

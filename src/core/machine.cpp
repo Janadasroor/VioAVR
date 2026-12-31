@@ -98,7 +98,18 @@ Machine::Machine(const DeviceDescriptor& device)
 }
 
 Machine::~Machine() {
+    disable_gdb();
+    disable_trace_buffer();
     if (cpu_) cpu_->set_trace_hook(nullptr);
+    if (bus_) {
+        bus_->set_trace_hook(nullptr);
+        bus_->set_xmem(nullptr);
+        bus_->set_ebi(nullptr);
+        bus_->set_nvm_ctrl(nullptr);
+        bus_->set_eeprom(nullptr);
+        bus_->set_cpu_int(nullptr);
+        bus_->set_zcd(nullptr);
+    }
     // Tear down peripherals in reverse creation order. Peripherals created
     // later (e.g. CCL) may hold raw pointers to earlier ones (e.g. the Event
     // System) and unregister themselves in their destructors; forward-order
@@ -117,6 +128,8 @@ std::unique_ptr<Machine> Machine::create_for_device(std::string_view name)
 
 void Machine::reset(ResetCause cause) noexcept
 {
+    pcint_shared_state_.pcicr = 0U;
+    pcint_shared_state_.pcifr = 0U;
     cpu_->reset(cause);
     pin_mux_->reset();
     for (auto& p : owned_peripherals_) {
@@ -208,8 +221,8 @@ void Machine::initialize_peripherals()
         port_mux_ = pm.get();
         port_mux_->set_pin_mux(pin_mux_.get());
         // Register ports for signal routing helpers
-        for (u8 i = 0; i < ports_.size(); ++i) {
-            port_mux_->register_port(ports_[i]->port_address(), i);
+        for (std::size_t i = 0; i < ports_.size(); ++i) {
+            port_mux_->register_port(ports_[i]->port_address(), static_cast<u8>(i));
         }
         bus_->attach_peripheral(*pm);
         owned_peripherals_.push_back(std::move(pm));
@@ -218,6 +231,7 @@ void Machine::initialize_peripherals()
     // 1.6 System Control Peripherals (AVR8X)
     if (device_.rstctrl.rstfr_address != 0U) {
         auto p = std::make_unique<RstCtrl>(device_.rstctrl);
+        p->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_unlocked(); });
         bus_->attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
@@ -366,11 +380,9 @@ void Machine::initialize_peripherals()
         timer->set_event_system(evsys);
         // A TCB cascaded from an event-clocked TCA counts from the TCA's
         // events, which it cannot derive from its own tick().
-        if (tcas.size() >= 2) {
-            for (auto* tca : {tcas[0], tcas[1]}) {
-                if (tca == nullptr) continue;
-                tca->add_event_clock_consumer([t = timer.get()] { t->on_cascade_clock(); });
-            }
+        for (auto* tca : tcas) {
+            if (tca == nullptr) continue;
+            tca->add_event_clock_consumer([t = timer.get()] { t->on_cascade_clock(); });
         }
         if (port_mux_) {
             timer->set_port_mux(port_mux_);
@@ -432,6 +444,7 @@ void Machine::initialize_peripherals()
         auto adc = std::make_unique<Adc>("ADC", device_.adcs[i], *pin_mux_, i);
         adc->set_bus(*bus_);
         adc->bind_signal_bank(analog_signal_bank_);
+        adc->set_vref(device_.operating_voltage_v);
         bus_->attach_peripheral(*adc);
         owned_peripherals_.push_back(std::move(adc));
     }
@@ -442,7 +455,7 @@ void Machine::initialize_peripherals()
         adc->set_memory_bus(bus_.get());
         adc->set_event_system(evsys);
         adc->set_analog_signal_bank(&analog_signal_bank_);
-        adc->set_vdd(5.0);
+        adc->set_vdd(device_.operating_voltage_v);
         adc->set_vref_peripheral(vref_ptr);
         bus_->attach_peripheral(*adc);
         owned_peripherals_.push_back(std::move(adc));
@@ -513,6 +526,8 @@ void Machine::initialize_peripherals()
     for (u8 i = 0; i < device_.dac_count; ++i) {
         auto dac = std::make_unique<Dac>("DAC", device_.dacs[i]);
         dac->set_memory_bus(bus_.get());
+        dac->set_analog_signal_bank(&analog_signal_bank_);
+        dac->set_vref(device_.operating_voltage_v);
         bus_->attach_peripheral(*dac);
         owned_peripherals_.push_back(std::move(dac));
     }
@@ -627,6 +642,7 @@ void Machine::initialize_peripherals()
     // 11. Analog Comparator
     for (int i = 0; i < (int)device_.ac_count; ++i) {
         auto ac = std::make_unique<AnalogComparator>("AC" + std::to_string(i), device_.acs[i], *pin_mux_, (u8)i);
+        ac->bind_signal_bank(analog_signal_bank_, static_cast<u8>(i * 2), static_cast<u8>(i * 2 + 1));
         // Wire to Timer1 (index 1) if present
         for (auto& p : owned_peripherals_) {
             if (auto* t16 = dynamic_cast<Timer16*>(p.get())) {
@@ -642,6 +658,7 @@ void Machine::initialize_peripherals()
         const auto& desc = device_.nvm_ctrls[i];
         auto nvm = std::make_unique<NvmCtrl>(desc);
         nvm->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_spm_unlocked(); });
+        nvm->set_ccp_ioreg_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_unlocked(); });
         nvm->set_bus(*bus_);
         if (i == 0) bus_->set_nvm_ctrl(nvm.get());
         bus_->attach_peripheral(*nvm);
@@ -651,6 +668,7 @@ void Machine::initialize_peripherals()
     // 13. CPUINT (Modern Interrupt Controller)
     for (u8 i = 0; i < device_.cpu_int_count; ++i) {
         auto cpu_int = std::make_unique<CpuInt>(device_.cpu_ints[i]);
+        cpu_int->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_unlocked(); });
         if (i == 0) bus_->set_cpu_int(cpu_int.get());
         bus_->attach_peripheral(*cpu_int);
         owned_peripherals_.push_back(std::move(cpu_int));
@@ -703,6 +721,7 @@ void Machine::initialize_peripherals()
     // TCD (Timer/Counter Type D)
     for (u8 i = 0; i < device_.tcd_count; ++i) {
         auto tcd = std::make_unique<Tcd>(device_.timers_tcd[i]);
+        tcd->set_ccp_check_callback([this]() noexcept { return cpu_->cpu_control().is_ccp_unlocked(); });
         tcd->set_pin_mux(pin_mux_.get());
         bus_->attach_peripheral(*tcd);
         owned_peripherals_.push_back(std::move(tcd));
@@ -711,6 +730,7 @@ void Machine::initialize_peripherals()
     // TCE (Timer/Counter Type E — LA family)
     for (u8 i = 0; i < device_.tce_count; ++i) {
         auto tce = std::make_unique<Tce>("TCE" + std::to_string(i), device_.timers_tce[i]);
+        tce->set_memory_bus(bus_.get());
         tce->set_event_system(evsys);
         if (port_mux_) {
             tce->set_port_mux(port_mux_);
@@ -725,6 +745,7 @@ void Machine::initialize_peripherals()
     tc_ptrs.reserve(device_.tc_count);
     for (u8 i = 0; i < device_.tc_count; ++i) {
         auto tc = std::make_unique<Tc>("TC" + std::to_string(i), device_.timers_tc[i]);
+        tc->set_memory_bus(bus_.get());
         tc->set_event_system(evsys);
         if (port_mux_) {
             tc->set_port_mux(port_mux_);
@@ -840,6 +861,7 @@ void Machine::initialize_peripherals()
         auto dac = std::make_unique<XmegaDac>("XDAC" + std::to_string(i), device_.xmega_dacs[i]);
         dac->set_memory_bus(bus_.get());
         dac->set_analog_signal_bank(&analog_signal_bank_);
+        dac->set_vref(device_.operating_voltage_v);
         bus_->attach_peripheral(*dac);
         owned_peripherals_.push_back(std::move(dac));
     }

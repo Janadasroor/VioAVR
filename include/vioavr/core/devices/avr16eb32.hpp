@@ -162,6 +162,7 @@ inline constexpr DeviceDescriptor avr16eb32 {
     }},
 
     .evsys = {
+            .strobe_address = 0x200U,
     },
 
     .ccl = {
@@ -210,6 +211,7 @@ inline constexpr DeviceDescriptor avr16eb32 {
             .output_bit_index = 3U,
         },
         },
+        .vector_index = 5U,
     },
 
     .portmux = {
@@ -292,6 +294,7 @@ inline constexpr DeviceDescriptor avr16eb32 {
             .intflags_address = 0x1005U,
             .addr_address = 0x100CU,
             .data_address = 0x1008U,
+            .vector_index = 30U,
             .family = NvmFamily::Ex,
         }
     }},

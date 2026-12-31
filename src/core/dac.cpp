@@ -30,6 +30,7 @@ std::span<const AddressRange> Dac::mapped_ranges() const noexcept {
 void Dac::reset() noexcept {
     dacon_ = 0;
     data_ = 0;
+    buffer_value_ = 0;
     voltage_ = 0.0;
 }
 
@@ -41,7 +42,7 @@ void Dac::tick(u64 elapsed_cycles) noexcept {
     if (enabled && (dacon_ & desc_.dacoe_mask)) {
         if (desc_.dac_pin_address) {
             bus_->pin_mux()->claim_pin_by_address(desc_.dac_pin_address, desc_.dac_pin_bit, PinOwner::dac);
-            bus_->pin_mux()->update_analog_pin_by_address(desc_.dac_pin_address, desc_.dac_pin_bit, PinOwner::dac, voltage_);
+            bus_->pin_mux()->update_analog_pin_by_address(desc_.dac_pin_address, desc_.dac_pin_bit, PinOwner::dac, voltage_ * vref_);
         }
     } else if (desc_.dac_pin_address) {
         bus_->pin_mux()->release_pin_by_address(desc_.dac_pin_address, desc_.dac_pin_bit, PinOwner::dac);
@@ -52,13 +53,14 @@ u8 Dac::read(u16 address) noexcept {
     if (address == desc_.dacon_address) return dacon_;
     
     const bool left_adjust = (dacon_ & desc_.dala_mask);
+    const u16 read_val = (dacon_ & desc_.daate_mask) ? buffer_value_ : data_;
     if (address == desc_.dacl_address) {
-        if (left_adjust) return static_cast<u8>((data_ & 0x03) << 6);
-        return static_cast<u8>(data_ & 0xFF);
+        if (left_adjust) return static_cast<u8>((read_val & 0x03) << 6);
+        return static_cast<u8>(read_val & 0xFF);
     }
     if (address == desc_.dach_address) {
-        if (left_adjust) return static_cast<u8>((data_ >> 2) & 0xFF);
-        return static_cast<u8>((data_ >> 8) & 0x03);
+        if (left_adjust) return static_cast<u8>((read_val >> 2) & 0xFF);
+        return static_cast<u8>((read_val >> 8) & 0x03);
     }
     return 0;
 }
@@ -116,10 +118,10 @@ void Dac::notify_auto_trigger(AdcAutoTriggerSource source) noexcept {
     }
 
     if (triggered) {
-        data_ = buffer_value_;
+        data_ = buffer_value_ & 0x03FF;
         update_voltage();
         if (bus_ && desc_.dac_pin_address && (dacon_ & desc_.dacoe_mask)) {
-            bus_->pin_mux()->update_analog_pin_by_address(desc_.dac_pin_address, desc_.dac_pin_bit, PinOwner::dac, voltage_);
+            bus_->pin_mux()->update_analog_pin_by_address(desc_.dac_pin_address, desc_.dac_pin_bit, PinOwner::dac, voltage_ * vref_);
         }
     }
 }

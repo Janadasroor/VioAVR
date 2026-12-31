@@ -30,8 +30,8 @@ TEST_CASE("AVR8X CCL and PORTMUX Signal Routing Fidelity") {
         // 2. Configure TCA0 for simple periodic toggling
         // CTRLA: ENABLE=1, CLKSEL=DIV1
         bus.write_data(TCA0_BASE + 0x00, 0x01);
-        // CTRLB: WGMODE=NORMAL (0x00), CMP0EN=1 (0x10) => 0x10
-        bus.write_data(TCA0_BASE + 0x01, 0x10);
+        // CTRLB: WGMODE=SINGLESLOPE (0x03), CMP0EN=1 (0x10) => 0x13
+        bus.write_data(TCA0_BASE + 0x01, 0x13);
         // PER = 100
         bus.write_data(TCA0_BASE + 0x26, 100);
         bus.write_data(TCA0_BASE + 0x27, 0);
@@ -86,7 +86,7 @@ TEST_CASE("AVR8X CCL and PORTMUX Signal Routing Fidelity") {
         machine.reset();
 
         bus.write_data(TCA0_BASE + 0x00, 0x01);
-        bus.write_data(TCA0_BASE + 0x01, 0x10);
+        bus.write_data(TCA0_BASE + 0x01, 0x13);
         bus.write_data(TCA0_BASE + 0x26, 100); // PER low
         bus.write_data(TCA0_BASE + 0x27, 0);   // PER high
         bus.write_data(TCA0_BASE + 0x28, 50);  // CMP0 low

@@ -1,0 +1,100 @@
+* Smart Synchronous Buck Converter (24V -> 5.0V) — Real-World Edge-Case Co-Simulation
+* Exercises: Soft-start, 2.5x load step, 42% line sag, hard short + INT0 trip, hiccup recovery
+
+* Input bus: 24V nominal, sudden brownout sag to 14V at t=8.0 ms
+V_in bus 0 PWL(0 24 7.80m 24 8.20m 14 16.0m 14)
+
+* Synchronous Buck Power Stage (40 kHz, complementary switches + body diodes)
+.model SW_MOS SW(Ron=0.08 Roff=1e6 Vt=2.5 Vh=0.2)
+.model D_BODY D(Is=1e-12 Rs=0.05 N=1.2)
+
+S_hs bus sw  gate_hs 0 SW_MOS
+D_hs sw  bus D_BODY
+
+S_ls sw  0   gate_ls 0 SW_MOS
+D_ls 0   sw  D_BODY
+
+* Output LC Filter + 0.2 ohm current-sense shunt
+L1      sw      lf_a 100u
+R_l1    lf_a    lf_b 0.08
+R_shunt lf_b    vout 0.20
+C1      vout    c_esr 100u
+R_esr   c_esr   0     0.05
+
+* Base load: 10 ohm (0.5 A @ 5.0 V)
+R_base vout 0 10
+
+* Dynamic Load Step (t = 4.0 ms .. 6.5 ms): parallel 6.67 ohm => 4.0 ohm total (1.25 A)
+V_step_ctrl step_ctrl 0 PWL(0 0 3.99m 0 4.00m 5 6.50m 5 6.51m 0 16.0m 0)
+S_step vout step_n step_ctrl 0 SW_LOAD
+R_step step_n 0 6.67
+.model SW_LOAD SW(Ron=0.02 Roff=1e6 Vt=2.5 Vh=0.2)
+
+* Hard Short-Circuit Fault (t = 10.0 ms .. 11.0 ms): 0.4 ohm overload => trips INT0 OCP
+V_short_ctrl short_ctrl 0 PWL(0 0 9.99m 0 10.00m 5 11.00m 5 11.01m 0 16.0m 0)
+S_short vout short_n short_ctrl 0 SW_LOAD
+R_short short_n 0 0.4
+
+* Feedback Divider: vfb = vout / 2 (5.0 V -> 2.50 V = 512 ADC counts)
+R_fb1 vout vfb 10k
+R_fb2 vfb  0   10k
+
+* Current-Sense Amplifier (5x gain on 0.2 ohm shunt => 1.0 V / A, clamped 0..4.95 V)
+B_isense isense 0 V = min(4.95, max(0, 5 * (V(lf_b) - V(vout))))
+R_isense isense 0 100k
+
+* Fast Hardware OCP Comparator: trips HIGH (5 V) when I_L > 3.2 A (V_shunt > 0.64 V)
+B_ocp ocp_an 0 V = ((V(lf_b) - V(vout)) > 0.64) ? 5.0 : 0.0
+R_ocp ocp_an 0 10k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 vfb    adc0_d adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_d 0 1k
+
+A_adc1 isense adc1_d adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1 adc1_d 0 1k
+
+* Analog OCP Comparator -> Digital PD2 (INT0 = index 26)
+A_ocp_dig [ocp_an] [di26] adc_dig_m
+.model adc_dig_m adc_bridge(in_low=1.5 in_high=3.0)
+
+* Digital MCU Outputs -> Analog Gates & Telemetry
+* PB0=do8 (FAULT_LED/ICP1), PB1=do9 (HS), PB2=do10 (LS), PB3=do11 (HB), PB5=do13 (OVF)
+A_dac_flt [do8]  [fault_v] dac_m
+A_dac_hs  [do9]  [gate_hs] dac_m
+A_dac_ls  [do10] [gate_ls] dac_m
+A_dac_hb  [do11] [hb_v]    dac_m
+A_dac_ovf [do13] [ovf_v]   dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+
+R_g1 gate_hs 0 100k
+R_g2 gate_ls 0 100k
+R_fl fault_v 0 100k
+R_hb hb_v    0 100k
+R_ov ovf_v   0 100k
+
+* ATmega328P MCU Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="./libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 1u 16.0m 0 2u
+
+.control
+run
+set wr_vecnames
+set wr_singlescale
+wrdata smart_buck_edge.dat v(bus) v(vout) v(lf_b) v(gate_hs) v(gate_ls) v(fault_v) v(ocp_an) v(hb_v) v(ovf_v)
+quit 0
+.endc
+.end

@@ -35,6 +35,7 @@ private:
 
     void start_conversion() noexcept;
     void complete_conversion() noexcept;
+    void update_interrupt_state() noexcept;
 
     Adc10bDescriptor desc_;
     MemoryBus* bus_ {};
@@ -55,6 +56,8 @@ private:
     u8 command_ {};
     u8 muxpos_ {};
     u16 result_ {};
+    u16 result_latch_ {};
+    bool result_latch_valid_ {false};
     u16 sample_ {};
     u16 winlt_ {};
     u16 winht_ {};

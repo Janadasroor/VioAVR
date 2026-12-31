@@ -33,7 +33,19 @@ u8 CpuInt::read(u16 address) noexcept {
 
 void CpuInt::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
-        ctrla_ = value & (is_pmic() ? 0xC7U : 0x61U); // PMIC: RREN/IVSEL/HILVLEN/MEDLVLEN/LOLVLEN; CPUINT: IVSEL/CVT/LVL0RR
+        if (is_pmic()) {
+            // XMEGA PMIC: only IVSEL (bit 6) is CCP-protected; RREN and LVLEN bits are unprotected.
+            const u8 masked = value & 0xC7U;
+            if (ccp_check_ && !ccp_check_()) {
+                ctrla_ = static_cast<u8>((ctrla_ & 0x40U) | (masked & ~0x40U));
+            } else {
+                ctrla_ = masked;
+            }
+        } else {
+            // AVR8X CPUINT.CTRLA is CCP-protected (IOREG).
+            if (ccp_check_ && !ccp_check_()) return;
+            ctrla_ = value & 0x61U; // IVSEL/CVT/LVL0RR
+        }
     } else if (address == desc_.status_address) {
         // Read-only or cleared by HW, but mostly read-only executing flags
     } else if (address == desc_.lvl0pri_address) {

@@ -245,9 +245,9 @@ TEST_CASE("DMA: EBI wait state timing") {
     machine.reset();
 
     // Setup EBI: CS0 at 0x8000 with 3 wait states, 64KB SRAM mode
-    // EBI CTRL bit 0 = enable, CS0_CTRLA bits 2:0 = 4 (64KB SRAM)
+    // EBI CTRL bit 0 = enable, CS0_CTRLA mode=1 (SRAM), asize=0 (64KB)
     machine.bus().write_data(0x300, 0x01);       // EBI enable
-    machine.bus().write_data(0x310, 0x04);       // CS0_CTRLA: 64KB
+    machine.bus().write_data(0x310, 0x01);       // CS0_CTRLA: SRAM, 64KB
     machine.bus().write_data(0x312, 0x00);       // CS0_BASEADDR L
     machine.bus().write_data(0x313, 0x80);       // CS0_BASEADDR H (0x8000)
     machine.bus().write_data(0x311, 0x03);       // CS0_CTRLB: 3 wait states

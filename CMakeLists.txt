@@ -365,6 +365,13 @@ if(Python3_Interpreter_FOUND AND EXISTS "${PROJECT_SOURCE_DIR}/avr-pack")
         ENVIRONMENT "VIOAVR_DUMP_TOOL=$<TARGET_FILE:vioavr_dump_device>"
         TIMEOUT 120
     )
+    add_test(NAME vioavr_atdf_pack_audit
+             COMMAND ${Python3_EXECUTABLE}
+                     "${PROJECT_SOURCE_DIR}/tests/verify_atdf_packs.py"
+                     --root "${PROJECT_SOURCE_DIR}")
+    set_tests_properties(vioavr_atdf_pack_audit PROPERTIES
+        TIMEOUT 120
+    )
 else()
     message(STATUS "Pack header check skipped (no Python 3 or no avr-pack)")
 endif()

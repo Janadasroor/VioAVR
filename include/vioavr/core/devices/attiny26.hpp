@@ -26,6 +26,9 @@ inline constexpr DeviceDescriptor attiny26 {
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x24U,
+            .adch_address = 0x25U,
+            .adcsra_address = 0x26U,
             .admux_address = 0x27U,
             .vector_index = 11U,
         }
@@ -35,6 +38,7 @@ inline constexpr DeviceDescriptor attiny26 {
     .acs = {{
         {
             .acsr_address = 0x28U,
+            .vector_index = 10U,
         }
     }},
 
@@ -42,6 +46,7 @@ inline constexpr DeviceDescriptor attiny26 {
     .timers8 = {{
         {
             .tcnt_address = 0x52U,
+            .overflow_vector_index = 6U,
             .overflow_enable_mask = 0x02U,
             .timer_index = 0U,
         }
@@ -68,7 +73,11 @@ inline constexpr DeviceDescriptor attiny26 {
     .ext_interrupt_count = 1U,
     .ext_interrupts = {{
         {
+            .eicra_address = 0x55U,
+            .eimsk_address = 0x5BU,
+            .eifr_address = 0x5AU,
             .vector_indices = { 1U, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF },
+            .int_masks = {{ 0x40U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U }}
         }
     }},
 
@@ -78,6 +87,7 @@ inline constexpr DeviceDescriptor attiny26 {
             .usicr_address = 0x2DU,
             .usisr_address = 0x2EU,
             .usidr_address = 0x2FU,
+            .start_vector_index = 7U,
             .overflow_vector_index = 8U,
         }
     }},

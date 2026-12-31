@@ -196,8 +196,9 @@ inline constexpr DeviceDescriptor atmega162 {
     
     .ext_interrupt_count = 1U,
     .ext_interrupts = {{ {
-            .eicra_address = 0x0U, .eicrb_address = 0x0U, .eimsk_address = 0x0U, .eifr_address = 0x0U,
-            .vector_indices = {{ 1U, 2U, 3U, 0U, 0U, 0U, 0U, 0U }}
+            .eicra_address = 0x55U, .eicrb_address = 0x0U, .eimsk_address = 0x5BU, .eifr_address = 0x5AU,
+            .vector_indices = {{ 1U, 2U, 3U, 0U, 0U, 0U, 0U, 0U }},
+            .int_masks = {{ 0x40U, 0x80U, 0x20U, 0x0U, 0x0U, 0x0U, 0x0U, 0x0U }}
         } }},
 
     .uart_count = 2U,
@@ -224,9 +225,9 @@ inline constexpr DeviceDescriptor atmega162 {
         {
             .udr_address = 0x23U, .ucsra_address = 0x22U, .ucsrb_address = 0x21U, .ucsrc_address = 0x5CU, .ubrrl_address = 0x20U, .ubrrh_address = 0x5CU,
             .ucsra_reset = 0x0U, .ucsrb_reset = 0x0U, .ucsrc_reset = 0x0U,
-            .rx_vector_index = 19U,
-            .udre_vector_index = 21U,
-            .tx_vector_index = 23U,
+            .rx_vector_index = 20U,
+            .udre_vector_index = 22U,
+            .tx_vector_index = 24U,
             .u2x_mask = 0x2U, 
             .rxc_mask = 0x80U, 
             .txc_mask = 0x40U, 
@@ -252,17 +253,17 @@ inline constexpr DeviceDescriptor atmega162 {
     
     .pcint_count = 2U,
     .pcints = {{ {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x5BU,
+            .pcifr_address = 0x5AU,
             .pcmsk_address = 0x6BU,
-            .pcicr_enable_mask = 0x1U, .pcifr_flag_mask = 0x1U,
+            .pcicr_enable_mask = 0x8U, .pcifr_flag_mask = 0x8U,
             .vector_index = 4U
         },
         {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x5BU,
+            .pcifr_address = 0x5AU,
             .pcmsk_address = 0x6CU,
-            .pcicr_enable_mask = 0x2U, .pcifr_flag_mask = 0x2U,
+            .pcicr_enable_mask = 0x10U, .pcifr_flag_mask = 0x10U,
             .vector_index = 5U
         } }},
     

@@ -575,7 +575,7 @@ TEST_CASE("Runtime audit - Comms: Uart8x LBME bit 3 and Spi8x CLK2X bit 4") {
     auto& ubus = um.bus();
     const auto& ud = devices::atmega4809.uarts8x[0];
     ubus.write_data(ud.ctrla_address, 0x08U);
-    ubus.write_data(ud.ctrlb_address, 0x40U);
+    ubus.write_data(ud.ctrlb_address, 0xC0U); // TXEN | RXEN
     ubus.write_data(ud.baud_address, 100U);
     ubus.write_data(ud.txdata_address, 0x5CU);
     ubus.tick_peripherals(500);

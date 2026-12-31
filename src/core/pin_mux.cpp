@@ -2,6 +2,7 @@
 #include "vioavr/core/memory_bus.hpp"
 #include <stdexcept>
 #include <cstdio>
+#include <cmath>
 
 namespace vioavr::core {
 
@@ -127,10 +128,14 @@ void PinMux::update_analog_pin_by_address(u16 pin_address, u8 bit_index, PinOwne
     u8 port_idx = it->second;
     if (port_idx >= ports_.size() || bit_index >= 8) return;
 
+    const double sanitized = (!std::isfinite(voltage) || voltage < 0.0) ? 0.0 : voltage;
     PinEntry& entry = ports_[port_idx][bit_index];
-    entry.state.voltage = voltage;
-    if (callback_) callback_(port_idx, bit_index, entry.state);
-    if (bus_) bus_->propagate_analog_pin_change(pin_address, bit_index, voltage);
+    entry.state.voltage = sanitized;
+    if (callback_) {
+        entry.last_sent_state_.voltage = sanitized;
+        callback_(port_idx, bit_index, entry.state);
+    }
+    if (bus_) bus_->propagate_analog_pin_change(pin_address, bit_index, sanitized);
 }
 
 void PinMux::update_pullup_suppressed(bool suppressed) noexcept
@@ -165,18 +170,19 @@ void PinMux::set_callback(PinChangeCallback callback) noexcept
 }
 
 void PinMux::reset() noexcept {
-    for (u8 p = 0; p < ports_.size(); ++p) {
-        for (u8 b = 0; b < ports_[p].size(); ++b) {
+    pullup_suppressed_ = false;
+    for (std::size_t p = 0; p < ports_.size(); ++p) {
+        for (std::size_t b = 0; b < ports_[p].size(); ++b) {
             PinEntry& entry = ports_[p][b];
             entry.active_claims = (1U << static_cast<u8>(PinOwner::gpio));
             entry.drive_levels = 0;
             entry.output_mask = 0;
             entry.pullup_mask = 0;
             entry.wired_and_mask = 0;
-            reevaluate_ownership(p, b);
+            entry.state.voltage = 0.0;
+            reevaluate_ownership(static_cast<u8>(p), static_cast<u8>(b));
         }
     }
-    pullup_suppressed_ = false;
 }
 
 void PinMux::reevaluate_ownership(u8 port_idx, u8 bit_idx) noexcept
@@ -212,30 +218,33 @@ void PinMux::reevaluate_ownership(u8 port_idx, u8 bit_idx) noexcept
     entry.state.is_wired_and = is_wired_and;
 
     if (is_wired_and) {
-        // In Wired-AND mode, the level is LOW if ANY output drives LOW.
-        // I.e., it is HIGH only if ALL active outputs drive HIGH.
+        // In Wired-AND mode, the level is LOW if ANY output drives LOW, or if
+        // an external input (non-wired-and claimant such as GPIO input) is LOW.
         u32 active_outputs = entry.active_claims & entry.output_mask;
-        if (active_outputs == 0) {
-            // No active Wired-AND output drivers. The bus level is
-            // determined by external factors (pull-ups, other chips).
-            // Fall back to the highest-priority non-wired-and claimant's
-            // drive level (usually GPIO reflecting actual pin voltage).
-            bool found = false;
+        bool all_outputs_high = (active_outputs == 0) ||
+                                ((entry.drive_levels & active_outputs) == active_outputs);
+        if (!all_outputs_high) {
+            entry.state.drive_level = false;
+        } else {
+            bool ext_low = false;
+            bool found_non_wa = false;
             u32 claims = entry.active_claims;
             while (claims) {
                 const int bit = __builtin_ctz(claims);
                 claims &= claims - 1;
-                if (!(entry.wired_and_mask & (1U << bit))) {
-                    entry.state.drive_level = (entry.drive_levels & (1U << bit)) != 0;
-                    found = true;
-                    break;
+                if (!(entry.wired_and_mask & (1U << bit)) && (entry.output_mask & (1U << bit))) {
+                    found_non_wa = true;
+                    if (!(entry.drive_levels & (1U << bit))) {
+                        ext_low = true;
+                        break;
+                    }
                 }
             }
-            if (!found) {
-                entry.state.drive_level = true;
+            if (active_outputs == 0) {
+                entry.state.drive_level = found_non_wa ? !ext_low : true;
+            } else {
+                entry.state.drive_level = !ext_low;
             }
-        } else {
-            entry.state.drive_level = (entry.drive_levels & active_outputs) == active_outputs;
         }
     } else {
         // Drive level follows the highest priority owner
@@ -253,7 +262,7 @@ void PinMux::reevaluate_ownership(u8 port_idx, u8 bit_idx) noexcept
         auto& ls = entry.last_sent_state_;
         if (st.owner != ls.owner || st.drive_level != ls.drive_level ||
             st.is_output != ls.is_output || st.pullup_enabled != ls.pullup_enabled ||
-            st.is_wired_and != ls.is_wired_and) {
+            st.is_wired_and != ls.is_wired_and || st.voltage != ls.voltage) {
             ls = st;
             callback_(port_idx, bit_idx, st);
         }

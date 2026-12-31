@@ -73,12 +73,12 @@ TEST_CASE("USI: Counter overflow sets OVF flag") {
     auto desc = make_desc();
     Usi usi{"USI", desc};
 
-    usi.write(desc.usicr_address, 0xC4); // USISIE|USIOIE, software clock (USICS=11)
+    usi.write(desc.usicr_address, 0xCC); // USISIE|USIOIE, USICS=11 (0x0C)
     usi.write(desc.usisr_address, 0x0E); // USICNT = 14
 
     // Two clock strobes to overflow (14 -> 15 -> overflow)
-    usi.write(desc.usicr_address, 0xC6); // USICLK = 1
-    usi.write(desc.usicr_address, 0xC6); // second strobe
+    usi.write(desc.usicr_address, 0xCE); // USICLK = 1
+    usi.write(desc.usicr_address, 0xCE); // second strobe
 
     u8 sr = usi.read(desc.usisr_address);
     CHECK((sr & 0x40) != 0); // USIOIF set
@@ -93,11 +93,11 @@ TEST_CASE("USI: Interrupt on counter overflow") {
     CHECK_FALSE(usi.pending_interrupt_request(req));
     CHECK_FALSE(usi.consume_interrupt_request(req));
 
-    usi.write(desc.usicr_address, 0x44); // USIOIE, USICS=11 (software)
+    usi.write(desc.usicr_address, 0x4C); // USIOIE, USICS=11 (0x0C)
     usi.write(desc.usisr_address, 0x0F); // USICNT = 15
 
     // Clock strobe to overflow
-    usi.write(desc.usicr_address, 0x46); // USICLK = 1
+    usi.write(desc.usicr_address, 0x4E); // USICLK = 1
 
     CHECK(usi.pending_interrupt_request(req));
     CHECK(req.vector_index == 14);
@@ -105,18 +105,19 @@ TEST_CASE("USI: Interrupt on counter overflow") {
     CHECK(usi.consume_interrupt_request(req));
     CHECK(req.vector_index == 14);
 
-    // Flag should be cleared
-    u8 sr = usi.read(desc.usisr_address);
-    CHECK((sr & 0x40) == 0);
+    // W1C flag remains set after vector dispatch until cleared by software.
+    CHECK((usi.read(desc.usisr_address) & 0x40) != 0);
+    usi.write(desc.usisr_address, 0x40);
+    CHECK((usi.read(desc.usisr_address) & 0x40) == 0);
 }
 
 TEST_CASE("USI: Write-1-to-clear interrupt flags") {
     auto desc = make_desc();
     Usi usi{"USI", desc};
 
-    usi.write(desc.usicr_address, 0x44); // USIOIE
+    usi.write(desc.usicr_address, 0x4C); // USIOIE, USICS=11 (0x0C)
     usi.write(desc.usisr_address, 0x0F); // USICNT = 15
-    usi.write(desc.usicr_address, 0x46); // Clock strobe -> overflow
+    usi.write(desc.usicr_address, 0x4E); // Clock strobe -> overflow
 
     u8 sr = usi.read(desc.usisr_address);
     CHECK((sr & 0x40) != 0); // USIOIF set
@@ -133,11 +134,11 @@ TEST_CASE("USI: Data shift on clock strobe") {
     Usi usi{"USI", desc};
 
     usi.write(desc.usidr_address, 0x80); // MSB = 1
-    usi.write(desc.usicr_address, 0x44); // USIOIE, USICS=11 (software)
+    usi.write(desc.usicr_address, 0x4C); // USIOIE, USICS=11 (0x0C)
     usi.write(desc.usisr_address, 0x00); // USICNT = 0
 
     // Clock strobe
-    usi.write(desc.usicr_address, 0x46); // USICLK = 1
+    usi.write(desc.usicr_address, 0x4E); // USICLK = 1
 
     // Data should have shifted left by 1 (0x80 -> 0x00, MSB shifted out)
     CHECK(usi.read(desc.usidr_address) == 0x00);

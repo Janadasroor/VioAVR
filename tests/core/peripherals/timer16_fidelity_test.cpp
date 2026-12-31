@@ -257,3 +257,43 @@ TEST_CASE("Timer16 Fidelity: Mode 12 ICR1 CTC multi-cycle wrap and ICF1") {
     CHECK(ocf1a_count == 4);
     CHECK(tov_count == 0);
 }
+
+TEST_CASE("Timer16 Fidelity: ICP1 disabled when ICR1 is TOP (WGM 8, 10, 12, 14)") {
+    const struct { u8 tccra; u8 tccrb; } modes[] = {
+        { 0x00U, 0x11U }, // Mode 8:  PWM, Phase and Frequency Correct, TOP = ICR1
+        { 0x02U, 0x11U }, // Mode 10: PWM, Phase Correct, TOP = ICR1
+        { 0x00U, 0x19U }, // Mode 12: CTC, TOP = ICR1
+        { 0x02U, 0x19U }, // Mode 14: Fast PWM, TOP = ICR1
+    };
+
+    const auto& d = atmega328p.timers16[0];
+    for (const auto& m : modes) {
+        MemoryBus bus {atmega328p};
+        vioavr::core::PinMux pm {10};
+        Timer16 timer1 {"TIMER1", d, &pm};
+        timer1.set_bus(bus);
+        bus.attach_peripheral(timer1);
+
+        GpioPort port {"PORTB", 0x23, 0x24, 0x25, pm};
+        bus.attach_peripheral(port);
+        timer1.connect_input_capture(port, 0);
+
+        // Configure ICR1 = 200 as TOP, clear ICF1
+        bus.write_data(d.icr_address + 1, 0x00U);
+        bus.write_data(d.icr_address, 200U);
+        bus.write_data(d.tccra_address, m.tccra);
+        bus.write_data(d.tccrb_address, m.tccrb);
+        bus.write_data(d.tifr_address, 0x20U);
+
+        // Advance timer so TCNT1 != 200, then toggle ICP1 (PB0) both edges
+        port.set_input_levels(0x00U);
+        for (int i = 0; i < 25; ++i) bus.tick_peripherals(1);
+        port.set_input_levels(0x01U);
+        for (int i = 0; i < 5; ++i) bus.tick_peripherals(1);
+        port.set_input_levels(0x00U);
+        for (int i = 0; i < 5; ++i) bus.tick_peripherals(1);
+
+        CHECK(timer1.input_capture() == 200U);
+        CHECK((bus.read_data(d.tifr_address) & 0x20U) == 0U);
+    }
+}

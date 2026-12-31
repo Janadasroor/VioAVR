@@ -21,6 +21,7 @@ public:
 
     [[nodiscard]] double voltage_out() const noexcept { return voltage_out_; }
     [[nodiscard]] bool is_enabled() const noexcept { return (ampcsr_ & desc_.ampen_mask) != 0; }
+    void set_vref(double vref) noexcept { vref_ = vref; }
 
 private:
     void evaluate() noexcept;
@@ -31,6 +32,7 @@ private:
     PinMux* pin_mux_;
     u8 ampcsr_{0};
     double voltage_out_{0.0};
+    double vref_{5.0};
     AddressRange range_;
 };
 

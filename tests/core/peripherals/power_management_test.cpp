@@ -75,8 +75,9 @@ TEST_CASE("Power: Sleep without GIE") {
     
     cpu.step(); // Overflow!
     
+    // Per AVR datasheet, when SREG.I == 0 (CLI), interrupts do NOT wake the MCU from sleep.
     auto s = cpu.snapshot();
-    CHECK(s.state == CpuState::running);
+    CHECK(s.state == CpuState::sleeping);
     CHECK(s.program_counter == 2); 
 }
 

@@ -99,7 +99,8 @@ TEST_CASE("AVR8X CPUINT Fidelity Test") {
     }
 
     SUBCASE("Level 0 Round-Robin") {
-        // Enable Round-Robin
+        // Enable Round-Robin (CCP-protected on AVR8X)
+        bus.write_data(0x0034, 0xD8);
         bus.write_data(CPUINT_CTRLA, 0x01); // LVL0RR=1
         
         // Initial state: Vector 20 wins over 27
@@ -145,29 +146,30 @@ TEST_CASE("AVR8X CPUINT Fidelity Test") {
         u32 addr_normal = machine.cpu().interrupt_vector_word_address(20);
         CHECK(addr_normal == 40);
 
-        // Enable CVT (Bit 5 of CTRLA)
+        // Enable CVT (Bit 5 of CTRLA, CCP-protected)
+        bus.write_data(0x0034, 0xD8);
         bus.write_data(CPUINT_CTRLA, 0x20);
         
-        // CVT=1: Vector size is 2 bytes (1 word)
-        // Address: 20 * 1 = 20 (word address)
+        // CVT=1: Level 0 interrupts map to vector 3 (3 * 2 = 6 words)
         u32 addr_cvt = machine.cpu().interrupt_vector_word_address(20);
-        CHECK(addr_cvt == 20);
+        CHECK(addr_cvt == 6);
     }
 
     SUBCASE("Vector Select (IVSEL) Addressing") {
-        // Enable IVSEL (Bit 6 of CTRLA)
+        // Enable IVSEL (Bit 6 of CTRLA, CCP-protected)
         // Device boot_start_address is 0x4000
+        bus.write_data(0x0034, 0xD8);
         bus.write_data(CPUINT_CTRLA, 0x40);
         
         u32 addr_ivsel = machine.cpu().interrupt_vector_word_address(20);
         // Address: 0x4000 + (20 * 2) = 0x4028
         CHECK(addr_ivsel == 0x4028);
 
-        // Combine with CVT
+        // Combine with CVT (Level 0 maps to vector 3 -> 3 * 2 = 6 words)
+        bus.write_data(0x0034, 0xD8);
         bus.write_data(CPUINT_CTRLA, 0x60); // CVT=1, IVSEL=1
         u32 addr_both = machine.cpu().interrupt_vector_word_address(20);
-        // Address: 0x4000 + (20 * 1) = 0x4014
-        CHECK(addr_both == 0x4014);
+        CHECK(addr_both == 0x4006);
     }
 
     SUBCASE("Level 1 Preemption and STATUS bits") {

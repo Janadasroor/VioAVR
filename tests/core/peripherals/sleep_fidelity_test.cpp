@@ -21,7 +21,7 @@ TEST_CASE("Sleep Mode Fidelity: Wake Latency and Interrupt Behavior")
     // Attach peripherals needed for testing
     auto eeprom_ptr = std::make_unique<Eeprom>("EEPROM", device_desc->eeproms[0]);
     Eeprom* eeprom = eeprom_ptr.get();
-    bus.attach_peripheral(*eeprom_ptr.release());
+    bus.attach_peripheral(*eeprom_ptr);
     
     // Register addresses for ATmega328P
     const u16 smcr_addr = 0x53;   // Sleep Mode Control Register

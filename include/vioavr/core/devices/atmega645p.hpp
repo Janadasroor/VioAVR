@@ -218,17 +218,17 @@ inline constexpr DeviceDescriptor atmega645p {
     
     .pcint_count = 2U,
     .pcints = {{ {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6BU,
-            .pcicr_enable_mask = 0x1U, .pcifr_flag_mask = 0x1U,
+            .pcicr_enable_mask = 0x10U, .pcifr_flag_mask = 0x10U,
             .vector_index = 2U
         },
         {
-            .pcicr_address = 0x0U,
-            .pcifr_address = 0x0U,
+            .pcicr_address = 0x3DU,
+            .pcifr_address = 0x3CU,
             .pcmsk_address = 0x6CU,
-            .pcicr_enable_mask = 0x2U, .pcifr_flag_mask = 0x2U,
+            .pcicr_enable_mask = 0x20U, .pcifr_flag_mask = 0x20U,
             .vector_index = 3U
         } }},
     
@@ -245,6 +245,17 @@ inline constexpr DeviceDescriptor atmega645p {
     
     .twi_count = 0U,
     .twis = {{  }},
+
+    .usi_count = 1U,
+    .usis = {{
+        {
+            .usicr_address = 0xB8U,
+            .usisr_address = 0xB9U,
+            .usidr_address = 0xBAU,
+            .start_vector_index = 16U,
+            .overflow_vector_index = 17U,
+        }
+    }},
 
     .twi8x_count = 0U,
     .twis8x = {{  }},

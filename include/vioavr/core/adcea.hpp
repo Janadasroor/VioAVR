@@ -37,6 +37,7 @@ private:
 
     void start_conversion() noexcept;
     void complete_conversion() noexcept;
+    void update_interrupt_state() noexcept;
 
     AdcEaDescriptor desc_;
     MemoryBus* bus_ {};
@@ -59,7 +60,9 @@ private:
     u8 muxpos_ {};
     u8 muxneg_ {};
     u32 result_ {};
+    u32 result_latch_ {};
     u16 sample_ {};
+    u16 sample_latch_ {};
     u8 temp0_ {};
     u8 temp1_ {};
     u8 temp2_ {};

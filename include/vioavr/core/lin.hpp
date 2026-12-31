@@ -64,6 +64,7 @@ private:
     u8 linenir_{0};
     u8 linerr_{0};
     u8 linbtr_{0};
+    u8 linbrr_{0};
     u8 linidr_{0};
     u8 lindat_{0};
 

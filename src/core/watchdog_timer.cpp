@@ -56,6 +56,8 @@ void WatchdogTimer::reset() noexcept
     timed_sequence_active_ = false;
     timed_sequence_cycles_left_ = 0;
     interrupt_pending_ = false;
+    auto_interrupt_armed_ = false;
+    update_interrupt_pending();
 }
 
 void WatchdogTimer::tick(const u64 elapsed_cycles) noexcept
@@ -79,7 +81,11 @@ void WatchdogTimer::on_event(u64 cycle) noexcept {
 u8 WatchdogTimer::read(const u16 address) noexcept
 {
     if (address == desc_.wdtcsr_address) {
-        return static_cast<u8>((wdtcsr_ & 0x7FU) | (interrupt_pending_ ? kWdif : 0U));
+        u8 val = static_cast<u8>((wdtcsr_ & 0x7FU) | (interrupt_pending_ ? kWdif : 0U));
+        if ((cpu_.cpu_control().mcusr() & MCUSR_WDRF) != 0U) {
+            val |= desc_.wde_mask;
+        }
+        return val;
     }
     return 0U;
 }
@@ -96,29 +102,52 @@ void WatchdogTimer::write(const u16 address, const u8 value) noexcept
         }
 
         if (timed_sequence_active_) {
-            // Update WDE and WDP bits, WDCE is cleared
-            wdtcsr_ = static_cast<u8>(value & static_cast<u8>(~kWdce));
+            // Honor WDIF write-1-to-clear even inside a timed write
+            if (value & kWdif) {
+                interrupt_pending_ = false;
+                auto_interrupt_armed_ = false;
+            }
+            // Update WDE, WDIE, and WDP bits; WDCE and WDIF are not stored in wdtcsr_
+            u8 new_wdtcsr = static_cast<u8>(value & static_cast<u8>(~(kWdce | kWdif)));
+            // Datasheet: WDE is overridden by MCUSR.WDRF and cannot be cleared while WDRF=1
+            if ((cpu_.cpu_control().mcusr() & MCUSR_WDRF) != 0U) {
+                new_wdtcsr |= desc_.wde_mask;
+            }
+            wdtcsr_ = new_wdtcsr;
             timed_sequence_active_ = false;
             timed_sequence_cycles_left_ = 0;
             reset_watchdog();
         } else {
-            // Safety level 1/2 quirks: 
+            // Safety level 1/2 quirks:
             // - WDIE can be changed anytime
             // - WDE can be SET anytime, but CLEARED only via timed sequence
-            u8 new_wdtcsr = wdtcsr_;
-            
+            const u8 prev = static_cast<u8>(wdtcsr_);
+            u8 new_wdtcsr = prev;
+
             // Allow changing WDIE
             if (value & desc_.wdie_mask) new_wdtcsr |= desc_.wdie_mask;
             else new_wdtcsr &= static_cast<u8>(~desc_.wdie_mask);
 
             // Allow setting WDE
             if (value & desc_.wde_mask) new_wdtcsr |= desc_.wde_mask;
-            
+
+            // WDE override while MCUSR.WDRF is set
+            if ((cpu_.cpu_control().mcusr() & MCUSR_WDRF) != 0U) {
+                new_wdtcsr |= desc_.wde_mask;
+            }
+
             // Allow clearing WDIF by writing 1
-            if (value & kWdif) interrupt_pending_ = false;
+            if (value & kWdif) {
+                interrupt_pending_ = false;
+                auto_interrupt_armed_ = false;
+            }
 
             wdtcsr_ = new_wdtcsr;
-            reset_watchdog();
+            const bool was_active = (prev & (desc_.wde_mask | desc_.wdie_mask)) != 0U;
+            const bool is_active = (wdtcsr_ & (desc_.wde_mask | desc_.wdie_mask)) != 0U;
+            if (was_active != is_active) {
+                reset_watchdog();
+            }
         }
     }
     update_interrupt_pending();
@@ -126,7 +155,7 @@ void WatchdogTimer::write(const u16 address, const u8 value) noexcept
 
 bool WatchdogTimer::pending_interrupt_request(InterruptRequest& request) const noexcept
 {
-    if (interrupt_pending_ && (wdtcsr_ & desc_.wdie_mask) != 0U) {
+    if (interrupt_pending_ && ((wdtcsr_ & desc_.wdie_mask) != 0U || auto_interrupt_armed_)) {
         request = {desc_.vector_index, 0U};
         return true;
     }
@@ -137,6 +166,7 @@ bool WatchdogTimer::consume_interrupt_request(InterruptRequest& request) noexcep
 {
     if (pending_interrupt_request(request)) {
         interrupt_pending_ = false;
+        auto_interrupt_armed_ = false;
         if (wdtcsr_ & desc_.wde_mask) {
             wdtcsr_ &= static_cast<u8>(~desc_.wdie_mask);
         }
@@ -161,9 +191,11 @@ void WatchdogTimer::complete_timeout() noexcept
     if (wdtcsr_ & desc_.wdie_mask) {
         interrupt_pending_ = true;
         // ATmega datasheet: in Interrupt and System Reset mode (WDIE=1, WDE=1),
-        // WDIE is automatically cleared on the first timeout so the next timeout resets.
+        // WDIE is automatically cleared on the first timeout so the next timeout resets,
+        // while the first timeout's interrupt request still fires once.
         if (wdtcsr_ & desc_.wde_mask) {
             wdtcsr_ &= static_cast<u8>(~desc_.wdie_mask);
+            auto_interrupt_armed_ = true;
         }
         update_interrupt_pending();
     } else if (wdtcsr_ & desc_.wde_mask) {
@@ -184,9 +216,9 @@ u32 WatchdogTimer::get_timeout_cycles() const noexcept
 {
     u8 p = static_cast<u8>(((wdtcsr_ & kWdp3) >> 2U) | (wdtcsr_ & kWdpMask));
     if (p > 9U) p = 9U;
-    const u32 cpu_hz = cpu_.bus().device().cpu_frequency_hz;
-    const u32 cycles_per_wdt = (cpu_hz >= 128000U) ? (cpu_hz / 128000U) : 1U;
-    return kWdtTicks[p] * cycles_per_wdt;
+    const u64 cpu_hz = cpu_.cycles_per_second();
+    const u64 total = (static_cast<u64>(kWdtTicks[p]) * cpu_hz) / 128000ULL;
+    return static_cast<u32>(std::min<u64>(std::max<u64>(total, 1ULL), 0xFFFFFFFFULL));
 }
 
 }  // namespace vioavr::core

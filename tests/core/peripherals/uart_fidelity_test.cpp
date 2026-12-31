@@ -21,7 +21,7 @@ TEST_CASE("UART Fidelity: Baud Rate Accuracy and Timing")
     bus.set_pin_mux(&pin_mux);
     auto uart_ptr = std::make_unique<Uart>("UART0", device_desc->uarts[0], pin_mux);
     Uart* uart = uart_ptr.get();
-    bus.attach_peripheral(*uart_ptr.release());
+    bus.attach_peripheral(*uart_ptr);
     
     REQUIRE(uart != nullptr);
     

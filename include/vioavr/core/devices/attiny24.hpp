@@ -27,6 +27,8 @@ inline constexpr DeviceDescriptor attiny24 {
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x24U,
+            .adch_address = 0x25U,
             .adcsra_address = 0x26U,
             .adcsrb_address = 0x23U,
             .admux_address = 0x27U,
@@ -39,6 +41,7 @@ inline constexpr DeviceDescriptor attiny24 {
     .acs = {{
         {
             .acsr_address = 0x28U,
+            .vector_index = 12U,
         }
     }},
 
@@ -52,6 +55,9 @@ inline constexpr DeviceDescriptor attiny24 {
             .timsk_address = 0x59U,
             .tccra_address = 0x50U,
             .tccrb_address = 0x53U,
+            .compare_a_vector_index = 9U,
+            .compare_b_vector_index = 10U,
+            .overflow_vector_index = 11U,
             .timer_index = 0U,
         }
     }},
@@ -68,12 +74,38 @@ inline constexpr DeviceDescriptor attiny24 {
             .tccra_address = 0x4FU,
             .tccrb_address = 0x4EU,
             .tccrc_address = 0x42U,
+            .capture_vector_index = 5U,
+            .compare_a_vector_index = 6U,
+            .compare_b_vector_index = 7U,
+            .overflow_vector_index = 8U,
         }
     }},
 
     .ext_interrupt_count = 1U,
     .ext_interrupts = {{
         {
+        }
+    }},
+
+    .pcint_count = 2U,
+    .pcints = {{
+        {
+            .pcicr_address = 0x5BU,
+            .pcifr_address = 0x5AU,
+            .pcmsk_address = 0x32U,
+            .pcicr_enable_mask = 0x10U,
+            .pcifr_flag_mask = 0x10U,
+            .vector_index = 2U,
+            .port_pin_address = 0x39U,
+        },
+        {
+            .pcicr_address = 0x5BU,
+            .pcifr_address = 0x5AU,
+            .pcmsk_address = 0x40U,
+            .pcicr_enable_mask = 0x20U,
+            .pcifr_flag_mask = 0x20U,
+            .vector_index = 3U,
+            .port_pin_address = 0x36U,
         }
     }},
 
@@ -84,6 +116,7 @@ inline constexpr DeviceDescriptor attiny24 {
             .usisr_address = 0x2EU,
             .usidr_address = 0x2FU,
             .usibr_address = 0x30U,
+            .start_vector_index = 15U,
             .overflow_vector_index = 16U,
         }
     }},

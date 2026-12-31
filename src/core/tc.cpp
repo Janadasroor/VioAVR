@@ -74,8 +74,24 @@ std::span<const AddressRange> Tc::mapped_ranges() const noexcept {
     return {ranges_.data(), count};
 }
 
+void Tc::update_event_subscription() noexcept {
+    if (!evsys_) return;
+    if (registered_event_channel_ != 0xFFU) {
+        evsys_->unregister_user_callback(registered_event_channel_);
+        registered_event_channel_ = 0xFFU;
+    }
+    const u8 evsel = ctrld_ & 0x0FU;
+    if (evsel >= 0x08U) {
+        const u8 ch = static_cast<u8>(evsel - 0x08U);
+        evsys_->register_user_callback(ch, [this](bool level) { on_event(level); });
+        registered_event_channel_ = ch;
+    }
+}
+
 void Tc::set_event_system(EventSystem* evsys) noexcept {
     evsys_ = evsys;
+    registered_event_channel_ = 0xFFU;
+    update_event_subscription();
 }
 
 void Tc::reset() noexcept {
@@ -170,10 +186,12 @@ void Tc::perform_tick() noexcept {
         // Dual-slope: check matches after updating count but before updating outputs
         handle_matches(prev_cnt);
     } else {
-        // Single-slope: increment but don't wrap yet — wrap after matches so CMP==PER is seen
+        // Single-slope: increment, mark TOP before handle_matches so prev_cnt==PER is matched, then wrap
         if (cnt_ < per_) ++cnt_;
+        const bool at_top = (cnt_ >= per_);
+        just_hit_top_ = at_top;
         handle_matches(prev_cnt);
-        if (cnt_ >= per_) { cnt_ = 0; just_hit_top_ = true; intflags_ |= 0x01; }
+        if (at_top) { cnt_ = 0; intflags_ |= 0x01; }
     }
 
     // Single-slope PWM: reset WO states at TOP
@@ -193,10 +211,12 @@ void Tc::perform_tick() noexcept {
 }
 
 void Tc::handle_matches(u16 prev_cnt) noexcept {
+    const bool frq = (get_wg_mode() == 1U);
     auto check_match = [&](u16 cmp, u8 flag, u8 wo_idx, u8 pol_bit) {
         if (cnt_ == cmp || (just_hit_top_ && prev_cnt == cmp)) {
             intflags_ |= flag;
-            if (is_single_slope_pwm()) wo_states_[wo_idx] = !(ctrlc_ & pol_bit);
+            if (frq) wo_states_[wo_idx] = !wo_states_[wo_idx];
+            else if (is_single_slope_pwm()) wo_states_[wo_idx] = !(ctrlc_ & pol_bit);
         }
     };
 
@@ -207,29 +227,28 @@ void Tc::handle_matches(u16 prev_cnt) noexcept {
 }
 
 void Tc::commit_buffers() noexcept {
-    // Called when just_hit_top_ or just_hit_bottom_ is true (set in perform_tick)
-    if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlf_ &= ~0x10; }
-    if (cca_buf_valid_) { cca_ = cca_buf_; cca_buf_valid_ = false; ctrlf_ &= ~0x01; }
-    if (ccb_buf_valid_) { ccb_ = ccb_buf_; ccb_buf_valid_ = false; ctrlf_ &= ~0x02; }
-    if (ccc_buf_valid_) { ccc_ = ccc_buf_; ccc_buf_valid_ = false; ctrlf_ &= ~0x04; }
-    if (ccd_buf_valid_) { ccd_ = ccd_buf_; ccd_buf_valid_ = false; ctrlf_ &= ~0x08; }
+    // XMEGA CTRLF.LUPD (bit 1) locks automatic buffer updates when set
+    if (ctrlf_ & 0x02) return;
+    if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlg_ &= ~0x01; }
+    if (cca_buf_valid_) { cca_ = cca_buf_; cca_buf_valid_ = false; ctrlg_ &= ~0x02; }
+    if (ccb_buf_valid_) { ccb_ = ccb_buf_; ccb_buf_valid_ = false; ctrlg_ &= ~0x04; }
+    if (ccc_buf_valid_) { ccc_ = ccc_buf_; ccc_buf_valid_ = false; ctrlg_ &= ~0x08; }
+    if (ccd_buf_valid_) { ccd_ = ccd_buf_; ccd_buf_valid_ = false; ctrlg_ &= ~0x10; }
 }
 
 void Tc::handle_cmd(u8 cmd) noexcept {
     switch (cmd) {
-        case 1: { // UPDATE
-            if (!(ctrle_ & 0x10)) {
-                if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlf_ &= ~0x10; }
-                if (cca_buf_valid_) { cca_ = cca_buf_; cca_buf_valid_ = false; ctrlf_ &= ~0x01; }
-                if (ccb_buf_valid_) { ccb_ = ccb_buf_; ccb_buf_valid_ = false; ctrlf_ &= ~0x02; }
-                if (ccc_buf_valid_) { ccc_ = ccc_buf_; ccc_buf_valid_ = false; ctrlf_ &= ~0x04; }
-                if (ccd_buf_valid_) { ccd_ = ccd_buf_; ccd_buf_valid_ = false; ctrlf_ &= ~0x08; }
-            }
+        case 1: { // UPDATE: XMEGA forces immediate buffer commit regardless of CTRLF.LUPD
+            if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlg_ &= ~0x01; }
+            if (cca_buf_valid_) { cca_ = cca_buf_; cca_buf_valid_ = false; ctrlg_ &= ~0x02; }
+            if (ccb_buf_valid_) { ccb_ = ccb_buf_; ccb_buf_valid_ = false; ctrlg_ &= ~0x04; }
+            if (ccc_buf_valid_) { ccc_ = ccc_buf_; ccc_buf_valid_ = false; ctrlg_ &= ~0x08; }
+            if (ccd_buf_valid_) { ccd_ = ccd_buf_; ccd_buf_valid_ = false; ctrlg_ &= ~0x10; }
             break;
         }
         case 2: // RESTART
             cnt_ = 0;
-            counting_up_ = true;
+            counting_up_ = (ctrlf_ & 0x01) == 0;
             update_outputs();
             break;
         case 3: // RESET
@@ -311,6 +330,10 @@ bool Tc::get_wo_level(u8 index) const noexcept {
 
     if (ctrlc_ & cmp_ov) return (ctrlc_ & cmp_pol) != 0;
 
+    if (wg_mode == 1U) {
+        return wo_states_[index];
+    }
+
     if (is_single_slope_pwm()) {
         if (!wg_mode_in_ctrld_) {
             // ATxmega single-slope PWM: active high while CNT < CMPx
@@ -329,78 +352,48 @@ bool Tc::get_wo_level(u8 index) const noexcept {
 }
 
 bool Tc::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    // Check if any enabled interrupt is pending
-    u8 ovf_en = intctrla_ & 0x03;
-    u8 err_en = (intctrla_ >> 2) & 0x03;
-    u8 cca_en = intctrlb_ & 0x03;
-    u8 ccb_en = (intctrlb_ >> 2) & 0x03;
-    u8 ccc_en = (intctrlb_ >> 4) & 0x03;
-    u8 ccd_en = (intctrlb_ >> 6) & 0x03;
-
-    if ((intflags_ & 0x01) && ovf_en) {
-        request.vector_index = desc_.ovf_vector_index;
-        request.source_id = 0; return true;
-    }
-    if ((intflags_ & 0x02) && err_en && desc_.err_vector_index) {
-        request.vector_index = desc_.err_vector_index;
-        request.source_id = 0; return true;
-    }
-    if ((intflags_ & 0x10) && cca_en) {
-        request.vector_index = desc_.cca_vector_index;
-        request.source_id = 0; return true;
-    }
-    if ((intflags_ & 0x20) && ccb_en) {
-        request.vector_index = desc_.ccb_vector_index;
-        request.source_id = 0; return true;
-    }
-    if ((intflags_ & 0x40) && ccc_en && desc_.ccc_vector_index) {
-        request.vector_index = desc_.ccc_vector_index;
-        request.source_id = 0; return true;
-    }
-    if ((intflags_ & 0x80) && ccd_en && desc_.ccd_vector_index) {
-        request.vector_index = desc_.ccd_vector_index;
-        request.source_id = 0; return true;
+    // Arbitrate by XMEGA PMIC 2-bit interrupt level (HI=3 > MED=2 > LO=1), then fixed vector order.
+    struct Source { u8 flag; u8 level; u8 vec; };
+    const Source sources[6] = {
+        {0x01U, static_cast<u8>(intctrla_ & 0x03U), desc_.ovf_vector_index},
+        {0x02U, static_cast<u8>((intctrla_ >> 2U) & 0x03U), desc_.err_vector_index},
+        {0x10U, static_cast<u8>(intctrlb_ & 0x03U), desc_.cca_vector_index},
+        {0x20U, static_cast<u8>((intctrlb_ >> 2U) & 0x03U), desc_.ccb_vector_index},
+        {0x40U, static_cast<u8>((intctrlb_ >> 4U) & 0x03U), desc_.ccc_vector_index},
+        {0x80U, static_cast<u8>((intctrlb_ >> 6U) & 0x03U), desc_.ccd_vector_index},
+    };
+    for (u8 lvl = 3U; lvl >= 1U; --lvl) {
+        for (const auto& s : sources) {
+            if (s.vec != 0U && s.level == lvl && (intflags_ & s.flag) != 0U) {
+                request.vector_index = s.vec;
+                request.source_id = 0U;
+                return true;
+            }
+        }
     }
     return false;
 }
 
 bool Tc::consume_interrupt_request(InterruptRequest& request) noexcept {
-    u8 ovf_en = intctrla_ & 0x03;
-    u8 err_en = (intctrla_ >> 2) & 0x03;
-    u8 cca_en = intctrlb_ & 0x03;
-    u8 ccb_en = (intctrlb_ >> 2) & 0x03;
-    u8 ccc_en = (intctrlb_ >> 4) & 0x03;
-    u8 ccd_en = (intctrlb_ >> 6) & 0x03;
-
-    if ((intflags_ & 0x01) && ovf_en) {
-        request.vector_index = desc_.ovf_vector_index;
-        request.source_id = 0;
-        intflags_ &= ~0x01; return true;
-    }
-    if ((intflags_ & 0x02) && err_en && desc_.err_vector_index) {
-        request.vector_index = desc_.err_vector_index;
-        request.source_id = 0;
-        intflags_ &= ~0x02; return true;
-    }
-    if ((intflags_ & 0x10) && cca_en) {
-        request.vector_index = desc_.cca_vector_index;
-        request.source_id = 0;
-        intflags_ &= ~0x10; return true;
-    }
-    if ((intflags_ & 0x20) && ccb_en) {
-        request.vector_index = desc_.ccb_vector_index;
-        request.source_id = 0;
-        intflags_ &= ~0x20; return true;
-    }
-    if ((intflags_ & 0x40) && ccc_en && desc_.ccc_vector_index) {
-        request.vector_index = desc_.ccc_vector_index;
-        request.source_id = 0;
-        intflags_ &= ~0x40; return true;
-    }
-    if ((intflags_ & 0x80) && ccd_en && desc_.ccd_vector_index) {
-        request.vector_index = desc_.ccd_vector_index;
-        request.source_id = 0;
-        intflags_ &= ~0x80; return true;
+    struct Source { u8 flag; u8 level; u8 vec; };
+    const Source sources[6] = {
+        {0x01U, static_cast<u8>(intctrla_ & 0x03U), desc_.ovf_vector_index},
+        {0x02U, static_cast<u8>((intctrla_ >> 2U) & 0x03U), desc_.err_vector_index},
+        {0x10U, static_cast<u8>(intctrlb_ & 0x03U), desc_.cca_vector_index},
+        {0x20U, static_cast<u8>((intctrlb_ >> 2U) & 0x03U), desc_.ccb_vector_index},
+        {0x40U, static_cast<u8>((intctrlb_ >> 4U) & 0x03U), desc_.ccc_vector_index},
+        {0x80U, static_cast<u8>((intctrlb_ >> 6U) & 0x03U), desc_.ccd_vector_index},
+    };
+    for (u8 lvl = 3U; lvl >= 1U; --lvl) {
+        for (const auto& s : sources) {
+            if (s.vec != 0U && s.level == lvl && (intflags_ & s.flag) != 0U) {
+                request.vector_index = s.vec;
+                request.source_id = 0U;
+                intflags_ &= static_cast<u8>(~s.flag);
+                update_interrupt_state();
+                return true;
+            }
+        }
     }
     return false;
 }
@@ -410,7 +403,7 @@ void Tc::on_event(bool level) noexcept {
     last_event_level_ = level;
     if (!level) return;
 
-    u8 evact = ctrld_ & 0x03;
+    u8 evact = (ctrld_ >> 5U) & 0x07U;
 
     switch (evact) {
         case 0:
@@ -446,6 +439,7 @@ void Tc::update_interrupt_state() noexcept {
     if ((intflags_ & 0x20) && ccb_en) pending = true;
     if ((intflags_ & 0x40) && ccc_en) pending = true;
     if ((intflags_ & 0x80) && ccd_en) pending = true;
+    set_interrupt_pending(pending);
     if (pending && bus_) bus_->set_interrupts_dirty();
 }
 
@@ -546,7 +540,8 @@ void Tc::write(u16 address, u8 value) noexcept {
     }
     else if (address == desc_.ctrld_address) {
         u8 old_ctrld = ctrld_;
-        ctrld_ = value & 0x1F;
+        ctrld_ = value;
+        update_event_subscription();
         if (wg_mode_in_ctrld_) {
             u8 new_wg = ctrld_ & 0x07;
             u8 old_wg = old_ctrld & 0x07;
@@ -560,25 +555,37 @@ void Tc::write(u16 address, u8 value) noexcept {
         }
     }
     else if (address == desc_.ctrle_address) {
-        ctrle_ = value & 0x18;
-        handle_cmd(value & 0x07);
+        ctrle_ = value & 0x03; // XMEGA CTRLE: BYTEM[1:0]
     }
-    else if (address == desc_.intctrla_address) intctrla_ = value & 0x0F;
-    else if (address == desc_.intctrlb_address) intctrlb_ = value;
+    else if (address == desc_.intctrla_address) { intctrla_ = value & 0x0F; update_interrupt_state(); }
+    else if (address == desc_.intctrlb_address) { intctrlb_ = value; update_interrupt_state(); }
     else if (address == desc_.ctrlfclr_address) {
-        ctrlf_ &= ~(value & 0x1F);
-        if (value & 0x01) cca_buf_valid_ = false;
-        if (value & 0x02) ccb_buf_valid_ = false;
-        if (value & 0x04) ccc_buf_valid_ = false;
-        if (value & 0x08) ccd_buf_valid_ = false;
-        if (value & 0x10) per_buf_valid_ = false;
+        ctrlf_ &= ~(value & 0x03); // DIR (bit 0), LUPD (bit 1)
+        counting_up_ = (ctrlf_ & 0x01) == 0;
     }
     else if (address == desc_.ctrlfset_address) {
-        ctrlf_ |= (value & 0x1F);
+        ctrlf_ |= (value & 0x03); // DIR (bit 0), LUPD (bit 1)
+        counting_up_ = (ctrlf_ & 0x01) == 0;
+        const u8 cmd = (value >> 2) & 0x03; // CMD[1:0] in bits 3:2
+        if (cmd != 0) handle_cmd(cmd);
     }
-    else if (address == desc_.ctrlgclr_address) ctrlg_ &= ~value;
-    else if (address == desc_.ctrlgset_address) ctrlg_ |= value;
-    else if (address == desc_.intflags_address) intflags_ &= ~value;
+    else if (address == desc_.ctrlgclr_address) {
+        ctrlg_ &= ~(value & 0x1F);
+        if (value & 0x01) per_buf_valid_ = false;
+        if (value & 0x02) cca_buf_valid_ = false;
+        if (value & 0x04) ccb_buf_valid_ = false;
+        if (value & 0x08) ccc_buf_valid_ = false;
+        if (value & 0x10) ccd_buf_valid_ = false;
+    }
+    else if (address == desc_.ctrlgset_address) {
+        ctrlg_ |= (value & 0x1F);
+        if (value & 0x01) per_buf_valid_ = true;
+        if (value & 0x02) cca_buf_valid_ = true;
+        if (value & 0x04) ccb_buf_valid_ = true;
+        if (value & 0x08) ccc_buf_valid_ = true;
+        if (value & 0x10) ccd_buf_valid_ = true;
+    }
+    else if (address == desc_.intflags_address) { intflags_ &= ~value; update_interrupt_state(); }
     else if (address == desc_.temp_address) temp_ = value;
     else if (address == desc_.cnt_address) { temp_ = value; }
     else if (address == desc_.cnt_address + 1) { cnt_ = (static_cast<u16>(value) << 8) | temp_; }
@@ -593,15 +600,15 @@ void Tc::write(u16 address, u8 value) noexcept {
     else if (desc_.ccd_address && address == desc_.ccd_address) { temp_ = value; }
     else if (desc_.ccd_address && address == desc_.ccd_address + 1) { ccd_ = (static_cast<u16>(value) << 8) | temp_; }
     else if (address == desc_.perbuf_address) { temp_ = value; }
-    else if (address == desc_.perbuf_address + 1) { per_buf_ = (static_cast<u16>(value) << 8) | temp_; per_buf_valid_ = true; ctrlf_ |= 0x10; }
+    else if (address == desc_.perbuf_address + 1) { per_buf_ = (static_cast<u16>(value) << 8) | temp_; per_buf_valid_ = true; ctrlg_ |= 0x01; }
     else if (address == desc_.ccabuf_address) { temp_ = value; }
-    else if (address == desc_.ccabuf_address + 1) { cca_buf_ = (static_cast<u16>(value) << 8) | temp_; cca_buf_valid_ = true; ctrlf_ |= 0x01; }
+    else if (address == desc_.ccabuf_address + 1) { cca_buf_ = (static_cast<u16>(value) << 8) | temp_; cca_buf_valid_ = true; ctrlg_ |= 0x02; }
     else if (address == desc_.ccbbuf_address) { temp_ = value; }
-    else if (address == desc_.ccbbuf_address + 1) { ccb_buf_ = (static_cast<u16>(value) << 8) | temp_; ccb_buf_valid_ = true; ctrlf_ |= 0x02; }
+    else if (address == desc_.ccbbuf_address + 1) { ccb_buf_ = (static_cast<u16>(value) << 8) | temp_; ccb_buf_valid_ = true; ctrlg_ |= 0x04; }
     else if (desc_.cccbuf_address && address == desc_.cccbuf_address) { temp_ = value; }
-    else if (desc_.cccbuf_address && address == desc_.cccbuf_address + 1) { ccc_buf_ = (static_cast<u16>(value) << 8) | temp_; ccc_buf_valid_ = true; ctrlf_ |= 0x04; }
+    else if (desc_.cccbuf_address && address == desc_.cccbuf_address + 1) { ccc_buf_ = (static_cast<u16>(value) << 8) | temp_; ccc_buf_valid_ = true; ctrlg_ |= 0x08; }
     else if (desc_.ccdbuf_address && address == desc_.ccdbuf_address) { temp_ = value; }
-    else if (desc_.ccdbuf_address && address == desc_.ccdbuf_address + 1) { ccd_buf_ = (static_cast<u16>(value) << 8) | temp_; ccd_buf_valid_ = true; ctrlf_ |= 0x08; }
+    else if (desc_.ccdbuf_address && address == desc_.ccdbuf_address + 1) { ccd_buf_ = (static_cast<u16>(value) << 8) | temp_; ccd_buf_valid_ = true; ctrlg_ |= 0x10; }
 }
 
 } // namespace vioavr::core
