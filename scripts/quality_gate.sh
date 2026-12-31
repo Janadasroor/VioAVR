@@ -70,7 +70,7 @@ cleanup_sanitizers() {
 
 run_sanitizers() {
     SANITIZER_TMP_DIR="$(mktemp -d -t vioavr-sanitizers-XXXXXX)"
-    trap cleanup_sanitizers EXIT
+    trap cleanup_sanitizers EXIT INT TERM
 
     local asan_dir="${SANITIZER_TMP_DIR}/build-asan"
     local tsan_dir="${SANITIZER_TMP_DIR}/build-tsan"

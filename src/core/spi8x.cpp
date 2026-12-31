@@ -101,6 +101,7 @@ void Spi8x::service_slave_and_ss() noexcept {
 
     // Slave mode: clocked by external SCK while SS is low.
     if (port_mux_->get_spi_ss_level(desc_.index) == PinLevel::high) {
+        port_mux_->drive_spi_miso(desc_.index, PinLevel::high, false);
         slave_bits_ = 0U;
         slave_rx_ = 0U;
         slave_sck_last_ = (ctrlb_ & 0x02U) != 0U;
@@ -112,11 +113,25 @@ void Spi8x::service_slave_and_ss() noexcept {
     const bool cpha = (ctrlb_ & 0x01U) != 0U;
     const bool dord = (ctrla_ & CTRLA_DORD) != 0U;
 
-    if (sck == slave_sck_last_) return;
+    auto drive_slave_miso_bit = [&](u8 bit_idx) noexcept {
+        if (bit_idx >= 8U) return;
+        const u8 wire_pos = dord ? bit_idx : static_cast<u8>(7U - bit_idx);
+        const bool miso_bit = ((shift_register_ >> wire_pos) & 1U) != 0U;
+        port_mux_->drive_spi_miso(desc_.index, miso_bit ? PinLevel::high : PinLevel::low, true);
+    };
+
+    if (sck == slave_sck_last_) {
+        if (!cpha && slave_bits_ == 0U) {
+            drive_slave_miso_bit(0U);
+        }
+        return;
+    }
     slave_sck_last_ = sck;
 
     const bool sample_edge = cpha ? (sck == cpol) : (sck != cpol);
-    if (sample_edge) {
+    if (!sample_edge) {
+        drive_slave_miso_bit(slave_bits_);
+    } else {
         const bool mosi = port_mux_->get_spi_mosi_level(desc_.index) == PinLevel::high;
         if (dord) {
             slave_rx_ = static_cast<u8>((slave_rx_ >> 1U) | (mosi ? 0x80U : 0x00U));
@@ -133,6 +148,11 @@ void Spi8x::service_slave_and_ss() noexcept {
                     intflags_ |= INTFLAGS_BUFOVF;
                 }
                 intflags_ |= INTFLAGS_RXCIF | INTFLAGS_TXCIF;
+                if (tx_buffer_full_) {
+                    shift_register_ = tx_buffer_;
+                    tx_buffer_full_ = false;
+                    intflags_ |= INTFLAGS_DREIF;
+                }
             } else {
                 intflags_ |= INTFLAGS_IF;
             }
@@ -273,10 +293,14 @@ void Spi8x::write(u16 address, u8 value) noexcept {
                 port_mux_->drive_spi_mosi(desc_.index, PinLevel::high, false);
                 port_mux_->drive_spi_sck(desc_.index, PinLevel::high, false);
                 port_mux_->drive_spi_ss(desc_.index, PinLevel::high, false);
+                port_mux_->drive_spi_miso(desc_.index, PinLevel::high, false);
             } else if (!(old_ctrla & CTRLA_ENABLE)) {
                 port_mux_->drive_spi_mosi(desc_.index, PinLevel::high, now_master);
                 port_mux_->drive_spi_sck(desc_.index, (ctrlb_ & 0x02U) ? PinLevel::high : PinLevel::low, now_master);
-                if (now_master) port_mux_->drive_spi_ss(desc_.index, PinLevel::high, true);
+                if (now_master) {
+                    port_mux_->drive_spi_ss(desc_.index, PinLevel::high, true);
+                    port_mux_->drive_spi_miso(desc_.index, PinLevel::high, false);
+                }
             }
         }
     }
@@ -312,12 +336,32 @@ void Spi8x::write(u16 address, u8 value) noexcept {
                 intflags_ &= static_cast<u8>(~INTFLAGS_WRCOL);
                 intflags_read_since_wrcol_ = false;
             }
+            if (!(ctrla_ & CTRLA_MASTER)) {
+                shift_register_ = value;
+                tx_buffer_full_ = false;
+                update_interrupt_state();
+                return;
+            }
             if (transfer_in_progress_ || tx_buffer_full_) {
                 intflags_ |= INTFLAGS_WRCOL;
                 update_interrupt_state();
                 return;
             }
         } else {
+            if (!(ctrla_ & CTRLA_MASTER)) {
+                if (slave_bits_ > 0U) {
+                    if (tx_buffer_full_) return;
+                    tx_buffer_ = value;
+                    tx_buffer_full_ = true;
+                    intflags_ &= static_cast<u8>(~INTFLAGS_DREIF);
+                } else {
+                    shift_register_ = value;
+                    tx_buffer_full_ = false;
+                    intflags_ |= INTFLAGS_DREIF;
+                }
+                update_interrupt_state();
+                return;
+            }
             if (tx_buffer_full_) {
                 return;
             }

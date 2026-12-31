@@ -17,6 +17,18 @@
 #include "vioavr/core/usb8x.hpp"
 #include "vioavr/core/xmem.hpp"
 #include "vioavr/core/avr_cpu.hpp"
+#include "vioavr/core/devices/at90pwm316.hpp"
+#include "vioavr/core/devices/avr16la28.hpp"
+#include "vioavr/core/devices/atmega4809.hpp"
+#include "vioavr/core/pin_mux.hpp"
+#include "vioavr/core/port_mux.hpp"
+#include "vioavr/core/psc.hpp"
+#include "vioavr/core/spi8x.hpp"
+#include "vioavr/core/tc.hpp"
+#include "vioavr/core/tce.hpp"
+#include "vioavr/core/devices/atmega328p.hpp"
+#include "vioavr/core/evsys.hpp"
+#include "vioavr/core/viospice.hpp"
 
 #include <string>
 
@@ -331,4 +343,202 @@ TEST_CASE("Wave D — HC05-01/03/04/05 AT bounds, reset disconnect, AT+INIT, unk
     hc05.reset();
     CHECK_FALSE(hc05.is_paired());
     CHECK_FALSE(peer.is_paired());
+}
+
+TEST_CASE("Whole-Codebase P1 — Fast-path STS triggering software reset keeps PC at 0x0000") {
+    auto machine = Machine::create_for_device("ATmega4809");
+    REQUIRE(machine != nullptr);
+    auto& cpu = machine->cpu();
+    auto& bus = machine->bus();
+
+    // ATmega4809: CCP = 0x0034 (write 0xD8), RSTCTRL.SWRR = 0x0041 (write 0x01)
+    // Program at PC=0x0010:
+    //   STS 0x0034, r16  (0x9300, 0x0034)
+    //   STS 0x0041, r17  (0x9310, 0x0041) -> triggers software reset, PC must land at 0x0000 (not 0x0002)
+    bus.write_program_word(0x0010U, 0x9300U);
+    bus.write_program_word(0x0011U, 0x0034U);
+    bus.write_program_word(0x0012U, 0x9310U);
+    bus.write_program_word(0x0013U, 0x0041U);
+
+    cpu.write_register(16, 0xD8U);
+    cpu.write_register(17, 0x01U);
+    cpu.set_program_counter(0x0010U);
+
+    cpu.step(); // STS CCP, r16
+    CHECK(cpu.program_counter() == 0x0012U);
+    cpu.step(); // STS RSTCTRL.SWRR, r17 -> software reset
+    CHECK(cpu.program_counter() == 0x0000U);
+}
+
+TEST_CASE("Whole-Codebase P1 — TCE dual-slope PWM commits buffered PERBUF at BOTTOM, not TOP") {
+    const auto& desc = devices::avr16la28.timers_tce[0];
+    Tce tce("TCE0", desc);
+    tce.reset();
+
+    // Dual-slope bottom mode (wg_mode = 5 in CTRLB[2:0])
+    tce.write(desc.ctrlb_address, 0x05U);
+    tce.write(desc.period_address, 4U);
+    tce.write(desc.period_address + 1U, 0U);
+    tce.write(desc.ctrla_address, 0x01U); // Enable
+
+    // Stage PERBUF = 8 while counting up
+    tce.write(desc.perbuf_address, 8U);
+    tce.write(desc.perbuf_address + 1U, 0U);
+
+    // Tick 4 cycles to reach TOP (tcnt = 4): PER must NOT update yet
+    tce.tick(4);
+    CHECK(tce.read(desc.period_address) == 4U);
+
+    // Tick 4 more cycles to reach BOTTOM (tcnt = 0): PER must commit to 8
+    tce.tick(4);
+    CHECK(tce.read(desc.period_address) == 8U);
+}
+
+TEST_CASE("Whole-Codebase P1 — XMEGA TC preserves CTRLD EVACT[2:0] and executes restart on event") {
+    EvsysDescriptor ed{};
+    ed.channel_count = 8U;
+    ed.channels_address = 0x0180U;
+    ed.user_count = 8U;
+    ed.users_address = 0x0190U;
+    EventSystem evsys(ed);
+    evsys.reset();
+    evsys.write(0x0180U, 0x01U); // channel 0 generator = 1
+    evsys.write(0x0190U, 0x01U); // user 0 -> channel 0 (1-based)
+
+    TcDescriptor d{};
+    d.ctrla_address = 0x0800U;
+    d.ctrlb_address = 0x0801U;
+    d.ctrlc_address = 0x0802U;
+    d.ctrld_address = 0x0803U;
+    d.ctrle_address = 0x0804U;
+    d.cnt_address = 0x0820U;
+    d.period_address = 0x0826U;
+
+    Tc tc("TCC0", d);
+    tc.reset();
+    tc.set_event_system(&evsys);
+    tc.write(d.period_address, 100U);
+    tc.write(d.period_address + 1U, 0U);
+    tc.write(d.ctrla_address, 0x01U); // prescaler /1
+    // EVACT = 3 (bits 7:5 = 0b011 -> 0x60) | EVSEL = 0x08 (event channel 0)
+    tc.write(d.ctrld_address, 0x68U);
+    CHECK((tc.read(d.ctrld_address) & 0xE0U) == 0x60U);
+
+    tc.tick(10);
+    CHECK(tc.read(d.cnt_address) == 10U);
+
+    // Rising edge event on generator 1 -> channel 0 -> EVACT=3 (restart -> CNT=0)
+    evsys.trigger_event(0x01U, true);
+    CHECK(tc.read(d.cnt_address) == 0U);
+}
+
+TEST_CASE("Whole-Codebase P1 — Spi8x slave DATA preloads without WRCOL and drives MISO via PortMux") {
+    PinMux pin_mux(6);
+    for (u8 i = 0; i < devices::atmega4809.port_count && i < 6; ++i) {
+        pin_mux.register_port(devices::atmega4809.ports[i].pin_address, i);
+        pin_mux.register_port(devices::atmega4809.ports[i].port_address, i);
+    }
+    PortMuxDescriptor pm_desc = devices::atmega4809.portmux;
+    PortMux port_mux(pm_desc);
+    port_mux.set_pin_mux(&pin_mux);
+    for (u8 i = 0; i < devices::atmega4809.port_count && i < 6; ++i) {
+        port_mux.register_port(devices::atmega4809.ports[i].port_address, i);
+    }
+
+    const auto& desc = devices::atmega4809.spis8x[0];
+    Spi8x spi(desc);
+    spi.set_port_mux(&port_mux);
+    spi.reset();
+
+    // Enable SPI in Slave mode (ENABLE=0x01, MASTER=0)
+    spi.write(desc.ctrla_address, 0x01U);
+
+    // Two consecutive DATA writes in slave mode must NOT set WRCOL (0x40)
+    spi.write(desc.data_address, 0xA5U);
+    spi.write(desc.data_address, 0x81U); // MSB=1, bit 6=0
+    CHECK((spi.read(desc.intflags_address) & 0x40U) == 0U);
+
+    // Assert SS low, SCK idle low -> Mode 0 drives MSB (1) on MISO
+    port_mux.drive_spi_ss(0, PinLevel::low, true);
+    port_mux.drive_spi_sck(0, PinLevel::low, true);
+
+    spi.tick(1);
+    CHECK(port_mux.get_spi_miso_level(0) == PinLevel::high);
+
+    // Rising edge samples bit 0; falling edge sets up bit 1 (0x81 bit 6 = 0 -> MISO low)
+    port_mux.drive_spi_sck(0, PinLevel::high, true);
+    spi.tick(1);
+    port_mux.drive_spi_sck(0, PinLevel::low, true);
+    spi.tick(1);
+    CHECK(port_mux.get_spi_miso_level(0) == PinLevel::low);
+}
+
+TEST_CASE("Whole-Codebase P1 — VioSpice snapshot preserves sleeping CpuState and PCINT shared state") {
+    VioSpice sim(devices::atmega328p);
+    // Put CPU into sleeping state and set PCICR (0x68)
+    sim.bus().write_data(0x68U, 0x05U);
+    sim.cpu().set_state(CpuState::sleeping);
+
+    auto snap = sim.save_snapshot();
+    CHECK(snap.state == CpuState::sleeping);
+    CHECK(snap.pcint_pcicr == 0x05U);
+
+    // Mutate state
+    sim.cpu().set_state(CpuState::running);
+    sim.bus().write_data(0x68U, 0x00U);
+    CHECK(sim.cpu().state() == CpuState::running);
+
+    // Restore snapshot -> sleeping state and PCICR restored
+    sim.restore_snapshot(snap);
+    CHECK(sim.cpu().state() == CpuState::sleeping);
+    CHECK(sim.bus().read_data(0x68U) == 0x05U);
+}
+
+TEST_CASE("Whole-Codebase P1 — CanBus disabling active TX MOb cancels in-flight transmission") {
+    const auto& desc = devices::at90can128.cans[0];
+    CanBus can("CAN0", desc);
+    can.reset();
+    can.write(desc.cangcon_address, 0x02U); // ENASTB
+
+    // Select MOb 0 and start TX (CONMOB = 01 -> 0x40)
+    can.write(desc.canpage_address, 0x00U);
+    can.write(desc.cancdmob_address, 0x41U); // TX, DLC=1
+
+    // Immediately disable MOb 0 (CONMOB = 00) before transmission finishes
+    can.write(desc.cancdmob_address, 0x00U);
+
+    // Tick past frame duration: TXOK (0x40) must NOT fire
+    can.tick(500);
+    CHECK((can.read(desc.canstmob_address) & 0x40U) == 0U);
+}
+
+TEST_CASE("Whole-Codebase P1 — PSC clears output_c_/output_d_ on !PRUN and halts immediately on single-shot") {
+    const auto& desc = devices::at90pwm316.pscs[2]; // PSC2 has 4 outputs A/B/C/D
+    Psc psc("PSC2", desc);
+    psc.reset();
+
+    // Period = 10 (OCR2RB), OCR2SA = 0, OCR2RA = 5
+    psc.write(desc.ocrrb_address + 1U, 0U);
+    psc.write(desc.ocrrb_address, 10U);
+    psc.write(desc.ocrsa_address + 1U, 0U);
+    psc.write(desc.ocrsa_address, 0U);
+    psc.write(desc.ocrra_address + 1U, 0U);
+    psc.write(desc.ocrra_address, 5U);
+    // Enable all 4 outputs A/B/C/D
+    psc.write(desc.psoc_address, static_cast<u8>(desc.poena_mask | desc.poenb_mask | desc.poenc_mask | desc.poend_mask));
+    // Start in one-ramp single-shot mode (PRUN | PCCYC)
+    psc.write(desc.pctl_address, static_cast<u8>(desc.prun_mask | desc.pccyc_mask));
+
+    // Tick 2 cycles: output_a and output_c should be active
+    psc.tick(2);
+    CHECK(psc.read_output_a());
+    CHECK(psc.read_output_c());
+
+    // Tick 50 cycles in one call: single-shot must stop at cycle 10, clear PRUN, and clear all 4 outputs
+    psc.tick(50);
+    CHECK((psc.read(desc.pctl_address) & desc.prun_mask) == 0U);
+    CHECK_FALSE(psc.read_output_a());
+    CHECK_FALSE(psc.read_output_b());
+    CHECK_FALSE(psc.read_output_c());
+    CHECK_FALSE(psc.read_output_d());
 }

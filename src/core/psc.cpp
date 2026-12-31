@@ -367,6 +367,8 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
                     
                     if (pctl_ & desc_.pccyc_mask) {
                         pctl_ &= ~desc_.prun_mask;
+                        update_outputs();
+                        break;
                     }
                 }
             }
@@ -466,7 +468,7 @@ void Psc::notify_fault(bool level, u8 channel) noexcept {
 void Psc::update_outputs() noexcept {
 
     if (!(pctl_ & desc_.prun_mask)) {
-        output_a_ = output_b_ = false;
+        output_a_ = output_b_ = output_c_ = output_d_ = false;
     } else {
         bool pulse_a = false;
         bool pulse_b = false;

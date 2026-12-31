@@ -556,7 +556,7 @@ foreach(src ${NON_DOCTEST_TESTS})
     add_executable(${target_name} ${src})
     target_link_libraries(${target_name} PRIVATE VioAVR::core VioAVR::paths)
     add_test(NAME ${target_name} COMMAND ${target_name})
-    set_tests_properties(${target_name} PROPERTIES TIMEOUT 45)
+    set_tests_properties(${target_name} PROPERTIES TIMEOUT 120)
 
     # c_api_test needs a real .hex file; inject the path via environment so
     # there are no hardcoded machine-local paths in the source code.

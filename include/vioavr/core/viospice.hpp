@@ -80,6 +80,8 @@ public:
         double cycle_accumulator {0.0};
         u64 cycles {0};
         CpuState state {CpuState::running};
+        u8 pcint_pcicr {0};
+        u8 pcint_pcifr {0};
     };
     [[nodiscard]] Snapshot save_snapshot() const;
     void restore_snapshot(const Snapshot& snap);

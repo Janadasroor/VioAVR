@@ -259,6 +259,10 @@ void CanBus::write(u16 address, u8 value) noexcept {
             } else {
                 if (current_mob_idx < 8) canen2_ &= ~(1 << current_mob_idx);
                 else canen1_ &= ~(1 << (current_mob_idx - 8));
+                if (static_cast<int>(current_mob_idx) == current_tx_mob_) {
+                    current_tx_mob_ = -1;
+                    tx_wait_cycles_ = 0U;
+                }
             }
 
             if (conmob == 0x01U) { // Transmit

@@ -1853,7 +1853,8 @@ void AvrCpu::step()
             if (program_counter_ + 1U >= flash_size) { state_ = CpuState::halted; return; }
             const u16 addr = bus_->read_program_word(program_counter_ + 1U);
             write_data_bus(addr, regs[src]);
-            program_counter_ += 2U; finish_fast(2U); return;
+            if (!reset_triggered_) { program_counter_ += 2U; }
+            finish_fast(2U); return;
         }
         break;
     case 48: case 49: case 50: case 51: // RJMP

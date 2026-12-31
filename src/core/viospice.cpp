@@ -1464,6 +1464,8 @@ VioSpice::Snapshot VioSpice::save_snapshot() const {
     snap.cycle_accumulator = cycle_accumulator_;
     snap.cycles = cpu_.cycles();
     snap.state = cpu_.state();
+    snap.pcint_pcicr = pcint_shared_state_.pcicr;
+    snap.pcint_pcifr = pcint_shared_state_.pcifr;
 
     return snap;
 }
@@ -1482,17 +1484,15 @@ void VioSpice::restore_snapshot(const Snapshot& snap) {
     for (u8 i = 0; i < kRegisterFileSize; ++i) {
         cpu_.write_register(i, snap.cpu.gpr[i]);
     }
-    if (snap.state == CpuState::halted || snap.state == CpuState::paused) {
-        cpu_.halt();
-    } else if (snap.state == CpuState::running) {
-        cpu_.resume();
-    }
+    cpu_.set_state(snap.state);
 
     // Restore all data space (GPRs + I/O + SRAM).
     std::memcpy(ds.data(), snap.data_space_copy.data(), ds.size());
 
-    // Restore pending pin changes, cycle accumulator, and CPU cycles
+    // Restore pending pin changes, PCINT shared state, cycle accumulator, and CPU cycles
     pending_pin_changes_ = snap.pending_pin_changes;
+    pcint_shared_state_.pcicr = snap.pcint_pcicr;
+    pcint_shared_state_.pcifr = snap.pcint_pcifr;
     cycle_accumulator_ = snap.cycle_accumulator;
     cpu_.set_cycles(snap.cycles);
 

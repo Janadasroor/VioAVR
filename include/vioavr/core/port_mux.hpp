@@ -318,6 +318,18 @@ public:
         }
     }
 
+    void drive_spi_miso(u8 spi_index, PinLevel level, bool enabled = true) noexcept {
+        if (!pin_mux_ || spi_index >= 2) return;
+        auto [port_idx, pin_idx] = get_spi_pin(&SpiRouteGroup::miso, spi_index);
+        if (port_idx >= 6) return;
+        if (enabled) {
+            pin_mux_->claim_pin(port_idx, pin_idx, PinOwner::spi);
+            pin_mux_->update_pin(port_idx, pin_idx, PinOwner::spi, true, level == PinLevel::high, false);
+        } else {
+            pin_mux_->release_pin(port_idx, pin_idx, PinOwner::spi);
+        }
+    }
+
     [[nodiscard]] PinLevel get_spi_miso_level(u8 spi_index) const noexcept {
         if (!pin_mux_ || spi_index >= 2) return PinLevel::high;
         auto [port_idx, pin_idx] = get_spi_pin(&SpiRouteGroup::miso, spi_index);

@@ -403,7 +403,7 @@ void Tc::on_event(bool level) noexcept {
     last_event_level_ = level;
     if (!level) return;
 
-    u8 evact = ctrld_ & 0x03;
+    u8 evact = (ctrld_ >> 5U) & 0x07U;
 
     switch (evact) {
         case 0:
@@ -540,7 +540,7 @@ void Tc::write(u16 address, u8 value) noexcept {
     }
     else if (address == desc_.ctrld_address) {
         u8 old_ctrld = ctrld_;
-        ctrld_ = value & 0x1F;
+        ctrld_ = value;
         update_event_subscription();
         if (wg_mode_in_ctrld_) {
             u8 new_wg = ctrld_ & 0x07;

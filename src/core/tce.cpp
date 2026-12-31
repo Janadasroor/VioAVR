@@ -180,11 +180,11 @@ void Tce::perform_tick() noexcept {
     }
 
     if (update_cond) {
-        bool at_top = (wg_mode != 5) || !counting_up_;
+        const bool at_bottom = (wg_mode != 5) || counting_up_;
         if ((intflags_ & 0x01) && evsys_ && desc_.ovf_generator_id != 0) {
             evsys_->trigger_event(desc_.ovf_generator_id);
         }
-        if ((at_top || wg_mode != 5) && !(ctrle_ & 0x02)) {
+        if (at_bottom && !(ctrle_ & 0x02)) {
             if (per_buf_valid_) { per_ = per_buf_; per_buf_valid_ = false; ctrlf_ &= ~0x01; }
             if (cmp0_buf_valid_) { cmp0_ = cmp0_buf_; cmp0_buf_valid_ = false; ctrlf_ &= ~0x02; }
             if (cmp1_buf_valid_) { cmp1_ = cmp1_buf_; cmp1_buf_valid_ = false; ctrlf_ &= ~0x04; }

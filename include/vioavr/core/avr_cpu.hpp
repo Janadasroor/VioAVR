@@ -75,6 +75,7 @@ public:
     void step();
     void halt() noexcept { state_.store(CpuState::paused, std::memory_order_release); }
     void resume() noexcept;
+    void set_state(CpuState s) noexcept { state_.store(s, std::memory_order_release); }
 
     [[nodiscard]] u64 cycles_per_second() const noexcept;
     [[nodiscard]] u32 get_sleep_wake_latency() const noexcept;
