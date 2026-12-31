@@ -438,8 +438,10 @@ void jit_reti(JitState* state) {
     uint8_t low = jit_read_data(state, state->sp);
     state->pc = static_cast<uint32_t>(low) | (static_cast<uint32_t>(high) << 8);
 
-    // Set I-flag in SREG
-    state->sreg |= 0x80U;
+    // Classic AVR sets I-flag in SREG on RETI; AVR8X/XMEGA leaves SREG.I untouched.
+    if (state->bus == nullptr || state->bus->cpu_int() == nullptr) {
+        state->sreg |= 0x80U;
+    }
 
     // Decrement interrupt depth (don't underflow)
     if (state->interrupt_depth > 0) {

@@ -484,9 +484,10 @@ TEST_CASE("Audit P1: Classic WDT timed WDIF clear, CLKPR scaling, and MCUSR.WDRF
     bus.write_data(WDTCSR, 0x80U); // Clear WDIF + disable WDE/WDIE in timed write
     CHECK((bus.read_data(WDTCSR) & 0x80U) == 0U); // WDIF cleared!
 
-    // 10c. MCUSR.WDRF forces WDE=1 until WDRF is cleared
+    // 10c. MCUSR.WDRF forces WDE=1 on both read and write until WDRF is cleared
     cpu.reset(ResetCause::watchdog);
     CHECK((cpu.cpu_control().mcusr() & MCUSR_WDRF) != 0U);
+    CHECK((bus.read_data(WDTCSR) & 0x08U) != 0U); // WDE reads 1 immediately after WDT reset
     bus.write_data(WDTCSR, 0x18U); // WDCE | WDE
     bus.write_data(WDTCSR, 0x00U); // Attempt to clear WDE while WDRF=1
     CHECK((bus.read_data(WDTCSR) & 0x08U) != 0U); // WDE forced 1!

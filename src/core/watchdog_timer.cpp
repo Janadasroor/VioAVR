@@ -81,7 +81,11 @@ void WatchdogTimer::on_event(u64 cycle) noexcept {
 u8 WatchdogTimer::read(const u16 address) noexcept
 {
     if (address == desc_.wdtcsr_address) {
-        return static_cast<u8>((wdtcsr_ & 0x7FU) | (interrupt_pending_ ? kWdif : 0U));
+        u8 val = static_cast<u8>((wdtcsr_ & 0x7FU) | (interrupt_pending_ ? kWdif : 0U));
+        if ((cpu_.cpu_control().mcusr() & MCUSR_WDRF) != 0U) {
+            val |= desc_.wde_mask;
+        }
+        return val;
     }
     return 0U;
 }

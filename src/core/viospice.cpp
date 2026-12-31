@@ -145,6 +145,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     }
     if (device.slpctrl.ctrla_address != 0U) {
         auto p = std::make_unique<SlpCtrl>(device.slpctrl);
+        cpu_.set_slp_ctrl(p.get());
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
@@ -176,6 +177,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     if (device.clkctrl.ctrla_address != 0U && device.tc_count == 0U) {
         auto p = std::make_unique<ClkCtrl>(device.clkctrl, device.cpu_frequency_hz);
         p->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
+        cpu_.set_clk_ctrl(p.get());
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
@@ -183,6 +185,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     if (device.tc_count > 0U) {
         auto p = std::make_unique<XmegaClkCtrl>(0x40U, 0x41U, 0x42U, 0x43U, 0U, 0U, 0x50U, 0x51U);
         p->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
+        cpu_.set_xmega_clk_ctrl(p.get());
         bus_.attach_peripheral(*p);
         owned_peripherals_.push_back(std::move(p));
     }
