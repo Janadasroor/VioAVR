@@ -91,7 +91,7 @@ inline constexpr DeviceDescriptor attiny15 {
     .wdt_count = 1U,
     .wdts = {{
         {
-            .wdtcsr_address = 0x21U,
+            .wdtcsr_address = 0x41U,
         }
     }},
 
