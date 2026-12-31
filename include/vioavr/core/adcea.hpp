@@ -37,6 +37,7 @@ private:
 
     void start_conversion() noexcept;
     void complete_conversion() noexcept;
+    void update_interrupt_state() noexcept;
 
     AdcEaDescriptor desc_;
     MemoryBus* bus_ {};

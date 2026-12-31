@@ -465,8 +465,7 @@ TEST_CASE("ADC8X — Prescaler affects timing") {
     machine.cpu().reset();
 
     // DIV256 (prescaler=7 -> 256) = very slow
-    bus.write_data(CTRLB, 0x70); // PRESC=DIV256
-    bus.write_data(CTRLC, 0x10); // VREFSEL=VDD
+    bus.write_data(CTRLC, 0x17); // VREFSEL=VDD | PRESC=DIV256
     bus.write_data(CTRLA, 0x01);
     bus.write_data(COMMAND, 0x01);
     machine.run(100);

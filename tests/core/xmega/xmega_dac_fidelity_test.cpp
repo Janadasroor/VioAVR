@@ -76,7 +76,7 @@ TEST_CASE("XMEGA DAC — Conversion triggers analog output") {
     dac.set_analog_signal_bank(&bank);
     dac.reset();
 
-    dac.write(d.ctrla_address, 0x01U);
+    dac.write(d.ctrla_address, 0x05U); // ENABLE | CH0EN
     dac.write(d.ch0data_address, 0x00U);
     dac.write(d.ch0data_address + 1, 0x08U);
 
@@ -99,7 +99,7 @@ TEST_CASE("XMEGA DAC — Conversion requires channel enable") {
     dac.tick(2);
     CHECK(bank.voltage(0) == 0.0);
 
-    dac.write(d.ctrla_address, 0x01U);
+    dac.write(d.ctrla_address, 0x05U); // ENABLE | CH0EN
     dac.write(d.ch0data_address, 0x00U);
     dac.write(d.ch0data_address + 1, 0x08U);
     dac.tick(2);
@@ -114,14 +114,14 @@ TEST_CASE("XMEGA DAC — Voltage calculation different VREF") {
     dac.set_vref(3.3);
     dac.reset();
 
-    dac.write(d.ctrla_address, 0x01U);
+    dac.write(d.ctrla_address, 0x05U); // ENABLE | CH0EN
     dac.write(d.ch0data_address, 0xFFU);
     dac.write(d.ch0data_address + 1, 0x0FU);
     dac.tick(2);
     CHECK(bank.voltage(0) == doctest::Approx(3.3).epsilon(0.001));
 
     dac.set_vref(5.0);
-    dac.write(d.ctrla_address, 0x01U);
+    dac.write(d.ctrla_address, 0x05U); // ENABLE | CH0EN
     dac.write(d.ch0data_address, 0xFFU);
     dac.write(d.ch0data_address + 1, 0x0FU);
     dac.tick(2);
@@ -133,7 +133,7 @@ TEST_CASE("XMEGA DAC — STATUS interrupt flags") {
     XmegaDac dac("XDAC0", d);
     dac.reset();
 
-    dac.write(d.ctrla_address, 0x01U);
+    dac.write(d.ctrla_address, 0x05U); // ENABLE | CH0EN
     dac.write(d.ch0data_address, 0x00U);
     dac.write(d.ch0data_address + 1, 0x08U);
     dac.tick(2);
@@ -142,7 +142,7 @@ TEST_CASE("XMEGA DAC — STATUS interrupt flags") {
     dac.write(d.status_address, 0x01);
     CHECK((dac.read(d.status_address) & 0x01) == 0);
 
-    dac.write(d.ctrla_address, 0x02U);
+    dac.write(d.ctrla_address, 0x09U); // ENABLE | CH1EN
     dac.write(d.ch1data_address, 0x00U);
     dac.write(d.ch1data_address + 1, 0x08U);
     dac.tick(2);
@@ -160,7 +160,7 @@ TEST_CASE("XMEGA DAC — LEFTADJ=1 mode") {
     dac.reset();
 
     dac.write(d.ctrlc_address, 0x01U);
-    dac.write(d.ctrla_address, 0x01U);
+    dac.write(d.ctrla_address, 0x05U); // ENABLE | CH0EN
     dac.write(d.ch0data_address, 0x00U);
     dac.write(d.ch0data_address + 1, 0x80U);
     dac.tick(2);

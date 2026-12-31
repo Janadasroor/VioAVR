@@ -68,6 +68,8 @@ void Adc::reset() noexcept {
     didr0_ = 0x00U;
     didr2_ = 0x00U;
     result_ = 0x00U;
+    latched_result_ = 0x00U;
+    adcl_read_ = false;
     converting_ = false;
     if (bus_) bus_->scheduler().cancel(adc_callback, this);
     pending_ = false;
@@ -96,12 +98,14 @@ void Adc::tick(u64 elapsed_cycles) noexcept {
 
 u8 Adc::read(u16 address) noexcept {
     if (address == desc_.adcl_address) {
-        // H5: Latch high byte on ADCL read
-        adcl_read_ = true;
-        latched_result_ = result_;
+        // H5: Latch high byte on ADCL read only if not already latched
+        if (!adcl_read_) {
+            latched_result_ = result_;
+            adcl_read_ = true;
+        }
         if (admux_ & desc_.adlar_mask)
-            return static_cast<u8>((result_ & 0x03U) << 6U);
-        return static_cast<u8>(result_ & 0xFFU);
+            return static_cast<u8>((latched_result_ & 0x03U) << 6U);
+        return static_cast<u8>(latched_result_ & 0xFFU);
     }
     if (address == desc_.adch_address) {
         // H5: Return latched value if ADCL was read since last ADCH read
@@ -127,6 +131,9 @@ void Adc::write(u16 address, u8 value) noexcept {
     if (address == desc_.adcsra_address) {
         u8 old_val = adcsra_;
         adcsra_ = (adcsra_ & desc_.adif_mask) | (value & ~desc_.adif_mask);
+        if (converting_) {
+            adcsra_ |= desc_.adsc_mask;
+        }
         if (value & desc_.adif_mask) {
             adcsra_ &= ~desc_.adif_mask; // Clear by writing 1
         }
@@ -254,11 +261,11 @@ void Adc::update_interrupt_pending() noexcept {
 }
 
 void Adc::complete_conversion() noexcept {
-    // Decode REFS1:0 (ADMUX[7:6]): 00=AREF, 01=AVCC, 11=internal 1.1V.
+    // Decode REFS1:0 (ADMUX[7:6]): 00=AREF, 01=AVCC, 11=internal reference (default 1.1V, configurable).
     // vref_ holds VCC/AVCC (set from operating voltage); AREF defaults to it.
     const u8 refs = static_cast<u8>((admux_ >> 6U) & 0x03U);
-    const double eff_vref = (refs == 0x03U) ? 1.1 : vref_;
-    if (eff_vref <= 0.0) {
+    const double eff_vref = (refs == 0x03U) ? desc_.internal_ref_voltage : vref_;
+    if (!std::isfinite(eff_vref) || eff_vref <= 0.0) {
         result_ = 0;
         adcsra_ &= ~desc_.adsc_mask;
         adcsra_ |= desc_.adif_mask;
@@ -273,11 +280,18 @@ void Adc::complete_conversion() noexcept {
     u8 raw_mux = static_cast<u8>(admux_ & 0x1FU);
     if (desc_.mux5_mask && (adcsrb_ & desc_.mux5_mask)) raw_mux |= 0x20U;
     double pos_v;
-    if (raw_mux == 0x0EU || raw_mux == 0x1EU) {
-        pos_v = 1.1;  // Bandgap reference, always single-ended
+    const bool is_4bit_special = (raw_mux == 0x0EU || raw_mux == 0x0FU) && !mapping.differential;
+    if (is_4bit_special && raw_mux == 0x0EU) {
+        pos_v = 1.1;  // Bandgap reference (4-bit MUX), always single-ended
         mapping = {0, 0, 1.0f, false};
-    } else if (raw_mux == 0x0FU || raw_mux == 0x1FU) {
-        pos_v = 0.0;  // GND, always single-ended
+    } else if (raw_mux == 0x1EU) {
+        pos_v = 1.1;  // Bandgap reference (5-bit MUX), always single-ended
+        mapping = {0, 0, 1.0f, false};
+    } else if (is_4bit_special && raw_mux == 0x0FU) {
+        pos_v = 0.0;  // GND (4-bit MUX), always single-ended
+        mapping = {0, 0, 1.0f, false};
+    } else if (raw_mux == 0x1FU) {
+        pos_v = 0.0;  // GND (5-bit MUX), always single-ended
         mapping = {0, 0, 1.0f, false};
     } else {
         pos_v = get_voltage(mapping.positive_channel);
@@ -287,13 +301,20 @@ void Adc::complete_conversion() noexcept {
     if (mapping.differential) {
         double neg_v = get_voltage(mapping.negative_channel);
         result_v = ((pos_v - neg_v) * mapping.gain) / eff_vref;
-        
-        // Differential results are 2's complement 10-bit (-512 to 511)
-        i16 result = static_cast<i16>(std::clamp(result_v * 512.0, -512.0, 511.0));
-        result_ = static_cast<u16>(result) & 0x3FFU;
+        if (!std::isfinite(result_v)) {
+            result_ = 0;
+        } else {
+            // Differential results are 2's complement 10-bit (-512 to 511)
+            i16 result = static_cast<i16>(std::clamp(result_v * 512.0, -512.0, 511.0));
+            result_ = static_cast<u16>(result) & 0x3FFU;
+        }
     } else {
         // Single-ended results are unsigned 10-bit (0 to 1023)
-        result_ = static_cast<u16>(std::clamp((result_v / eff_vref) * 1024.0, 0.0, 1023.0));
+        if (!std::isfinite(result_v)) {
+            result_ = 0;
+        } else {
+            result_ = static_cast<u16>(std::clamp((result_v / eff_vref) * 1024.0, 0.0, 1023.0));
+        }
     }
     
     // In free-running mode, ADSC stays set (hardware behavior).
@@ -353,9 +374,11 @@ void Adc::bind_pin_map(const PinMap& pin_map) noexcept {
 
 void Adc::select_auto_trigger_source(AutoTriggerSource source) noexcept {
     auto_trigger_source_ = source;
+    if (desc_.adts_mask == 0U) return;
+    const unsigned shift = std::countr_zero(static_cast<unsigned>(desc_.adts_mask));
     for (u8 i = 0; i < desc_.auto_trigger_map.size(); ++i) {
         if (desc_.auto_trigger_map[i] == source) {
-            adcsrb_ = (adcsrb_ & ~desc_.adts_mask) | (i & desc_.adts_mask);
+            adcsrb_ = static_cast<u8>((adcsrb_ & ~desc_.adts_mask) | ((static_cast<unsigned>(i) << shift) & desc_.adts_mask));
             return;
         }
     }

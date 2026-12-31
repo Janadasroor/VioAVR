@@ -43,16 +43,24 @@ void Opamp::reset() noexcept {
 void Opamp::evaluate() {
     if (!is_enabled()) {
         vout_ = 0.0;
+        if (signal_bank_) {
+            signal_bank_->set_voltage(96 + instance_index_, 0.0);
+        }
         return;
     }
 
     double vpos = 0.0, vneg = 0.0;
+    bool output_feedback = false;
     if (signal_bank_) {
         const u8 muxpos = muxctrl_ & 0x07U;
         const u8 muxneg = (muxctrl_ >> 4U) & 0x07U;
         if (muxctrl_ != 0U) {
             vpos = signal_bank_->voltage(muxpos);
-            vneg = (muxneg == 0x07U) ? vout_ : signal_bank_->voltage(8U + muxneg);
+            if (muxneg == 0x07U) {
+                output_feedback = true;
+            } else {
+                vneg = signal_bank_->voltage(8U + muxneg);
+            }
         } else {
             if (desc_.pos_pin_address != 0) {
                 u8 port_idx = static_cast<u8>((desc_.pos_pin_address > 0x400U) ? ((desc_.pos_pin_address - 0x400U) / 0x20U) : 0U);
@@ -66,7 +74,12 @@ void Opamp::evaluate() {
     }
 
     double gain = opamp_gain_from_resmux(resctrl_);
-    vout_ = gain * (vpos - vneg);
+    if (output_feedback) {
+        // Closed-loop solution of vout = gain * (vpos - vout) => vout = (gain / (1 + gain)) * vpos
+        vout_ = (gain / (1.0 + gain)) * vpos;
+    } else {
+        vout_ = gain * (vpos - vneg);
+    }
     if (vout_ < 0.0) vout_ = 0.0;
     if (vout_ > vdd_) vout_ = vdd_;
 

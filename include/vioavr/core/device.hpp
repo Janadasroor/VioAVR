@@ -86,6 +86,7 @@ struct AdcDescriptor {
     u8 mux5_mask {0x20U};
     std::array<AdcMuxEntry, 64> mux_table {};
     u16 admuxb_address {0U};
+    double internal_ref_voltage {1.1};
 };
 
 struct Adc8xDescriptor {

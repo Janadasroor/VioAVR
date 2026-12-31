@@ -73,7 +73,12 @@ TEST_CASE("XMEGA ADC — Compare") {
     REQUIRE(device != nullptr);
     XmegaAdc adc(device->adcs_xmega[0]);
     const auto& d = device->adcs_xmega[0];
+    AnalogSignalBank bank;
+    adc.set_analog_signal_bank(&bank);
+    bank.set_voltage(0, 2.0);
 
+    // INTMODE = 2 (above CMP): result > CMP sets CH0IF (bit 0)
+    adc.write(d.ch_intctrl_address, (2U << 2) | 0x01U);
     adc.write(d.ctrla_address, 0x01U);
     adc.write(d.prescaler_address, 0x00U);
     adc.write(d.cmp_address, 0x00U);
@@ -81,8 +86,7 @@ TEST_CASE("XMEGA ADC — Compare") {
     adc.write(d.ctrla_address, 0x05U);
     adc.tick(500);
 
-    // CMP = 0, result >= 0 always → CMPIF should fire
-    CHECK((adc.read(d.intflags_address) & 0x10U) != 0);
+    CHECK((adc.read(d.intflags_address) & 0x01U) != 0);
 }
 
 TEST_CASE("XMEGA ADC — Interrupt request") {
@@ -110,18 +114,25 @@ TEST_CASE("XMEGA ADC — CMP and CH0 interrupt independently") {
     REQUIRE(device != nullptr);
     XmegaAdc adc(device->adcs_xmega[0]);
     const auto& d = device->adcs_xmega[0];
+    AnalogSignalBank bank;
+    adc.set_analog_signal_bank(&bank);
+    bank.set_voltage(0, 2.0);
 
-    // Enable only, no free-run
+    // INTMODE = 1 (below CMP): with CMP=0 and result>0, CH0IF must NOT fire
+    adc.write(d.ch_intctrl_address, (1U << 2) | 0x01U);
     adc.write(d.ctrla_address, 0x01U);
     adc.write(d.prescaler_address, 0x00U);
     adc.write(d.cmp_address, 0x00U);
-    adc.write(d.cmp_address + 1, 0x00U); // CMP=0, result always >= 0
+    adc.write(d.cmp_address + 1, 0x00U);
     adc.write(d.ctrla_address, 0x05U); // ENABLE | CH0START (0x04)
     adc.tick(500);
+    CHECK((adc.read(d.intflags_address) & 0x01U) == 0);
 
-    // Both CH0IF and CMPIF should be set
+    // INTMODE = 2 (above CMP): with CMP=0 and result>0, CH0IF fires
+    adc.write(d.ch_intctrl_address, (2U << 2) | 0x01U);
+    adc.write(d.ctrla_address, 0x05U);
+    adc.tick(500);
     CHECK((adc.read(d.intflags_address) & 0x01U) != 0);
-    CHECK((adc.read(d.intflags_address) & 0x10U) != 0);
 }
 
 TEST_CASE("XMEGA ATDF Audit — Representative Headers (A1U, B1, E5)") {

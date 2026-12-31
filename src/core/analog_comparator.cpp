@@ -82,6 +82,7 @@ u8 AnalogComparator::read(u16 address) noexcept {
 
 void AnalogComparator::write(u16 address, u8 value) noexcept {
     if (address == desc_.acsr_address) {
+        const bool was_disabled = is_disabled();
         const u8 writable_mask = ~(desc_.aco_mask | desc_.acif_mask);
         acsr_ = (acsr_ & ~writable_mask) | (value & writable_mask);
         
@@ -90,15 +91,24 @@ void AnalogComparator::write(u16 address, u8 value) noexcept {
             acsr_ &= ~desc_.acif_mask;
         }
         
+        if (!was_disabled && is_disabled()) {
+            if (bus_) bus_->scheduler().cancel(ac_callback, this);
+            pending_ = false;
+        }
         evaluate_output();
     } else if (address == desc_.accon_address) {
         const u8 old = accon_;
+        const bool was_disabled = is_disabled();
         accon_ = value;
         
         // If transitioning from disabled to enabled, reset state to avoid stale high from sequential pin updates
-        if (desc_.acd_mask && !(old & desc_.acd_mask) && (accon_ & desc_.acd_mask)) {
+        if (desc_.acen_mask && !(old & desc_.acen_mask) && (accon_ & desc_.acen_mask)) {
             raw_output_ = false;
             output_high_ = false;
+        }
+        if (!was_disabled && is_disabled()) {
+            if (bus_) bus_->scheduler().cancel(ac_callback, this);
+            pending_ = false;
         }
         
         evaluate_output();
@@ -127,7 +137,8 @@ void AnalogComparator::evaluate_output() noexcept {
         return;
     }
 
-    const double diff = positive_input_ - negative_input_;
+    const double pos_v = (desc_.acbg_mask && (acsr_ & desc_.acbg_mask)) ? 1.1 : positive_input_;
+    const double diff = pos_v - negative_input_;
     
     // Dynamic Hysteresis based on ACHYST (in absolute Volts)
     double h = hysteresis_;
@@ -167,6 +178,23 @@ void AnalogComparator::evaluate_output() noexcept {
                     for (auto* psc : psc_fault_listeners_) {
                         psc->notify_fault(output_high_);
                     }
+                    if (input_capture_timer_ && (acsr_ & desc_.acic_mask)) {
+                        input_capture_timer_->notify_input_capture(output_high_);
+                    }
+                    if (auto_trigger_adc_) {
+                        auto_trigger_adc_->notify_auto_trigger(Adc::AutoTriggerSource::analog_comparator);
+                    }
+                    const u8 mode = interrupt_mode();
+                    bool trigger = false;
+                    switch (mode) {
+                        case 0: trigger = true; break;
+                        case 2: trigger = !output_high_; break;
+                        case 3: trigger = output_high_; break;
+                        default: break;
+                    }
+                    if (trigger) {
+                        raise_interrupt_flag();
+                    }
                 }
             }
         } else {
@@ -188,7 +216,7 @@ bool AnalogComparator::is_disabled() const noexcept {
 void AnalogComparator::raise_interrupt_flag() noexcept {
     acsr_ |= desc_.acif_mask;
 
-    bool ie = (acsr_ & desc_.acie_mask) || (accon_ & desc_.acie_mask);
+    const bool ie = (desc_.accon_address != 0) ? ((accon_ & desc_.acie_mask) != 0) : ((acsr_ & desc_.acie_mask) != 0);
     if (ie) {
         if (bus_) bus_->notify_interrupt_state_change(this, true);
     }

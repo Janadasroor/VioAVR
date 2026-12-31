@@ -74,7 +74,8 @@ void XmegaAdc::reset() noexcept {
 }
 
 bool XmegaAdc::is_12bit() const noexcept {
-    return (ctrla_ & 0x18U) == 0x00U || (ctrla_ & 0x18U) == 0x10U;
+    const u8 res = (ctrlb_ >> 1U) & 0x03U;
+    return res == 0x00U || res == 0x03U;
 }
 
 u32 XmegaAdc::conversion_cycles() const noexcept {
@@ -111,16 +112,45 @@ void XmegaAdc::complete_conversion() noexcept {
 
     if (signal_bank_) {
         vin = signal_bank_->voltage(muxpos);
+        if ((ch0_ctrl_ & 0x03U) == 0x02U || (ch0_ctrl_ & 0x03U) == 0x03U) {
+            const u8 muxneg = static_cast<u8>(muxctrl_ & 0x07U);
+            vin -= signal_bank_->voltage(muxneg);
+        }
     }
 
-    u32 max_val = is_12bit() ? 4095U : 255U;
-    u32 raw = static_cast<u32>(std::clamp(vin / vref * static_cast<double>(max_val), 0.0, static_cast<double>(max_val)));
+    const u8 res_mode = (ctrlb_ >> 1U) & 0x03U;
+    const bool is_signed = (ctrlb_ & 0x10U) != 0U;
+    const bool left_adj = (res_mode == 0x03U);
 
-    ch0res_ = static_cast<u16>(raw & max_val);
+    if (is_signed) {
+        const i32 min_val = is_12bit() ? -2048 : -128;
+        const i32 max_val = is_12bit() ? 2047 : 127;
+        i32 sval = static_cast<i32>(std::clamp(vin / vref * static_cast<double>(max_val),
+                                               static_cast<double>(min_val),
+                                               static_cast<double>(max_val)));
+        ch0res_ = left_adj ? static_cast<u16>(static_cast<i16>(sval) << 4)
+                           : static_cast<u16>(static_cast<i16>(sval));
+    } else {
+        const u32 max_val = is_12bit() ? 4095U : 255U;
+        const u32 raw = static_cast<u32>(std::clamp(vin / vref * static_cast<double>(max_val),
+                                                    0.0,
+                                                    static_cast<double>(max_val)));
+        ch0res_ = left_adj ? static_cast<u16>((raw & max_val) << 4)
+                           : static_cast<u16>(raw & max_val);
+    }
 
-    intflags_ |= 0x01U;
-    if (ch0res_ >= cmp_) {
-        intflags_ |= 0x10U;
+    // CH0.INTCTRL INTMODE[1:0] at bits [3:2]: 0=COMPLETE, 1=BELOW CMP, 2=ABOVE CMP, 3=reserved
+    const u8 intmode = (ch_intctrl_ >> 2U) & 0x03U;
+    bool set_if = false;
+    if (intmode == 0x00U) {
+        set_if = true;
+    } else if (intmode == 0x01U) {
+        set_if = is_signed ? (static_cast<i16>(ch0res_) < static_cast<i16>(cmp_)) : (ch0res_ < cmp_);
+    } else if (intmode == 0x02U) {
+        set_if = is_signed ? (static_cast<i16>(ch0res_) > static_cast<i16>(cmp_)) : (ch0res_ > cmp_);
+    }
+    if (set_if) {
+        intflags_ |= 0x01U;
     }
 
     if (is_free_running()) {
@@ -174,7 +204,9 @@ u8 XmegaAdc::read(u16 address) noexcept {
         return static_cast<u8>(ch0res_);
     }
     if (desc_.ch0res_address && address == desc_.ch0res_address + 1) {
-        return static_cast<u8>((ch0res_latch_valid_ ? ch0res_latch_ : ch0res_) >> 8);
+        const u16 val = ch0res_latch_valid_ ? ch0res_latch_ : ch0res_;
+        ch0res_latch_valid_ = false;
+        return static_cast<u8>(val >> 8);
     }
 
     if (address == desc_.cmp_address) return static_cast<u8>(cmp_);
@@ -231,19 +263,12 @@ bool XmegaAdc::pending_interrupt_request(InterruptRequest& request) const noexce
         request.vector_index = desc_.vector_index;
         return true;
     }
-    if ((intflags_ & 0x10U) && ch0_int_enabled()) { // CMPIF gated by CH0.INTCTRL.INTLVL
-        request.vector_index = desc_.vector_index;
-        return true;
-    }
     return false;
 }
 
 bool XmegaAdc::consume_interrupt_request(InterruptRequest& request) noexcept {
     if (pending_interrupt_request(request)) {
-        u8 consumed = 0;
-        if ((intflags_ & 0x01U) && ch0_int_enabled()) consumed |= 0x01U;
-        if ((intflags_ & 0x10U) && ch0_int_enabled()) consumed |= 0x10U;
-        intflags_ &= ~consumed;
+        intflags_ &= ~0x01U;
         update_interrupt_state();
         return true;
     }
@@ -251,7 +276,7 @@ bool XmegaAdc::consume_interrupt_request(InterruptRequest& request) noexcept {
 }
 
 void XmegaAdc::update_interrupt_state() noexcept {
-    const bool pending = ch0_int_enabled() && (((intflags_ & 0x01U) != 0U) || ((intflags_ & 0x10U) != 0U));
+    const bool pending = ch0_int_enabled() && ((intflags_ & 0x01U) != 0U);
     set_interrupt_pending(pending);
 }
 

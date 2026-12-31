@@ -23,6 +23,8 @@ Psc::Psc(std::string_view name, const PscDescriptor& desc, PinMux* pin_mux)
         desc.pcnt_address, static_cast<u16>(desc.pcnt_address + 1)
     };
     
+    fault_a_.level = true;
+    fault_b_.level = true;
     fault_a_.blanking_duration = desc_.blanking_duration;
     fault_b_.blanking_duration = desc_.blanking_duration;
 
@@ -62,6 +64,9 @@ void Psc::reset() noexcept {
     pfrc0a_ = 0;
     pfrc0b_ = 0;
     temp_high_ = 0;
+    read_temp_high_ = 0;
+    ramp_number_ = 0;
+    cycle_accumulator_ = 0;
     down_counting_ = false;
     fault_active_ = false;
     last_fault_level_ = false;
@@ -69,6 +74,10 @@ void Psc::reset() noexcept {
     fault_pending_restart_ = false;
     fault_a_.level = true;
     fault_b_.level = true;
+    fault_a_.filtered_level = false;
+    fault_b_.filtered_level = false;
+    fault_a_.filter_samples = 0;
+    fault_b_.filter_samples = 0;
     fault_a_.blanking_counter = 0;
     fault_b_.blanking_counter = 0;
     last_pulse_a_ = false;
@@ -137,8 +146,6 @@ void Psc::write(u16 address, u8 value) noexcept {
             counter_ = 0;
             down_counting_ = false;
             fault_active_ = false;
-            fault_a_.level = true;
-            fault_b_.level = true;
             if ((pconf_ & 0x20U) == 0U) {
                 ocrsa_ = ocrsa_buf_;
                 ocrra_ = ocrra_buf_;
@@ -274,54 +281,65 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
             fault_b_.filtered_level = raw_triggered_b;
         }
 
-        // 3. Handle PRFM (Retrigger and Fault Mode)
+        // 3. Handle PRFM (Retrigger and Fault Mode) for both channels A and B
         u8 prfm_a = (pfrc0a_ & 0x0F);
+        u8 prfm_b = (pfrc0b_ & 0x0F);
         bool fault_occured = false;
-        
-        if (fault_a_.filtered_level) {
-            switch (prfm_a) {
+
+        auto eval_prfm = [&](u8 prfm, bool filtered, bool last_level) {
+            if (!filtered) return;
+            switch (prfm) {
                 case 0x01: // Retrigger on Edge
-                    if (!last_fault_level_) { counter_ = 0; down_counting_ = false; }
+                    if (!last_level) { counter_ = 0; down_counting_ = false; }
                     break;
                 case 0x02: // Retrigger on Level
                     counter_ = 0; down_counting_ = false;
                     break;
                 case 0x04: // Cycle-by-Cycle
-                case 0x05: // Reserved (no action)
-                    break;
                 case 0x06: // Fault on Level (Auto Restart)
                 case 0x07: // Fault on Level (No Auto Restart)
                     fault_occured = true;
                     break;
+                case 0x05: // Reserved (no action)
                 default: break;
             }
-        }
+        };
+
+        eval_prfm(prfm_a, fault_a_.filtered_level, last_fault_level_);
+        eval_prfm(prfm_b, fault_b_.filtered_level, last_fault_level_b_);
 
         if (fault_occured && !fault_active_) {
             fault_active_ = true;
             pifr_ |= desc_.capt_flag_mask; // Fault interrupt
             if (bus_) bus_->request_analysis_freeze();
         } else if (!fault_occured && fault_active_) {
-            if (prfm_a == 0x06) { // Auto-restart mode
+            if (prfm_a == 0x06 || prfm_b == 0x06) { // Auto-restart mode
                 fault_active_ = false;
             }
         }
-        
+
         last_fault_level_ = fault_a_.filtered_level;
+        last_fault_level_b_ = fault_b_.filtered_level;
 
         // 4. Counter Logic
         if (fault_active_) {
-            u8 prfm = (pfrc0a_ & 0x0F);
-            if (prfm == 0x07) continue; // In mode 7, counter stops
+            if (prfm_a == 0x07 || prfm_b == 0x07) continue; // In mode 7, counter stops
         }
+
+        auto handle_end_of_cycle = [&]() {
+            pifr_ |= desc_.ec_flag_mask;
+            latch_buffered_ocr();
+            notify_adc();
+            if (prfm_a == 0x04 || prfm_b == 0x04) {
+                fault_active_ = false;
+            }
+        };
 
         if (down_counting_) {
             if (counter_ > 0) counter_--;
             else {
                 down_counting_ = false;
-                pifr_ |= desc_.ec_flag_mask;
-                latch_buffered_ocr();
-                notify_adc();
+                handle_end_of_cycle();
             }
         } else {
             counter_++;
@@ -339,21 +357,13 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
                     pifr_ = (pifr_ & ~0x06) | (ramp_number_ << 1);
                     if (ramp_number_ == 0) {
                         counter_ = 0;
-                        pifr_ |= desc_.ec_flag_mask;
-                        latch_buffered_ocr();
-                        notify_adc();
+                        handle_end_of_cycle();
                     }
                 } else if (is_two_ramp || is_centered) {
                     down_counting_ = true;
                 } else {
                     counter_ = 0;
-                    pifr_ |= desc_.ec_flag_mask;
-                    latch_buffered_ocr();
-                    notify_adc();
-                    
-                    if ((pfrc0a_ & 0x0F) == 0x04) {
-                        fault_active_ = false;
-                    }
+                    handle_end_of_cycle();
                     
                     if (pctl_ & desc_.pccyc_mask) {
                         pctl_ &= ~desc_.prun_mask;
@@ -424,6 +434,29 @@ void Psc::notify_fault(bool level, u8 channel) noexcept {
         if (!(pfrc0b_ & 0x10)) {
             bool trigger_level_b = (pfrc0b_ & 0x20);
             fault_b_.filtered_level = (fault_b_.level == trigger_level_b);
+
+            u8 prfm_b = (pfrc0b_ & 0x0F);
+            if (fault_b_.filtered_level) {
+                if (prfm_b == 0x04 || prfm_b == 0x06 || prfm_b == 0x07) {
+                    if (!fault_active_) {
+                        fault_active_ = true;
+                        pifr_ |= desc_.capt_flag_mask;
+                        if (bus_) bus_->request_analysis_freeze();
+                    }
+                } else if (prfm_b == 0x01) {
+                    if (!last_fault_level_b_) {
+                        counter_ = 0;
+                        down_counting_ = false;
+                    }
+                } else if (prfm_b == 0x02) {
+                    counter_ = 0;
+                    down_counting_ = false;
+                }
+            } else {
+                if (fault_active_ && prfm_b == 0x06) {
+                    fault_active_ = false;
+                }
+            }
             last_fault_level_b_ = fault_b_.filtered_level;
             update_outputs();
         }
@@ -494,12 +527,12 @@ void Psc::update_outputs() noexcept {
         bool paoc_b = (pctl_ & desc_.paocb_mask);
 
         if (fault_active_) {
-            output_a_ = paoc_a ? (pulse_a ^ pop) : ((psoc_ & 0x02) != 0);
-            output_b_ = paoc_b ? (pulse_b ^ pop) : ((psoc_ & 0x08) != 0);
+            output_a_ = paoc_a ? (pulse_a ^ pop) : pop;
+            output_b_ = paoc_b ? (pulse_b ^ pop) : pop;
             
             if (desc_.psc_index == 2) {
-                output_c_ = paoc_a ? (pulse_a ^ pop) : ((psoc_ & 0x02) != 0);
-                output_d_ = paoc_b ? (pulse_b ^ pop) : ((psoc_ & 0x08) != 0);
+                output_c_ = paoc_a ? (pulse_a ^ pop) : pop;
+                output_d_ = paoc_b ? (pulse_b ^ pop) : pop;
             }
         } else {
             bool en_a = (psoc_ & desc_.poena_mask);
@@ -607,9 +640,14 @@ bool Psc::pending_interrupt_request(InterruptRequest& req) const noexcept {
 }
 
 bool Psc::consume_interrupt_request(InterruptRequest& req) noexcept {
-    if (pending_interrupt_request(req)) {
-        if (req.vector_index == desc_.ec_vector_index) pifr_ &= ~desc_.ec_flag_mask;
-        else pifr_ &= ~desc_.capt_flag_mask;
+    if ((pifr_ & desc_.ec_flag_mask) && (pim_ & desc_.ec_flag_mask)) {
+        req.vector_index = desc_.ec_vector_index;
+        pifr_ &= ~desc_.ec_flag_mask;
+        return true;
+    }
+    if ((pifr_ & desc_.capt_flag_mask) && (pim_ & desc_.capt_flag_mask)) {
+        req.vector_index = desc_.capt_vector_index;
+        pifr_ &= ~desc_.capt_flag_mask;
         return true;
     }
     return false;

@@ -7,8 +7,20 @@ namespace vioavr::core {
 Zcd::Zcd(const ZcdDescriptor& desc, u8 instance_index) noexcept
     : desc_(desc), instance_index_(instance_index) {
     if (desc_.ctrla_address != 0) {
-        u16 end = static_cast<u16>(desc_.ctrla_address + 3);
-        ranges_[0] = {desc_.ctrla_address, end};
+        u16 min_addr = desc_.ctrla_address;
+        u16 max_addr = desc_.ctrla_address;
+        if (desc_.intctrl_address != 0) {
+            if (desc_.intctrl_address < min_addr) min_addr = desc_.intctrl_address;
+            if (desc_.intctrl_address > max_addr) max_addr = desc_.intctrl_address;
+        }
+        if (desc_.status_address != 0) {
+            if (desc_.status_address < min_addr) min_addr = desc_.status_address;
+            if (desc_.status_address > max_addr) max_addr = desc_.status_address;
+        }
+        if (max_addr < static_cast<u16>(desc_.ctrla_address + 3)) {
+            max_addr = static_cast<u16>(desc_.ctrla_address + 3);
+        }
+        ranges_[0] = {min_addr, max_addr};
     }
 }
 
@@ -25,15 +37,20 @@ void Zcd::reset() noexcept {
 }
 
 void Zcd::set_state(bool high) noexcept {
-    bool old = (ctrla_ & 0x80) != 0;
-    if (high == old) return;
-    if (high) ctrla_ |= 0x80;
-    else ctrla_ &= ~0x80;
-    if (!(ctrla_ & 0x01)) return;
-    u8 edge = intctrl_ & 0x03;
-    bool fire = (edge == 0x00) || (edge == 0x01 && !high && old) || (edge == 0x02 && high && !old) || (edge == 0x03);
+    const bool inverted = (ctrla_ & 0x08U) != 0U;
+    const bool state_bit = inverted ? !high : high;
+    const bool old = (status_ & 0x10U) != 0U;
+    if (state_bit == old) return;
+    if (state_bit) status_ |= 0x10U;
+    else status_ &= ~0x10U;
+    if (!(ctrla_ & 0x01U)) return;
+    u8 edge = intctrl_ & 0x03U;
+    // INTMODE: 0=NONE, 1=RISING, 2=FALLING, 3=BOTH
+    bool fire = (edge == 0x01U && state_bit && !old) ||
+                (edge == 0x02U && !state_bit && old) ||
+                (edge == 0x03U);
     if (fire) {
-        status_ |= 0x01;
+        status_ |= 0x01U;
         int_pending_ = true;
     }
 }
@@ -41,12 +58,14 @@ void Zcd::set_state(bool high) noexcept {
 void Zcd::sample_analog() {
     if (!signal_bank_) return;
     double vin = signal_bank_->voltage(input_channel_);
-    double vth = (ctrla_ & 0x04) ? 1.5 : vdd_ * 0.5;
+    double vth = (ctrla_ & 0x04U) ? 1.5 : vdd_ * 0.5;
     bool high = vin >= vth;
     if (!sampled_) {
         sampled_ = true;
-        if (high) ctrla_ |= 0x80;
-        else ctrla_ &= ~0x80;
+        const bool inverted = (ctrla_ & 0x08U) != 0U;
+        const bool state_bit = inverted ? !high : high;
+        if (state_bit) status_ |= 0x10U;
+        else status_ &= ~0x10U;
         return;
     }
     set_state(high);
@@ -64,31 +83,35 @@ bool Zcd::on_external_pin_change(u16 pin_address, u8 bit_index, PinLevel level) 
 }
 
 u8 Zcd::read(u16 address) noexcept {
-    u16 offset = address - desc_.ctrla_address;
-    switch (offset) {
-        case 0: return ctrla_;
-        case 1: return intctrl_;
-        case 2: return status_;
-        default: return 0;
-    }
+    if (address == desc_.ctrla_address) return ctrla_;
+    if (desc_.intctrl_address != 0 && address == desc_.intctrl_address) return intctrl_;
+    if (desc_.status_address != 0 && address == desc_.status_address) return status_;
+    if (desc_.intctrl_address == 0 && address == desc_.ctrla_address + 1U) return intctrl_;
+    if (desc_.status_address == 0 && address == desc_.ctrla_address + 2U) return status_;
+    return 0;
 }
 
 void Zcd::write(u16 address, u8 value) noexcept {
-    u16 offset = address - desc_.ctrla_address;
-    switch (offset) {
-        case 0:
-            ctrla_ = (ctrla_ & 0x80) | (value & 0x7F);
-            break;
-        case 1: intctrl_ = value & 0x03; break;
-        case 2:
-            status_ &= ~(value & 0x01);
-            int_pending_ = (intctrl_ != 0) && (status_ & 0x01);
-            break;
+    if (address == desc_.ctrla_address) {
+        ctrla_ = value & 0x7FU;
+        return;
+    }
+    if ((desc_.intctrl_address != 0 && address == desc_.intctrl_address) ||
+        (desc_.intctrl_address == 0 && address == desc_.ctrla_address + 1U)) {
+        intctrl_ = value & 0x03U;
+        int_pending_ = (intctrl_ != 0U) && ((status_ & 0x01U) != 0U);
+        return;
+    }
+    if ((desc_.status_address != 0 && address == desc_.status_address) ||
+        (desc_.status_address == 0 && address == desc_.ctrla_address + 2U)) {
+        status_ &= static_cast<u8>(~(value & 0x01U));
+        int_pending_ = (intctrl_ != 0U) && ((status_ & 0x01U) != 0U);
+        return;
     }
 }
 
 bool Zcd::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    if (int_pending_ && desc_.vector_index != 0xFF) {
+    if (int_pending_ && (status_ & 0x01U) && (intctrl_ & 0x03U) != 0U && desc_.vector_index != 0xFF) {
         request.vector_index = desc_.vector_index;
         return true;
     }
@@ -96,10 +119,9 @@ bool Zcd::pending_interrupt_request(InterruptRequest& request) const noexcept {
 }
 
 bool Zcd::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (int_pending_ && desc_.vector_index != 0xFF) {
+    if (int_pending_ && (status_ & 0x01U) && (intctrl_ & 0x03U) != 0U && desc_.vector_index != 0xFF) {
         request.vector_index = desc_.vector_index;
         int_pending_ = false;
-        status_ &= ~0x01;
         return true;
     }
     return false;

@@ -33,7 +33,7 @@ private:
     enum class AdcPhase { idle, converting };
 
     [[nodiscard]] bool is_enabled() const noexcept { return ctrla_ & 0x01U; }
-    [[nodiscard]] bool is_free_running() const noexcept { return ctrla_ & 0x02U; }
+    [[nodiscard]] bool is_free_running() const noexcept { return (ctrlb_ & 0x08U) != 0U; }
     [[nodiscard]] bool ch0_int_enabled() const noexcept { return (ch_intctrl_ & 0x03U) != 0U; }
     [[nodiscard]] u16 ch0_ctrl_address() const noexcept { return desc_.muxctrl_address ? static_cast<u16>(desc_.muxctrl_address - 1U) : 0U; }
     [[nodiscard]] bool is_12bit() const noexcept;

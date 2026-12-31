@@ -69,9 +69,9 @@ void At90Amplifier::evaluate() noexcept {
     // Differential amplification
     voltage_out_ = (v_pos - v_neg) * gain;
     
-    // Clamp to [0, 1] assuming normalized range relative to Vcc
+    // Clamp to [0.0, vref_]
     if (voltage_out_ < 0.0) voltage_out_ = 0.0;
-    if (voltage_out_ > 1.0) voltage_out_ = 1.0;
+    if (voltage_out_ > vref_) voltage_out_ = vref_;
 }
 
 void At90Amplifier::update_pin_ownership() noexcept {

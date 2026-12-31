@@ -69,9 +69,8 @@ private:
     u16 ch0data_{};
     u16 ch1data_{};
 
-    u16 cycles_remaining_{};
-    u8 converting_channel_{};
-    bool converting_{};
+    std::array<u16, 2> cycles_remaining_{};
+    std::array<bool, 2> converting_{};
 };
 
 } // namespace vioavr::core

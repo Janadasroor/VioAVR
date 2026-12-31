@@ -44,10 +44,10 @@ TEST_CASE("ZCD: Analog crossing sets interrupt") {
     zcd.write(0x0101, 0x03);
     bank.set_voltage(0, 5.0);
     zcd.tick(1);
-    CHECK(zcd.read(0x0102) == 0);
+    CHECK((zcd.read(0x0102) & 0x01U) == 0U);
     bank.set_voltage(0, 0.0);
     zcd.tick(1);
-    CHECK(zcd.read(0x0102) == 0x01);
+    CHECK((zcd.read(0x0102) & 0x01U) == 0x01U);
     InterruptRequest req;
     CHECK(zcd.pending_interrupt_request(req));
     CHECK(req.vector_index == 42);
@@ -65,14 +65,14 @@ TEST_CASE("ZCD: Both edge triggers on any change") {
     zcd.write(0x0101, 0x03);
     bank.set_voltage(0, 5.0);
     zcd.tick(1);
-    CHECK(zcd.read(0x0102) == 0);
+    CHECK((zcd.read(0x0102) & 0x01U) == 0U);
     bank.set_voltage(0, 0.0);
     zcd.tick(1);
-    CHECK(zcd.read(0x0102) == 0x01);
+    CHECK((zcd.read(0x0102) & 0x01U) == 0x01U);
     zcd.write(0x0102, 0x01);
     bank.set_voltage(0, 5.0);
     zcd.tick(1);
-    CHECK(zcd.read(0x0102) == 0x01);
+    CHECK((zcd.read(0x0102) & 0x01U) == 0x01U);
 }
 
 TEST_CASE("ZCD: Status write-one-to-clear") {
@@ -85,12 +85,12 @@ TEST_CASE("ZCD: Status write-one-to-clear") {
     zcd.write(0x0101, 0x03);
     bank.set_voltage(0, 5.0);
     zcd.tick(1);
-    CHECK(zcd.read(0x0102) == 0);
+    CHECK((zcd.read(0x0102) & 0x01U) == 0U);
     bank.set_voltage(0, 0.0);
     zcd.tick(1);
-    CHECK(zcd.read(0x0102) == 0x01);
+    CHECK((zcd.read(0x0102) & 0x01U) == 0x01U);
     zcd.write(0x0102, 0x01);
-    CHECK(zcd.read(0x0102) == 0);
+    CHECK((zcd.read(0x0102) & 0x01U) == 0U);
 }
 
 
