@@ -23,7 +23,7 @@ TEST_CASE("SPI Fidelity: Transfer Timing and Modes")
     // Attach SPI peripheral
     auto spi_ptr = std::make_unique<Spi>("SPI0", device_desc->spis[0], &mux);
     Spi* spi = spi_ptr.get();
-    bus.attach_peripheral(*spi_ptr.release());
+    bus.attach_peripheral(*spi_ptr);
     
     REQUIRE(spi != nullptr);
     

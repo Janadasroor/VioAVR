@@ -1685,7 +1685,7 @@ TEST_CASE("Regression: EEPROM mapped write is async, no long stall")
     desc.mapped_data = {0x1400U, 0x100U};
     auto eeprom_ptr = std::make_unique<Eeprom>("EEPROM", desc);
     Eeprom* eeprom = eeprom_ptr.get();
-    bus.attach_peripheral(*eeprom_ptr.release());
+    bus.attach_peripheral(*eeprom_ptr);
     eeprom->reset();
 
     bus.write_data(0x1400U, 0x5AU);
@@ -1705,10 +1705,10 @@ TEST_CASE("Regression: SPI pin shaping follows CPOL/CPHA/DORD")
     PinMux mux(atmega328p.port_count);
     bus.set_pin_mux(&mux);
     auto gpio_ptr = std::make_unique<GpioPort>(atmega328p.ports[0], mux); // PORTB
-    bus.attach_peripheral(*gpio_ptr.release());
+    bus.attach_peripheral(*gpio_ptr);
     auto spi_ptr = std::make_unique<Spi>("SPI0", atmega328p.spis[0], &mux);
     Spi* spi = spi_ptr.get();
-    bus.attach_peripheral(*spi_ptr.release());
+    bus.attach_peripheral(*spi_ptr);
 
     // MISO test driver: PB4 output, held high.
     bus.write_data(0x24U, 0x10U); // DDRB bit4 out
@@ -2115,7 +2115,7 @@ TEST_CASE("Regression: TWI slave stretches SCL until TWINT clears")
     PinMux mux(atmega328p.port_count);
     bus.set_pin_mux(&mux);
     auto gpio_ptr = std::make_unique<GpioPort>(atmega328p.ports[1], mux); // PORTC
-    bus.attach_peripheral(*gpio_ptr.release());
+    bus.attach_peripheral(*gpio_ptr);
 
     Twi master {"TWIM", atmega328p.twis[0], &mux};
     bus.attach_peripheral(master);

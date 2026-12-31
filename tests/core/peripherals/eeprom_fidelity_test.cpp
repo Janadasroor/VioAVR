@@ -13,7 +13,7 @@ TEST_CASE("EEPROM: Fidelity Timing and Interrupts") {
     // Instantiate and attach EEPROM
     auto eeprom_ptr = std::make_unique<Eeprom>("EEPROM0", devices::atmega32u4.eeproms[0]);
     Eeprom* eeprom = eeprom_ptr.get();
-    bus.attach_peripheral(*eeprom_ptr.release());
+    bus.attach_peripheral(*eeprom_ptr);
     
     REQUIRE(eeprom != nullptr);
     

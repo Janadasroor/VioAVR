@@ -39,22 +39,22 @@ TEST_CASE("Pin Mux Fidelity: Peripheral vs GPIO Contention")
     // Attach GPIO
     auto gpio_ptr = std::make_unique<GpioPort>(device_desc->ports[1], mux); // Port B
     GpioPort* gpio = gpio_ptr.get();
-    bus.attach_peripheral(*gpio_ptr.release());
+    bus.attach_peripheral(*gpio_ptr);
     
     // Attach UART (uses PD0/PD1)
     auto uart_ptr = std::make_unique<Uart>("UART0", device_desc->uarts[0], mux);
     Uart* uart = uart_ptr.get();
-    bus.attach_peripheral(*uart_ptr.release());
+    bus.attach_peripheral(*uart_ptr);
     
     // Attach SPI (uses PB2-PB5)
     auto spi_ptr = std::make_unique<Spi>("SPI0", device_desc->spis[0], &mux);
     Spi* spi = spi_ptr.get();
-    bus.attach_peripheral(*spi_ptr.release());
+    bus.attach_peripheral(*spi_ptr);
     
     // Attach Timer1 (uses PB1/OC1A, PB2/OC1B)
     auto timer1_ptr = std::make_unique<Timer16>("TIMER1", device_desc->timers16[0], bus.pin_mux());
     Timer16* timer1 = timer1_ptr.get();
-    bus.attach_peripheral(*timer1_ptr.release());
+    bus.attach_peripheral(*timer1_ptr);
     
     SUBCASE("UART Pin Configuration - Default GPIO Mode") {
         // By default, UART pins (PD0/PD1) should be in GPIO mode
