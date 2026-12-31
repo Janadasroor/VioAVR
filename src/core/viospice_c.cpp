@@ -567,6 +567,13 @@ VioAvrError vioavr_restore_state(VioSpiceHandle handle, const VioAvrSnapshot* sn
         return VIOAVR_ERR_INVALID_PARAM;
     }
 
+    if (hdr.state != static_cast<uint8_t>(CpuState::halted) &&
+        hdr.state != static_cast<uint8_t>(CpuState::running) &&
+        hdr.state != static_cast<uint8_t>(CpuState::paused) &&
+        hdr.state != static_cast<uint8_t>(CpuState::sleeping)) {
+        return VIOAVR_ERR_INVALID_PARAM;
+    }
+
     VioSpice::Snapshot snap;
     snap.cpu = hdr.cpu;
     snap.cycle_accumulator = hdr.cycle_accumulator;

@@ -85,7 +85,9 @@ void AdcEa::reset() noexcept {
     muxpos_ = 0;
     muxneg_ = 0;
     result_ = 0;
+    result_latch_ = 0;
     sample_ = 0;
+    sample_latch_ = 0;
     temp0_ = 0;
     temp1_ = 0;
     temp2_ = 0;
@@ -291,19 +293,21 @@ u8 AdcEa::read(u16 address) noexcept {
     if (address == desc_.muxpos_address) return muxpos_;
     if (address == desc_.muxneg_address) return muxneg_;
     if (address == desc_.result_address) {
+        result_latch_ = result_;
         intflags_ &= ~0x01;
         update_interrupt_state();
-        return result_ & 0xFF;
+        return result_latch_ & 0xFF;
     }
-    if (address == desc_.result_address + 1) return (result_ >> 8) & 0xFF;
-    if (address == desc_.result_address + 2) return (result_ >> 16) & 0xFF;
-    if (address == desc_.result_address + 3) return (result_ >> 24) & 0xFF;
+    if (address == desc_.result_address + 1) return (result_latch_ >> 8) & 0xFF;
+    if (address == desc_.result_address + 2) return (result_latch_ >> 16) & 0xFF;
+    if (address == desc_.result_address + 3) return (result_latch_ >> 24) & 0xFF;
     if (address == desc_.sample_address) {
+        sample_latch_ = sample_;
         intflags_ &= ~0x02;
         update_interrupt_state();
-        return sample_ & 0xFF;
+        return sample_latch_ & 0xFF;
     }
-    if (address == desc_.sample_address + 1) return (sample_ >> 8) & 0xFF;
+    if (address == desc_.sample_address + 1) return (sample_latch_ >> 8) & 0xFF;
     if (address == desc_.temp0_address) return temp0_;
     if (address == desc_.temp1_address) return temp1_;
     if (address == desc_.temp2_address) return temp2_;

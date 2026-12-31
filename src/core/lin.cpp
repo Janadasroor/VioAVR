@@ -120,12 +120,14 @@ void LinUART::write(u16 address, u8 value) noexcept {
                 linsir_ |= desc_.linsir_lbusy_mask;
                 fifo_.clear();
                 fifo_idx_ = 0;
+                checksum_ = 0U;
                 expected_data_len_ = get_frame_length();
             } else if (lcmd == 0x02) {
                 state_ = State::SyncBreak;
                 linsir_ |= desc_.linsir_lbusy_mask;
                 fifo_.clear();
                 fifo_idx_ = 0;
+                checksum_ = 0U;
                 expected_data_len_ = get_frame_length();
             }
             break;

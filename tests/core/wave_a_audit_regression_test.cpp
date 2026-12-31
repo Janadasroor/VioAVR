@@ -53,11 +53,13 @@ TEST_CASE("WaveA SPICE-02: non-finite voltage and invalid operating voltage guar
     spice.set_external_voltage(0, std::numeric_limits<double>::quiet_NaN());
     spice.set_external_voltage(0, std::numeric_limits<double>::infinity());
     spice.set_external_voltage(0, 5.0);
-    CHECK(true);
+    CHECK(spice.analog_signal_bank().voltage(0) == doctest::Approx(5.0));
 }
 
 TEST_CASE("WaveA SPICE-03/04: reset clears pending changes, snapshot validation, partial drain") {
     VioSpice spice(devices::atmega328p);
+    std::vector<u16> nops(64, 0x0000U);
+    spice.bus().load_flash(nops);
     spice.reset();
 
     // Generate multiple pin changes
@@ -69,17 +71,22 @@ TEST_CASE("WaveA SPICE-03/04: reset clears pending changes, snapshot validation,
     auto rest = spice.consume_pin_changes(100);
     CHECK(!rest.empty());
 
-    // Snapshot preserves cycle_accumulator and rejects wrong data_space_copy size
+    // Snapshot preserves cycle_accumulator and cycles, and rejects wrong data_space_copy size
     auto snap = spice.save_snapshot();
     snap.cycle_accumulator = 0.75;
+    snap.cycles = 4242U;
     spice.restore_snapshot(snap);
     auto snap2 = spice.save_snapshot();
     CHECK(snap2.cycle_accumulator == doctest::Approx(0.75));
+    CHECK(snap2.cycles == 4242U);
+    CHECK(spice.cpu().cycles() == 4242U);
 
     snap.data_space_copy.resize(snap.data_space_copy.size() - 1);
     snap.cycle_accumulator = 0.125;
+    snap.cycles = 9999U;
     spice.restore_snapshot(snap);
     CHECK(spice.save_snapshot().cycle_accumulator == doctest::Approx(0.75));
+    CHECK(spice.cpu().cycles() == 4242U);
 }
 
 TEST_CASE("WaveA SPICE-04/06: C API null/zero guards and state save/restore validation") {
@@ -112,7 +119,8 @@ TEST_CASE("WaveA MACH-04/05: Machine reset and clean destruction") {
     auto m = Machine::create_for_device("ATmega4809");
     REQUIRE(m != nullptr);
     m->reset();
-    CHECK(true);
+    CHECK(m->cpu().program_counter() == 0U);
+    CHECK(m->cpu().cycles() == 0U);
 }
 
 TEST_CASE("WaveA SHM-06: DefaultSyncEngine destructor unblocks waiting thread") {
@@ -157,6 +165,14 @@ TEST_CASE("WaveA GPIO-01/04/05: INTFLAGS mapped, INVEN+ISC, DDR pending") {
     CHECK(port.consume_pin_change(ch));
     CHECK(ch.bit_index == 1U);
     CHECK(ch.level);
+
+    // DDR 0->1 with PORT=0 on a high external pin queues a falling pin-change event
+    port.set_input_levels(0x04U); // PA2 high externally, PORT2=0, DDR2=0
+    while (port.consume_pin_change(ch)) {}
+    port.write(d.ddr_address, 0x06U); // set DDR2=1
+    CHECK(port.consume_pin_change(ch));
+    CHECK(ch.bit_index == 2U);
+    CHECK_FALSE(ch.level);
 }
 
 TEST_CASE("WaveA PMUX-01/03/04: PortMux reset & PinMux wired-AND") {
@@ -178,7 +194,7 @@ TEST_CASE("WaveA PMUX-01/03/04: PortMux reset & PinMux wired-AND") {
     mux.set_pin_mux(&pm);
     mux.drive_tca0_wo(0, true, true);
     mux.reset();
-    CHECK(true);
+    CHECK(mux.read(devices::atmega4809.portmux.tcaroutea_address) == 0U);
 }
 
 TEST_CASE("WaveA EINT-01/02/03/06: low-level INT0 does not latch EIFR and clears on reset") {

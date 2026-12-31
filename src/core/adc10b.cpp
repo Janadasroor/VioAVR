@@ -133,7 +133,8 @@ void Adc10b::complete_conversion() noexcept {
     if (resolution == 8) {
         result_ = static_cast<u16>(((raw >> 2) & 0xFFU) * sample_count);
     } else {
-        result_ = static_cast<u16>((raw & 0x3FFU) * sample_count);
+        const u32 acc = static_cast<u32>(raw & 0x3FFU) * sample_count;
+        result_ = static_cast<u16>(acc > 0xFFFFU ? 0xFFFFU : acc);
     }
 
     sample_ = raw & 0x3FF;

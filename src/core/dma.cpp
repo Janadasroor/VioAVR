@@ -96,9 +96,7 @@ u8 Dma::compute_status() const noexcept {
 void Dma::tick(u64 elapsed_cycles) noexcept {
     if (!is_enabled() || !bus_ || desc_.channel_count == 0U) return;
 
-    // PRIMODE in DMA.CTRLA bits [1:0] (or bits [3:2] on some variants; check bit 1:0 == 0x00 vs 0x03).
-    // Note: bit 0 is ENABLE in this model, so check bit 1 (0x02) or bits 3:2 for round-robin.
-    const bool round_robin = ((ctrla_ & 0x0CU) == 0x0CU) || ((ctrla_ & 0x02U) != 0U);
+    const bool round_robin = ((ctrla_ & 0x0CU) == 0x0CU);
     const u8 count = desc_.channel_count;
     const u8 start_idx = round_robin ? static_cast<u8>((last_channel_ + 1U) % count) : 0U;
 
@@ -387,8 +385,6 @@ bool Dma::consume_interrupt_request(InterruptRequest& request) noexcept {
         const u8 pending = static_cast<u8>(channels_[i].intflags & channels_[i].intctrl & 0x03U);
         if (pending != 0U) {
             request.vector_index = desc_.vector_index;
-            channels_[i].intflags &= static_cast<u8>(~pending);
-            sync_global_intflags();
             return true;
         }
     }

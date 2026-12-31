@@ -39,6 +39,11 @@ void GdbStub::stop() {
     }
     socket_t cfd = client_fd_.exchange(kInvalidSocket);
     if (cfd != kInvalidSocket) {
+#ifndef _WIN32
+        shutdown(cfd, SHUT_RDWR);
+#else
+        shutdown(cfd, SD_BOTH);
+#endif
         socket_close(cfd);
     }
     if (listen_thread_.joinable()) {
@@ -156,12 +161,33 @@ bool GdbStub::receive_packet(std::string& out_packet, bool& out_checksum_error) 
             socket_t cur = client_fd_.load();
             if (cur == kInvalidSocket) return false;
 #ifdef _WIN32
+            fd_set read_fds;
+            FD_ZERO(&read_fds);
+            FD_SET(cur, &read_fds);
+            struct timeval tv;
+            tv.tv_sec = 0;
+            tv.tv_usec = 100000;
+            const int ready = select(0, &read_fds, nullptr, nullptr, &tv);
+            if (ready == 0) continue;
+            if (ready < 0) {
+                if (socket_error() == WSAEINTR) continue;
+                return false;
+            }
             const int n = recv(cur, &c, 1, 0);
             if (n == 1) return true;
             if (n == 0) return false;
             if (socket_error() == WSAEINTR) continue;
             return false;
 #else
+            struct pollfd pfd {};
+            pfd.fd = cur;
+            pfd.events = POLLIN;
+            const int ready = poll(&pfd, 1, 100);
+            if (ready == 0) continue;
+            if (ready < 0) {
+                if (errno == EINTR) continue;
+                return false;
+            }
             const ssize_t n = read(cur, &c, 1);
             if (n == 1) return true;
             if (n == 0) return false;
@@ -452,34 +478,43 @@ void GdbStub::handle_memory_write(const std::string& cmd) {
     }
 
     const auto& dev = bus_.device();
-    bool unsupported = false;
+    std::vector<uint8_t> bytes;
+    bytes.reserve(static_cast<size_t>(len));
+    for (uint32_t i = 0; i < len; ++i) {
+        const size_t offset = static_cast<size_t>(i) * 2U;
+        const std::string byte_hex = hex_data.substr(offset, 2);
+        uint8_t val = 0;
+        try {
+            val = static_cast<uint8_t>(std::stoul(byte_hex, nullptr, 16));
+        } catch (...) {
+            send_packet("E01");
+            return;
+        }
+        const uint64_t curr_addr = static_cast<uint64_t>(addr) + static_cast<uint64_t>(i);
+        const bool in_data = (curr_addr >= 0x800000ULL && curr_addr < 0x810000ULL);
+        const bool in_eeprom = (curr_addr >= 0x810000ULL && dev.mapped_eeprom.size > 0 &&
+                                (curr_addr - 0x810000ULL) < dev.mapped_eeprom.size);
+        if (!in_data && !in_eeprom) {
+            send_packet("E01");
+            return;
+        }
+        bytes.push_back(val);
+    }
+
     {
         std::lock_guard<std::mutex> lock(cpu_mutex_);
         for (uint32_t i = 0; i < len; ++i) {
-            const size_t offset = static_cast<size_t>(i) * 2U;
-            std::string byte_hex = hex_data.substr(offset, 2);
-            uint8_t val = 0;
-            try {
-                val = static_cast<uint8_t>(std::stoul(byte_hex, nullptr, 16));
-            } catch (...) {
-                send_packet("E01");
-                return;
-            }
-            uint32_t curr_addr = addr + i;
-
-            if (curr_addr >= 0x800000 && curr_addr < 0x810000) {
-                bus_.write_data(static_cast<uint16_t>(curr_addr - 0x800000), val);
-            } else if (curr_addr >= 0x810000 && dev.mapped_eeprom.size > 0 &&
-                       (curr_addr - 0x810000) < dev.mapped_eeprom.size) {
-                const u16 eep_addr = static_cast<u16>(dev.mapped_eeprom.data_start + (curr_addr - 0x810000));
-                bus_.write_data(eep_addr, val);
+            const uint32_t curr_addr = addr + i;
+            if (curr_addr >= 0x800000U && curr_addr < 0x810000U) {
+                bus_.write_data(static_cast<uint16_t>(curr_addr - 0x800000U), bytes[static_cast<size_t>(i)]);
             } else {
-                unsupported = true;
+                const u16 eep_addr = static_cast<u16>(dev.mapped_eeprom.data_start + (curr_addr - 0x810000U));
+                bus_.write_data(eep_addr, bytes[static_cast<size_t>(i)]);
             }
         }
     }
 
-    send_packet(unsupported ? "E01" : "OK");
+    send_packet("OK");
 }
 
 void GdbStub::handle_continue() {

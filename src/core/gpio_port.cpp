@@ -189,9 +189,10 @@ void GpioPort::write(const u16 address, const u8 value) noexcept
         update_pin_latched();
     };
     auto apply_ddr = [&](u8 new_ddr) {
-        const u8 changed = static_cast<u8>(ddr_ ^ new_ddr);
+        const u8 old_eff = static_cast<u8>((ddr_ & port_) | (~ddr_ & external_levels_));
         ddr_ = new_ddr;
-        const u8 output_changed = static_cast<u8>(changed & port_);
+        const u8 new_eff = static_cast<u8>((ddr_ & port_) | (~ddr_ & external_levels_));
+        const u8 output_changed = static_cast<u8>(old_eff ^ new_eff);
         if (output_changed != 0U) {
             pending_changes_mask_ |= output_changed;
             if (bus_ != nullptr) {

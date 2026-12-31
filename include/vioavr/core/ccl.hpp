@@ -84,7 +84,7 @@ private:
 
     std::array<AddressRange, 12> ranges_ {};
     
-    void update_logic() noexcept;
+    void update_logic(bool clock_filters = false) noexcept;
     void update_routing() noexcept;
     void update_interrupt_state() noexcept;
     bool compute_lut(u8 index) const noexcept;

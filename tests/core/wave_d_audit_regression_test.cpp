@@ -36,10 +36,10 @@ TEST_CASE("Wave D — DMA-01/02/06/07/08 TRFCNT=0 maps to 65536, global INTFLAGS
 
     Dma dma(d);
     dma.reset();
-    dma.write(0x100U, 0x80U); // ENABLE
+    dma.write(0x100U, 0x01U); // ENABLE
     dma.write(0x116U, 0x00U); // TRFCNT = 0 -> 65536
     dma.write(0x117U, 0x00U);
-    dma.write(0x110U, 0x80U); // CH0 ENABLE (0 -> 1)
+    dma.write(0x110U, 0x01U); // CH0 ENABLE (0 -> 1)
     dma.tick(4);              // DMA-08: must not crash when bus_ == nullptr
     CHECK((dma.read(0x116U)) == 0x00U);
     CHECK((dma.read(0x117U)) == 0x00U);
@@ -152,6 +152,10 @@ TEST_CASE("Wave D — RTC-01/02 sticky W1C INTFLAGS and sync-busy status") {
     rtc.reset();
     rtc.write(d.per_address, 2U);
     rtc.write(static_cast<u16>(d.per_address + 1U), 0U);
+    CHECK((rtc.read(d.status_address) & 0x04U) == 0x04U); // PERBUSY = bit 2
+    rtc.write(d.cnt_address, 0U);
+    rtc.write(static_cast<u16>(d.cnt_address + 1U), 0U);
+    CHECK((rtc.read(d.status_address) & 0x02U) == 0x02U); // CNTBUSY = bit 1
     rtc.write(d.intctrl_address, 0x01U);
     rtc.write(d.ctrla_address, 0x01U);
     rtc.tick(3);
@@ -265,6 +269,8 @@ TEST_CASE("Wave D — CAN-01..06 bit positions, AERR, 11-bit ID, SWRES self-clea
     msg.data = {0xDE, 0xAD};
     can.inject_message(msg);
     CHECK((can.read(d.canstmob_address) & 0x20U) == 0x20U);
+    can.inject_message(msg); // MOb already full -> must NOT set CANGIT.OVRTIM (0x20)
+    CHECK((can.read(d.cangit_address) & 0x20U) == 0x00U);
 
     // CAN-06: TEC saturates at 255
     for (int i = 0; i < 40; ++i) can.simulate_bus_error();

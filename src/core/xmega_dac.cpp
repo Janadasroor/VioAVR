@@ -109,6 +109,14 @@ u8 XmegaDac::read(u16 address) noexcept {
 void XmegaDac::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
         ctrla_ = value;
+        if ((ctrla_ & 0x01U) == 0U || (ctrla_ & 0x04U) == 0U) {
+            converting_[0] = false;
+            cycles_remaining_[0] = 0;
+        }
+        if ((ctrla_ & 0x01U) == 0U || (ctrla_ & 0x08U) == 0U) {
+            converting_[1] = false;
+            cycles_remaining_[1] = 0;
+        }
     }
     else if (address == desc_.ctrlb_address) {
         ctrlb_ = value;

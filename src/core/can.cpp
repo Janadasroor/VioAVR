@@ -430,10 +430,8 @@ void CanBus::receive_message(const CanMessage& msg) noexcept {
         }
 
         if (match) {
-            // Check if MOb already has unread message — overrun
+            // Check if MOb already has unread message — drop without setting timer overrun (OVRTIM)
             if ((mob.canstmob & 0x20U) != 0) {
-                cangit_ |= 0x20U; // OVRTIM bit (bit 5)
-                evaluate_interrupts();
                 continue;
             }
             // MOb Match found!

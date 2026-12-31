@@ -151,14 +151,14 @@ TEST_CASE("AVR8X CRC - Consecutive Scans") {
 
     bus.write_data(CTRLA, 0x01);
     bus.tick_peripherals(device->flash_words + 1);
-    CHECK((bus.read_data(STATUS) & 0x01) == 0);
+    CHECK((bus.read_data(STATUS) & 0x03) == 0);
     u16 cs1 = bus.read_data(CHECKSUML) | (bus.read_data(CHECKSUMH) << 8);
 
     flash[0] = 0xDEAD;
     bus.load_flash(flash);
     bus.write_data(CTRLA, 0x01);
     bus.tick_peripherals(device->flash_words + 1);
-    CHECK((bus.read_data(STATUS) & 0x01) == 0);
+    CHECK((bus.read_data(STATUS) & 0x03) == 0);
     u16 cs2 = bus.read_data(CHECKSUML) | (bus.read_data(CHECKSUMH) << 8);
 
     CHECK(cs1 != cs2);
@@ -177,7 +177,7 @@ TEST_CASE("AVR8X CRC - Status OK Cleared On New Scan") {
 
     bus.write_data(CTRLA, 0x01);
     bus.tick_peripherals(device->flash_words + 1);
-    CHECK((bus.read_data(STATUS) & 0x01) == 0);
+    CHECK((bus.read_data(STATUS) & 0x03) == 0);
 
     bus.write_data(CTRLA, 0x01);
     CHECK((bus.read_data(STATUS) & 0x02) == 0);

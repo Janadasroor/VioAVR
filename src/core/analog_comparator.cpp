@@ -308,7 +308,9 @@ void AnalogComparator::update_pin_ownership() noexcept {
 
 bool AnalogComparator::pending_interrupt_request(InterruptRequest& request) const noexcept {
     if (acsr_ & desc_.acif_mask) {
-        bool ie = (acsr_ & desc_.acie_mask) || (accon_ & desc_.acie_mask);
+        const bool ie = desc_.accon_address != 0
+            ? ((accon_ & desc_.acie_mask) != 0U)
+            : ((acsr_ & desc_.acie_mask) != 0U);
         if (ie) {
             request.vector_index = desc_.vector_index;
             request.source_id = source_id_;
@@ -319,7 +321,9 @@ bool AnalogComparator::pending_interrupt_request(InterruptRequest& request) cons
 }
 
 bool AnalogComparator::consume_interrupt_request(InterruptRequest& request) noexcept {
-    bool ie = (acsr_ & desc_.acie_mask) || (accon_ & desc_.acie_mask);
+    const bool ie = desc_.accon_address != 0
+        ? ((accon_ & desc_.acie_mask) != 0U)
+        : ((acsr_ & desc_.acie_mask) != 0U);
     if ((acsr_ & desc_.acif_mask) && ie) {
         request.vector_index = desc_.vector_index;
         request.source_id = source_id_;

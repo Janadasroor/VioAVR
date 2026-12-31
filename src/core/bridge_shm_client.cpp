@@ -25,7 +25,7 @@ bool BridgeShmClient::connect() {
     if (shm_fd_ < 0) return false;
 
     struct stat st {};
-    if (fstat(shm_fd_, &st) != 0 || static_cast<size_t>(st.st_size) < sizeof(VioBridgeShm)) {
+    if (fstat(shm_fd_, &st) != 0 || st.st_size < 0 || static_cast<size_t>(st.st_size) < sizeof(VioBridgeShm)) {
         close(shm_fd_);
         shm_fd_ = -1;
         return false;

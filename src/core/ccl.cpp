@@ -173,8 +173,6 @@ u8 Ccl::read(u16 address) noexcept {
 }
 
 void Ccl::write(u16 address, u8 value) noexcept {
-    const bool ccl_enabled = (ctrla_ & 0x01U) != 0U;
-    (void)ccl_enabled;
     if (address == desc_.ctrla_address) {
         ctrla_ = value;
     } else {
@@ -244,8 +242,8 @@ void Ccl::write(u16 address, u8 value) noexcept {
 }
 
 void Ccl::tick(u64) noexcept {
-    // Logic updates on writes or events, but we might want to refresh periodically if inputs are from timers
-    update_logic();
+    // Clock filter and edge-detector stages only on tick()
+    update_logic(true);
 }
 
 bool Ccl::compute_lut(u8 index) const noexcept {
@@ -303,7 +301,7 @@ bool Ccl::compute_lut(u8 index) const noexcept {
     return (luts_[index].truth >> pattern) & 0x01;
 }
 
-void Ccl::update_logic() noexcept {
+void Ccl::update_logic(bool clock_filters) noexcept {
     if (!(ctrla_ & 0x01)) return; // Peripheral disabled
 
     // Iterative update for feedback/links using raw_outputs_
@@ -336,24 +334,30 @@ void Ccl::update_logic() noexcept {
         u8 val = next_outputs[i];
         if (filtsel == 0x01U) {
             // SYNCH: 2-stage synchronizer
-            filter_history_[i] = static_cast<u8>(((filter_history_[i] << 1) | val) & 0x03U);
-            if (filter_history_[i] == 0x03U) filtered_outputs_[i] = 1U;
-            else if (filter_history_[i] == 0x00U) filtered_outputs_[i] = 0U;
+            if (clock_filters) {
+                filter_history_[i] = static_cast<u8>(((filter_history_[i] << 1) | val) & 0x03U);
+                if (filter_history_[i] == 0x03U) filtered_outputs_[i] = 1U;
+                else if (filter_history_[i] == 0x00U) filtered_outputs_[i] = 0U;
+            }
             val = filtered_outputs_[i];
         } else if (filtsel == 0x02U) {
             // FILTER: 4-stage majority/glitch filter
-            filter_history_[i] = static_cast<u8>(((filter_history_[i] << 1) | val) & 0x0FU);
-            if (filter_history_[i] == 0x0FU) filtered_outputs_[i] = 1U;
-            else if (filter_history_[i] == 0x00U) filtered_outputs_[i] = 0U;
+            if (clock_filters) {
+                filter_history_[i] = static_cast<u8>(((filter_history_[i] << 1) | val) & 0x0FU);
+                if (filter_history_[i] == 0x0FU) filtered_outputs_[i] = 1U;
+                else if (filter_history_[i] == 0x00U) filtered_outputs_[i] = 0U;
+            }
             val = filtered_outputs_[i];
         } else {
             filtered_outputs_[i] = val;
         }
         if (edgedet) {
             const bool rising = (val != 0U && edge_prev_[i] == 0U);
-            edge_prev_[i] = val;
+            if (clock_filters) {
+                edge_prev_[i] = val;
+            }
             val = rising ? 1U : 0U;
-        } else {
+        } else if (clock_filters) {
             edge_prev_[i] = val;
         }
         next_outputs[i] = val;

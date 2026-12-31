@@ -168,8 +168,11 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
             } else if (prev_scl_ == PinLevel::high && scl == PinLevel::low) {
                 // Falling: Prep/Decrement
                 if (slave_phase_ == TwiSlavePhase::tx_data) {
-                    if (slave_bits_left_ > 0) slave_bits_left_--;
-                    else slave_phase_ = TwiSlavePhase::ack_setup;
+                    if (slave_bits_left_ > 1) --slave_bits_left_;
+                    else {
+                        slave_bits_left_ = 0;
+                        slave_phase_ = TwiSlavePhase::ack_setup;
+                    }
                 } else if (slave_phase_ == TwiSlavePhase::rx_data && slave_bits_left_ == 0 && (sstatus_ & SSTATUS_DIF)) {
                     slave_phase_ = TwiSlavePhase::ack_setup;
                 }
@@ -369,7 +372,6 @@ void Twi8x::write(u16 address, u8 value) noexcept {
         mstatus_ = (mstatus_ & ~0x03U) | (value & 0x03U);
         if (value & MSTATUS_RIF) mstatus_ &= ~MSTATUS_RIF;
         if (value & MSTATUS_WIF) mstatus_ &= ~MSTATUS_WIF;
-        if (value & MSTATUS_CLKHOLD) mstatus_ &= ~MSTATUS_CLKHOLD;
         if (value & MSTATUS_ARBLOST) mstatus_ &= ~MSTATUS_ARBLOST;
         if (value & MSTATUS_BUSERR) mstatus_ &= ~MSTATUS_BUSERR;
         if (!(mstatus_ & (MSTATUS_RIF | MSTATUS_WIF))) mstatus_ &= ~MSTATUS_CLKHOLD;

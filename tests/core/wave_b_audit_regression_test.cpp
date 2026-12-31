@@ -408,6 +408,9 @@ TEST_CASE("Wave B ZCD-01 / OPAMP-01/02 / AMP-01 / AWEX-01/02 / PTC-01/02") {
     CHECK(awex.get_dl_level(0) == false);
     awex.write(awd.dtbothbuf_address, 0x05U);
     CHECK((awex.read(awd.status_address) & 0x06U) == 0x06U); // DTLSBUFV | DTHSBUFV
+    awex.write(awd.fdemask_address, 0x01U);
+    awex.write(awd.fdctrl_address, 0x07U);
+    CHECK((awex.read(awd.status_address) & 0x01U) == 0x00U); // No spurious FDF latch on FDCTRL write
 
     // PTC masks interrupts by intctrl_ and resets conversion_cycles_ (PTC-01/02/03)
     PtcDescriptor pd{};

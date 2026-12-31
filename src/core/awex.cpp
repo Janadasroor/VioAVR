@@ -159,11 +159,6 @@ void Awex::write(u16 address, u8 value) noexcept {
     else if (address == desc_.fdemask_address) fdemask_ = value;
     else if (address == desc_.fdctrl_address) {
         fdctrl_ = value & 0x17;
-        // FDACT (bits 1:0) non-zero with FDEMASK armed latches fault flag FDF (bit 0)
-        if ((fdctrl_ & 0x03U) != 0U && fdemask_ != 0U && (fdctrl_ & 0x04U) != 0U) {
-            status_ |= 0x01U;
-            drive_outputs();
-        }
     }
     else if (address == desc_.status_address) {
         status_ &= ~value; // W1C (FDF, DTHSBUFV, DTLSBUFV)

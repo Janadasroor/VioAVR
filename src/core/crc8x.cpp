@@ -42,8 +42,9 @@ void Crc8x::tick(u64 elapsed_cycles) noexcept {
         busy_ = false;
         remaining_cycles_ = 0;
         status_ &= ~0x01U; // Clear BUSY
-        // OK flag (bit 1) set ONLY when residual checksum is 0 (CRC-02).
-        if (checksum_ == 0U) {
+        // OK flag (bit 1) set when residual checksum matches expected value (0 for CRC-16, 0 or 0xDEBB20E3 for CRC-32).
+        const bool ok = (checksum_ == 0U) || (is_crc32() && checksum_ == 0xDEBB20E3U);
+        if (ok) {
             status_ |= 0x02U;
         } else {
             status_ &= ~0x02U;

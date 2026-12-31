@@ -33,19 +33,19 @@ TEST_CASE("AVR8X RTC - Synchronization Fidelity") {
     bus.write_data(0x14A, 10);
     bus.write_data(0x14B, 0);
     
-    // 2. CHECK STATUS.PERBUSY (Bit 1)
+    // 2. CHECK STATUS.PERBUSY (Bit 2)
     u8 status = bus.read_data(0x141);
-    CHECK((status & 0x02) != 0);
+    CHECK((status & 0x04) != 0);
 
     // 3. Tick 32 cycles. Should still be busy (Sync delay is 64 in our impl)
     machine.run(32);
     status = bus.read_data(0x141);
-    CHECK((status & 0x02) != 0);
+    CHECK((status & 0x04) != 0);
 
     // 4. Tick 33 more cycles (Total 65)
     machine.run(33);
     status = bus.read_data(0x141);
-    CHECK((status & 0x02) == 0);
+    CHECK((status & 0x04) == 0);
 }
 
 TEST_CASE("AVR8X RTC - OVF Timing Fidelity") {

@@ -517,11 +517,22 @@ void Adc8x::process_sample_result(u32 raw_accumulated) noexcept {
     } else {
         // Window Comparator Logic (WINCM in CTRLE on 0/1-series)
         u8 wmode = ctrle_ & 0x07U;
+        const bool dx_diff = desc_.is_12bit_default && ((ctrla_ & 0x20U) != 0U);
         bool wcomp = false;
-        if (wmode == 0x01U) wcomp = (result < winlt_); // BELOW
-        else if (wmode == 0x02U) wcomp = (result > winht_); // ABOVE
-        else if (wmode == 0x03U) wcomp = (result >= winlt_ && result <= winht_); // INSIDE
-        else if (wmode == 0x04U) wcomp = (result < winlt_ || result > winht_); // OUTSIDE
+        if (dx_diff) {
+            const int16_t cmp_val = static_cast<int16_t>(result);
+            const int16_t lt = static_cast<int16_t>(winlt_);
+            const int16_t ht = static_cast<int16_t>(winht_);
+            if (wmode == 0x01U) wcomp = (cmp_val < lt); // BELOW
+            else if (wmode == 0x02U) wcomp = (cmp_val > ht); // ABOVE
+            else if (wmode == 0x03U) wcomp = (cmp_val >= lt && cmp_val <= ht); // INSIDE
+            else if (wmode == 0x04U) wcomp = (cmp_val < lt || cmp_val > ht); // OUTSIDE
+        } else {
+            if (wmode == 0x01U) wcomp = (result < winlt_); // BELOW
+            else if (wmode == 0x02U) wcomp = (result > winht_); // ABOVE
+            else if (wmode == 0x03U) wcomp = (result >= winlt_ && result <= winht_); // INSIDE
+            else if (wmode == 0x04U) wcomp = (result < winlt_ || result > winht_); // OUTSIDE
+        }
         if (wcomp) {
             intflags_ |= 0x02U; // WCOMP
         }

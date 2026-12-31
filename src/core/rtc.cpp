@@ -109,13 +109,13 @@ void Rtc::write(u16 address, u8 value) noexcept {
         temp_ = value;
     } else if (address == desc_.cnt_address + 1) {
         cnt_ = (static_cast<u16>(value) << 8U) | temp_;
-        status_ |= 0x10; // CNTBUSY
+        status_ |= 0x02U; // CNTBUSY
         sync_busy_cycles_cnt_ = 64;
     } else if (address == desc_.per_address) {
         temp_ = value;
     } else if (address == desc_.per_address + 1) {
         per_ = (static_cast<u16>(value) << 8U) | temp_;
-        status_ |= 0x02; // PERBUSY
+        status_ |= 0x04U; // PERBUSY
         sync_busy_cycles_per_ = 64;
     } else if (address == desc_.cmp_address) {
         temp_ = value;
@@ -156,9 +156,9 @@ void Rtc::tick(u64 elapsed_cycles) noexcept {
     };
 
     advance_busy(sync_busy_cycles_ctrla_, status_, 0x01U);
-    advance_busy(sync_busy_cycles_per_, status_, 0x02U);
+    advance_busy(sync_busy_cycles_cnt_, status_, 0x02U);
+    advance_busy(sync_busy_cycles_per_, status_, 0x04U);
     advance_busy(sync_busy_cycles_cmp_, status_, 0x08U);
-    advance_busy(sync_busy_cycles_cnt_, status_, 0x10U);
     advance_busy(sync_busy_cycles_pit_, pitstatus_, 0x01U);
 
     if (!(ctrla_ & 0x01) && !(pitctrla_ & 0x01)) return;

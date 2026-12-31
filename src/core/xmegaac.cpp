@@ -171,7 +171,12 @@ void XmegaAc::write(u16 address, u8 value) noexcept {
 }
 
 bool XmegaAc::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    if ((status_ & 0x07U) != 0U) {
+    const bool ac0_en = ((comps_[0].ctrl >> 3) & 0x03U) != 0U;
+    const bool ac1_en = ((comps_[1].ctrl >> 3) & 0x03U) != 0U;
+    const bool win_en = (winctrl_ & 0x03U) != 0U;
+    if (((status_ & 0x01U) != 0U && ac0_en) ||
+        ((status_ & 0x02U) != 0U && ac1_en) ||
+        ((status_ & 0x04U) != 0U && win_en)) {
         request.vector_index = desc_.vector_index;
         return true;
     }
@@ -179,9 +184,20 @@ bool XmegaAc::pending_interrupt_request(InterruptRequest& request) const noexcep
 }
 
 bool XmegaAc::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if ((status_ & 0x07U) != 0U) {
+    const bool ac0_en = ((comps_[0].ctrl >> 3) & 0x03U) != 0U;
+    const bool ac1_en = ((comps_[1].ctrl >> 3) & 0x03U) != 0U;
+    const bool win_en = (winctrl_ & 0x03U) != 0U;
+    u8 clear_bit = 0U;
+    if ((status_ & 0x01U) != 0U && ac0_en) {
+        clear_bit = 0x01U;
+    } else if ((status_ & 0x02U) != 0U && ac1_en) {
+        clear_bit = 0x02U;
+    } else if ((status_ & 0x04U) != 0U && win_en) {
+        clear_bit = 0x04U;
+    }
+    if (clear_bit != 0U) {
         request.vector_index = desc_.vector_index;
-        status_ &= static_cast<u8>(~0x07U);
+        status_ &= static_cast<u8>(~clear_bit);
         update_interrupt_state();
         return true;
     }
@@ -189,7 +205,8 @@ bool XmegaAc::consume_interrupt_request(InterruptRequest& request) noexcept {
 }
 
 void XmegaAc::update_interrupt_state() noexcept {
-    set_interrupt_pending((status_ & 0x07U) != 0U);
+    InterruptRequest req{};
+    set_interrupt_pending(pending_interrupt_request(req));
 }
 
 } // namespace vioavr::core

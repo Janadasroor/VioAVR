@@ -1481,9 +1481,10 @@ void VioSpice::restore_snapshot(const Snapshot& snap) {
     // Restore all data space (GPRs + I/O + SRAM).
     std::memcpy(ds.data(), snap.data_space_copy.data(), ds.size());
 
-    // Restore pending pin changes and cycle accumulator
+    // Restore pending pin changes, cycle accumulator, and CPU cycles
     pending_pin_changes_ = snap.pending_pin_changes;
     cycle_accumulator_ = snap.cycle_accumulator;
+    cpu_.set_cycles(snap.cycles);
 
     // Restore the clock domains bitmask so peripherals tick correctly
     cpu_.set_interrupt_check_interval(64);

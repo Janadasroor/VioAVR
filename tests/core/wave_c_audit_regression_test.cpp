@@ -329,6 +329,11 @@ TEST_CASE("WaveC TWI8X-05/06: MADDR gated on MCTRLA.ENABLE and BUSSTATE, datashe
     CHECK((bus.read_data(d.mstatus_address) & 0x40U) == 0U); // WIF still 0
     bus.tick_peripherals(60U);
     CHECK((bus.read_data(d.mstatus_address) & 0x40U) != 0U); // WIF set
+    // CLKHOLD (bit 5) is read-only and must remain set if WIF is still set
+    if ((bus.read_data(d.mstatus_address) & 0x20U) != 0U) {
+        bus.write_data(d.mstatus_address, 0x20U);
+        CHECK((bus.read_data(d.mstatus_address) & 0x20U) != 0U);
+    }
 }
 
 TEST_CASE("WaveC USI-01/02/04/05: three-wire mode, USIBR latch on overflow, W1C flags, no double clock") {

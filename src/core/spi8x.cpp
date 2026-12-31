@@ -171,7 +171,7 @@ void Spi8x::tick(u64 elapsed_cycles) noexcept {
                 const bool sck = first_half ? !cpol : cpol;
                 port_mux_->drive_spi_sck(desc_.index, sck ? PinLevel::high : PinLevel::low);
 
-                const u64 sample_phase = cpha ? (bit_duration - 1U) : (bit_duration / 2U);
+                const u64 sample_phase = cpha ? (bit_duration - 1U) : ((bit_duration / 2U) > 0U ? (bit_duration / 2U) - 1U : 0U);
                 if (phase == sample_phase) {
                     const bool miso = port_mux_->get_spi_miso_level(desc_.index) == PinLevel::high;
                     if (miso) rx_byte_ |= static_cast<u8>(1U << wire_pos);

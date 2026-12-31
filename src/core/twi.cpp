@@ -135,6 +135,7 @@ void Twi::write(const u16 address, const u8 value) noexcept
             twcr_ |= 0x08U; // TWWC
         } else {
             twdr_ = value;
+            twcr_ &= static_cast<u8>(~0x08U); // Clear TWWC when TWINT is high
         }
     }
     else if (address == desc_.twcr_address) {

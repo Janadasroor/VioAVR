@@ -205,6 +205,11 @@ public:
         return cycles_;
     }
 
+    constexpr void set_cycles(u64 cycles) noexcept
+    {
+        cycles_ = cycles;
+    }
+
     [[nodiscard]] constexpr u64 instructions_executed() const noexcept
     {
         return instructions_executed_;
