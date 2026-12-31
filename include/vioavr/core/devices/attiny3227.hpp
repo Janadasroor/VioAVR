@@ -219,6 +219,7 @@ inline constexpr DeviceDescriptor attiny3227 {
             .output_bit_index = 4U,
         },
         },
+        .vector_index = 5U,
     },
 
     .portmux = {

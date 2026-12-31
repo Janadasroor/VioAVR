@@ -218,6 +218,7 @@ inline constexpr DeviceDescriptor avr32ea28 {
     }},
 
     .evsys = {
+            .strobe_address = 0x200U,
     },
 
     .ccl = {
@@ -264,6 +265,7 @@ inline constexpr DeviceDescriptor avr32ea28 {
             .generator_id = 19U,
         },
         },
+        .vector_index = 6U,
     },
 
     .portmux = {
@@ -390,6 +392,7 @@ inline constexpr DeviceDescriptor avr32ea28 {
             .intflags_address = 0x1005U,
             .addr_address = 0x100CU,
             .data_address = 0x1008U,
+            .vector_index = 33U,
             .family = NvmFamily::Ex,
         }
     }},

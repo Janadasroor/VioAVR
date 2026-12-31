@@ -116,6 +116,7 @@ inline constexpr DeviceDescriptor attiny44 {
             .usisr_address = 0x2EU,
             .usidr_address = 0x2FU,
             .usibr_address = 0x30U,
+            .start_vector_index = 15U,
             .overflow_vector_index = 16U,
         }
     }},

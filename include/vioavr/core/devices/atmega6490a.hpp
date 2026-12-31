@@ -260,6 +260,17 @@ inline constexpr DeviceDescriptor atmega6490a {
     .twi_count = 0U,
     .twis = {{  }},
 
+    .usi_count = 1U,
+    .usis = {{
+        {
+            .usicr_address = 0xB8U,
+            .usisr_address = 0xB9U,
+            .usidr_address = 0xBAU,
+            .start_vector_index = 16U,
+            .overflow_vector_index = 17U,
+        }
+    }},
+
     .twi8x_count = 0U,
     .twis8x = {{  }},
     

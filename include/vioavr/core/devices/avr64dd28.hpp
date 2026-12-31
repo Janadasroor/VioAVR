@@ -197,6 +197,7 @@ inline constexpr DeviceDescriptor avr64dd28 {
     }},
 
     .evsys = {
+            .strobe_address = 0x200U,
     },
 
     .ccl = {
@@ -243,6 +244,7 @@ inline constexpr DeviceDescriptor avr64dd28 {
             .generator_id = 19U,
         },
         },
+        .vector_index = 7U,
     },
 
     .portmux = {

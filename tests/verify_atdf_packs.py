@@ -71,6 +71,34 @@ def extract_struct_blocks(text: str, field_name: str) -> list[dict[str, int]]:
     return parsed
 
 
+
+def extract_single_struct_top(text: str, field_name: str) -> dict[str, int]:
+    """Extract top-level scalar fields from .field_name = { ... }, ignoring nested { ... }."""
+    m = re.search(rf"\.{field_name}\s*=\s*\{{", text)
+    if not m:
+        return {}
+    start = m.end()
+    depth = 1
+    i = start
+    top_chars: list[str] = []
+    while i < len(text) and depth > 0:
+        ch = text[i]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        elif depth == 1:
+            top_chars.append(ch)
+        i += 1
+    top_body = "".join(top_chars)
+    fields: dict[str, int] = {}
+    for fm in re.finditer(r"\.(\w+)\s*=\s*(0x[0-9A-Fa-f]+U?|\d+U?)", top_body):
+        val = parse_int(fm.group(2))
+        if val is not None:
+            fields[fm.group(1)] = val
+    return fields
+
+
 def get_count(text: str, count_field: str) -> int:
     m = re.search(rf"\.{count_field}\s*=\s*(\d+)U?", text)
     return int(m.group(1)) if m else 0
@@ -599,6 +627,93 @@ def verify_packs(repo_root: Path) -> tuple[int, dict[str, list[str]]]:
                         findings["TCD_VEC"].append(
                             f"{dev_name} {tc['instance']} {iname}: hdr={hd.get(fn, 0)} atdf={av}"
                         )
+
+
+        # ── 8. RTC, CCL, EVSYS, DAC, USI, NVMCTRL ──────────────────────────
+        atdf_rtcs = periphs.get("RTC", [])
+        if len(atdf_rtcs) != get_count(txt, "rtc_count"):
+            findings["RTC_COUNT"].append(f"{dev_name}: hdr={get_count(txt, 'rtc_count')} atdf={len(atdf_rtcs)}")
+        elif atdf_rtcs:
+            hd = extract_struct_blocks(txt, "timers_rtc")[0]
+            regs = atdf_rtcs[0]["regs"]
+            for fn, rn in [
+                ("ctrla_address", "CTRLA"), ("status_address", "STATUS"), ("intctrl_address", "INTCTRL"),
+                ("intflags_address", "INTFLAGS"), ("cnt_address", "CNT"), ("per_address", "PER"),
+                ("cmp_address", "CMP"), ("pitctrla_address", "PITCTRLA"), ("pitstatus_address", "PITSTATUS"),
+                ("pitintctrl_address", "PITINTCTRL"), ("pitintflags_address", "PITINTFLAGS"),
+            ]:
+                if rn in regs and hd.get(fn) != regs[rn]:
+                    findings["RTC_REG"].append(f"{dev_name} {fn}: hdr=0x{hd.get(fn, 0):X} atdf=0x{regs[rn]:X}")
+            for fn, inames in [("ovf_vector_index", ["CNT", "OVF"]), ("pit_vector_index", ["PIT"])]:
+                av = find_intr(interrupts, "RTC", inames)
+                if av is not None and hd.get(fn, 0) != av:
+                    findings["RTC_VEC"].append(f"{dev_name} {fn}: hdr={hd.get(fn, 0)} atdf={av}")
+
+        atdf_ccls = periphs.get("CCL", [])
+        if atdf_ccls:
+            hd = extract_single_struct_top(txt, "ccl")
+            regs = atdf_ccls[0]["regs"]
+            if "CTRLA" in regs and hd.get("ctrla_address") != regs["CTRLA"]:
+                findings["CCL_REG"].append(f"{dev_name}: hdr=0x{hd.get('ctrla_address', 0):X} atdf=0x{regs['CTRLA']:X}")
+            av = find_intr(interrupts, "CCL", ["CCL"])
+            if av is not None and hd.get("vector_index", 0) != av:
+                findings["CCL_VEC"].append(f"{dev_name}: hdr={hd.get('vector_index', 0)} atdf={av}")
+
+        atdf_ev = periphs.get("EVSYS", [])
+        if atdf_ev:
+            hd = extract_single_struct_top(txt, "evsys")
+            regs = atdf_ev[0]["regs"]
+            strobe = regs.get("STROBE") or regs.get("SWEVENTA") or regs.get("ASYNCSTROBE")
+            if strobe is not None and hd.get("strobe_address") != strobe:
+                findings["EVSYS_REG"].append(f"{dev_name}: strobe hdr=0x{hd.get('strobe_address', 0):X} atdf=0x{strobe:X}")
+
+        atdf_dacs = periphs.get("DAC", [])
+        hdr_dac_cnt = get_count(txt, "dac_count") + get_count(txt, "dac8x_count")
+        if len(atdf_dacs) != hdr_dac_cnt:
+            findings["DAC_COUNT"].append(f"{dev_name}: hdr={hdr_dac_cnt} atdf={len(atdf_dacs)}")
+        elif get_count(txt, "dac_count") > 0:
+            hd = extract_struct_blocks(txt, "dacs")[0]
+            regs = atdf_dacs[0]["regs"]
+            for fn, rn in [("dacon_address", "DACON"), ("dacl_address", "DACL"), ("dach_address", "DACH")]:
+                if rn in regs and hd.get(fn) != regs[rn]:
+                    findings["DAC_REG"].append(f"{dev_name} {fn}: hdr=0x{hd.get(fn, 0):X} atdf=0x{regs[rn]:X}")
+        elif get_count(txt, "dac8x_count") > 0:
+            for da, hd in zip(atdf_dacs, extract_struct_blocks(txt, "dacs8x")):
+                regs = da["regs"]
+                if "CTRLA" in regs and hd.get("ctrla_address") != regs["CTRLA"]:
+                    findings["DAC8X_REG"].append(f"{dev_name} {da['instance']} CTRLA: hdr=0x{hd.get('ctrla_address', 0):X} atdf=0x{regs['CTRLA']:X}")
+                dreg = regs.get("DATA") if "DATA" in regs else regs.get("DATAL")
+                if dreg is not None and hd.get("data_address") != dreg:
+                    findings["DAC8X_REG"].append(f"{dev_name} {da['instance']} DATA: hdr=0x{hd.get('data_address', 0):X} atdf=0x{dreg:X}")
+
+        atdf_usis = periphs.get("USI", [])
+        if len(atdf_usis) != get_count(txt, "usi_count"):
+            findings["USI_COUNT"].append(f"{dev_name}: hdr={get_count(txt, 'usi_count')} atdf={len(atdf_usis)}")
+        elif atdf_usis:
+            hd = extract_struct_blocks(txt, "usis")[0]
+            regs = atdf_usis[0]["regs"]
+            for fn, rn in [("usicr_address", "USICR"), ("usisr_address", "USISR"), ("usidr_address", "USIDR"), ("usibr_address", "USIBR")]:
+                if rn in regs and hd.get(fn) != regs[rn]:
+                    findings["USI_REG"].append(f"{dev_name} {fn}: hdr=0x{hd.get(fn, 0):X} atdf=0x{regs[rn]:X}")
+            sv = find_intr(interrupts, "USI", ["USI_START", "USI_STRT", "USI_STR"])
+            ov = find_intr(interrupts, "USI", ["USI_OVF", "USI_OVERFLOW"])
+            if sv is not None and hd.get("start_vector_index", 0) != sv:
+                findings["USI_VEC"].append(f"{dev_name} START: hdr={hd.get('start_vector_index', 0)} atdf={sv}")
+            if ov is not None and hd.get("overflow_vector_index", 0) != ov:
+                findings["USI_VEC"].append(f"{dev_name} OVF: hdr={hd.get('overflow_vector_index', 0)} atdf={ov}")
+
+        atdf_nvms = periphs.get("NVMCTRL", [])
+        if len(atdf_nvms) != get_count(txt, "nvm_ctrl_count"):
+            findings["NVM_COUNT"].append(f"{dev_name}: hdr={get_count(txt, 'nvm_ctrl_count')} atdf={len(atdf_nvms)}")
+        elif atdf_nvms:
+            hd = extract_struct_blocks(txt, "nvm_ctrls")[0]
+            regs = atdf_nvms[0]["regs"]
+            for fn, rn in [("ctrla_address", "CTRLA"), ("ctrlb_address", "CTRLB"), ("status_address", "STATUS"), ("intctrl_address", "INTCTRL"), ("intflags_address", "INTFLAGS"), ("addr_address", "ADDR"), ("data_address", "DATA")]:
+                if rn in regs and hd.get(fn) != regs[rn]:
+                    findings["NVM_REG"].append(f"{dev_name} {fn}: hdr=0x{hd.get(fn, 0):X} atdf=0x{regs[rn]:X}")
+            av = find_intr(interrupts, "NVMCTRL", ["EE", "EEREADY"])
+            if av is not None and hd.get("vector_index", 0) != av:
+                findings["NVM_VEC"].append(f"{dev_name}: hdr={hd.get('vector_index', 0)} atdf={av}")
 
     return len(atdf_files), findings
 

@@ -197,6 +197,7 @@ inline constexpr DeviceDescriptor avr32dd32 {
     }},
 
     .evsys = {
+            .strobe_address = 0x200U,
     },
 
     .ccl = {
@@ -245,6 +246,7 @@ inline constexpr DeviceDescriptor avr32dd32 {
             .output_bit_index = 3U,
         },
         },
+        .vector_index = 7U,
     },
 
     .portmux = {

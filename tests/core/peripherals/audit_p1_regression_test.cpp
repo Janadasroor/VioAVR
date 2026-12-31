@@ -324,3 +324,37 @@ TEST_CASE("Audit P1 [W6-T8-T16-AC01]: ATmega169P/16U2 & ATtiny84/10/841 Timer8, 
     CHECK(t841->timers16[1].tccra_address == 0xCAU);
     CHECK(t841->timers16[1].overflow_vector_index == 19U);
 }
+
+TEST_CASE("Audit P1 [W7-CCL-EVSYS-NVM-USI01]: CCL, EVSYS SWEVENTA, NVMCTRL, and USI match ATDF") {
+    const auto* dd14 = DeviceCatalog::find("AVR16DD14");
+    REQUIRE(dd14 != nullptr);
+    CHECK(dd14->ccl.ctrla_address == 0x1C0U);
+    CHECK(dd14->ccl.vector_index == 7U);
+    CHECK(dd14->evsys.strobe_address == 0x200U);
+
+    const auto* ea32 = DeviceCatalog::find("AVR64EA32");
+    REQUIRE(ea32 != nullptr);
+    REQUIRE(ea32->nvm_ctrl_count == 1U);
+    CHECK(ea32->nvm_ctrls[0].vector_index == 33U);
+    CHECK(ea32->evsys.strobe_address == 0x200U);
+
+    const auto* eb32 = DeviceCatalog::find("AVR32EB32");
+    REQUIRE(eb32 != nullptr);
+    REQUIRE(eb32->nvm_ctrl_count == 1U);
+    CHECK(eb32->nvm_ctrls[0].vector_index == 30U);
+
+    const auto* m169p = DeviceCatalog::find("ATmega169P");
+    REQUIRE(m169p != nullptr);
+    REQUIRE(m169p->usi_count == 1U);
+    CHECK(m169p->usis[0].usicr_address == 0xB8U);
+    CHECK(m169p->usis[0].usisr_address == 0xB9U);
+    CHECK(m169p->usis[0].usidr_address == 0xBAU);
+    CHECK(m169p->usis[0].start_vector_index == 16U);
+    CHECK(m169p->usis[0].overflow_vector_index == 17U);
+
+    const auto* t84 = DeviceCatalog::find("ATtiny84");
+    REQUIRE(t84 != nullptr);
+    REQUIRE(t84->usi_count == 1U);
+    CHECK(t84->usis[0].start_vector_index == 15U);
+    CHECK(t84->usis[0].overflow_vector_index == 16U);
+}
