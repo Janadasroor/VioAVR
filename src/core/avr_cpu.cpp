@@ -2356,8 +2356,9 @@ u8 AvrCpu::active_clock_domains_slow() const noexcept
             break;
         case SleepMode::standby:
         case SleepMode::extended_standby:
-            // Oscillator runs, but clocks to peripherals gated similarly to Power Down/Save
-            if (mode == SleepMode::extended_standby) {
+            // Oscillator runs; AVR8X RUNSTDBY peripherals run in Standby, classic async timers in Extended Standby
+            if (mode == SleepMode::extended_standby ||
+                (slp_ctrl_ != nullptr && xmega_clk_ctrl_ == nullptr)) {
                 domains |= static_cast<u8>(ClockDomain::async_timer);
             }
             break;

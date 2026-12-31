@@ -2,6 +2,7 @@
 #include "vioavr/core/io_peripheral.hpp"
 #include "vioavr/core/device.hpp"
 #include "vioavr/core/pin_mux.hpp"
+#include <functional>
 
 namespace vioavr::core {
 
@@ -10,6 +11,7 @@ public:
     explicit Tcd(const TcdDescriptor& desc) noexcept;
 
     void set_pin_mux(PinMux* pm) noexcept { pin_mux_ = pm; }
+    void set_ccp_check_callback(std::function<bool()> cb) noexcept { ccp_check_ = std::move(cb); }
 
     [[nodiscard]] std::string_view name() const noexcept override { return "TCD"; }
     [[nodiscard]] std::span<const AddressRange> mapped_ranges() const noexcept override;
@@ -22,6 +24,7 @@ public:
 
     [[nodiscard]] bool pending_interrupt_request(InterruptRequest& request) const noexcept override;
     [[nodiscard]] bool consume_interrupt_request(InterruptRequest& request) noexcept override;
+    [[nodiscard]] bool supports_interrupt_mask() const noexcept override { return true; }
 
 private:
     void update_interrupt_pending() noexcept;
@@ -33,6 +36,7 @@ private:
 
     TcdDescriptor desc_;
     PinMux* pin_mux_{};
+    std::function<bool()> ccp_check_{};
     std::array<AddressRange, 1> ranges_{};
 
     u8 ctrla_{0};
@@ -65,6 +69,8 @@ private:
     u16 cmpbcl_buf_{0};
     bool cmp_sync_pending_{false};
     bool cmp_buf_dirty_{false};
+    bool diseoc_pending_{false};
+    u8 temp_{0};
 
     u16 counter_{0};
     u64 accumulated_cycles_{0};

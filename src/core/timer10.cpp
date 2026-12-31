@@ -61,6 +61,7 @@ void Timer10::reset() noexcept {
     pllfrq_ = 0;
     pll_locked_ = false;
     pll_lock_counter_ = 0;
+    up_direction_ = true;
     update_interrupt_pending();
 }
 
@@ -96,14 +97,14 @@ void Timer10::tick(u64 elapsed_cycles) noexcept {
         cycle_accumulator_ += timer_ticks;
         u64 ticks = cycle_accumulator_ / divisor;
         cycle_accumulator_ %= divisor;
-        for (u32 i = 0; i < ticks; ++i) {
+        for (u64 i = 0; i < ticks; ++i) {
             perform_tick();
         }
     }
 }
 
 u8 Timer10::read(u16 address) noexcept {
-    if (address == desc_.tcnt_address) return tcnt_ & 0xFFU;
+    if (address == desc_.tcnt_address) { tc4h_ = static_cast<u8>((tcnt_ >> 8U) & 0x03U); return static_cast<u8>(tcnt_ & 0xFFU); }
     if (address == desc_.tc4h_address) return tc4h_;
     if (address == desc_.ocra_address) return ocra_buf_ & 0xFFU;
     if (address == desc_.ocrb_address) return ocrb_buf_ & 0xFFU;
@@ -141,16 +142,16 @@ void Timer10::write(u16 address, u8 value) noexcept {
         tcnt_ = (static_cast<u16>(tc4h_) << 8) | value;
     } else if (address == desc_.ocra_address) {
         ocra_buf_ = (static_cast<u16>(tc4h_) << 8) | value;
-        if (!(tccra_ & 0x03U)) ocra_ = ocra_buf_;
+        if (!(tccra_ & 0x03U) || (tccrb_ & desc_.cs_mask) == 0U) ocra_ = ocra_buf_;
     } else if (address == desc_.ocrb_address) {
         ocrb_buf_ = (static_cast<u16>(tc4h_) << 8) | value;
-        if (!(tccra_ & 0x03U)) ocrb_ = ocrb_buf_;
+        if (!(tccra_ & 0x03U) || (tccrb_ & desc_.cs_mask) == 0U) ocrb_ = ocrb_buf_;
     } else if (address == desc_.ocrc_address) {
         ocrc_buf_ = (static_cast<u16>(tc4h_) << 8) | value;
         ocrc_ = ocrc_buf_;
     } else if (address == desc_.ocrd_address) {
         ocrd_buf_ = (static_cast<u16>(tc4h_) << 8) | value;
-        if (!(tccrc_ & 0x01U)) ocrd_ = ocrd_buf_; // PWM4D is TCCR4C bit 0
+        if (!(tccrc_ & 0x01U) || (tccrb_ & desc_.cs_mask) == 0U) ocrd_ = ocrd_buf_; // PWM4D is TCCR4C bit 0
     } else if (address == desc_.tccra_address) {
         tccra_ = value;
     } else if (address == desc_.tccrb_address) {
@@ -202,10 +203,10 @@ void Timer10::write(u16 address, u8 value) noexcept {
 }
 
 bool Timer10::pending_interrupt_request(InterruptRequest& request) const noexcept {
-    if ((tifr_ & 0x40U) && (timsk_ & 0x40U)) { request.vector_index = desc_.compare_a_vector_index; return true; }
-    if ((tifr_ & 0x20U) && (timsk_ & 0x20U)) { request.vector_index = desc_.compare_b_vector_index; return true; }
-    if ((tifr_ & 0x80U) && (timsk_ & 0x80U)) { request.vector_index = desc_.compare_d_vector_index; return true; }
-    if ((tifr_ & 0x04U) && (timsk_ & 0x04U)) { request.vector_index = desc_.overflow_vector_index; return true; }
+    if (desc_.compare_a_vector_index != 0U && (tifr_ & 0x40U) && (timsk_ & 0x40U)) { request = {desc_.compare_a_vector_index, 0U}; return true; }
+    if (desc_.compare_b_vector_index != 0U && (tifr_ & 0x20U) && (timsk_ & 0x20U)) { request = {desc_.compare_b_vector_index, 0U}; return true; }
+    if (desc_.compare_d_vector_index != 0U && (tifr_ & 0x80U) && (timsk_ & 0x80U)) { request = {desc_.compare_d_vector_index, 0U}; return true; }
+    if (desc_.overflow_vector_index != 0U && (tifr_ & 0x04U) && (timsk_ & 0x04U)) { request = {desc_.overflow_vector_index, 0U}; return true; }
     return false;
 }
 
@@ -251,42 +252,55 @@ void Timer10::perform_tick() noexcept {
     u8 wgm = tccrd_ & 0x03U;
     bool pfc = (wgm == 1);
 
-    if (up_direction_) {
-        tcnt_ = (tcnt_ + 1) & 0x3FFU;
-    } else {
-        tcnt_ = (tcnt_ - 1) & 0x3FFU;
-    }
-
     bool loaded_buffers = false;
-    if (up_direction_ && tcnt_ >= ocrc_) {
-        if (pfc) {
-            up_direction_ = false;
-        } else {
-            handle_overflow();
-            tcnt_ = 0;
-            ocra_ = ocra_buf_;
-            ocrb_ = ocrb_buf_;
-            ocrd_ = ocrd_buf_;
-            loaded_buffers = true;
-        }
-    } else if (!up_direction_ && tcnt_ == 0) {
-        handle_overflow(); // In PFC, overflow is hit at BOTTOM
-        up_direction_ = true;
+    bool flip_after_match = false;
+    if (pfc && ocrc_ == 0U) {
+        tcnt_ = 0U;
+        handle_overflow();
         ocra_ = ocra_buf_;
         ocrb_ = ocrb_buf_;
         ocrd_ = ocrd_buf_;
         loaded_buffers = true;
+    } else {
+        if (up_direction_) {
+            tcnt_ = (tcnt_ + 1) & 0x3FFU;
+        } else {
+            tcnt_ = (tcnt_ - 1) & 0x3FFU;
+        }
+
+        if (up_direction_ && tcnt_ >= ocrc_) {
+            if (pfc) {
+                flip_after_match = true;
+            } else {
+                handle_overflow();
+                tcnt_ = 0;
+                ocra_ = ocra_buf_;
+                ocrb_ = ocrb_buf_;
+                ocrd_ = ocrd_buf_;
+                loaded_buffers = true;
+            }
+        } else if (!up_direction_ && tcnt_ == 0) {
+            handle_overflow(); // In PFC, overflow is hit at BOTTOM
+            ocra_ = ocra_buf_;
+            ocrb_ = ocrb_buf_;
+            ocrd_ = ocrd_buf_;
+            loaded_buffers = true;
+            flip_after_match = true;
+        }
     }
 
     if (!loaded_buffers) {
         if (tcnt_ == ocra_) handle_compare_match_a();
         if (tcnt_ == ocrb_) handle_compare_match_b();
         if (tcnt_ == ocrd_) handle_compare_match_d();
-    } else if (!pfc) {
-        // Fast PWM: evaluate OCR4x == 0 immediately after BOTTOM wrap so OC4x does not stick HIGH.
+    } else {
+        // Evaluate OCR4x == 0 at BOTTOM in both Fast PWM and PFC PWM.
         if (ocra_ == 0U) handle_compare_match_a();
         if (ocrb_ == 0U) handle_compare_match_b();
         if (ocrd_ == 0U) handle_compare_match_d();
+    }
+    if (flip_after_match) {
+        up_direction_ = !up_direction_;
     }
 }
 
@@ -303,7 +317,13 @@ void Timer10::handle_compare_match_a() noexcept {
     update_interrupt_pending();
     if (adc_) adc_->notify_auto_trigger(desc_.compare_a_trigger_source);
     u8 com = (tccra_ >> 6) & 0x03;
-    if (com == 2) { // Non-inverting
+    if (com == 1) { // Toggle
+        if (pin_a_) {
+            const bool cur = (pin_a_->port->read(pin_a_->port->port_address()) & (1U << pin_a_->bit)) != 0U;
+            apply_pin_level(pin_a_, !cur);
+            apply_pin_level(pin_a_neg_, cur);
+        }
+    } else if (com == 2) { // Non-inverting
         if (up_direction_) {
             apply_pin_level(pin_a_, false);
             u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
@@ -335,7 +355,13 @@ void Timer10::handle_compare_match_b() noexcept {
     update_interrupt_pending();
     if (adc_) adc_->notify_auto_trigger(desc_.compare_b_trigger_source);
     u8 com = (tccra_ >> 4) & 0x03;
-    if (com == 2) {
+    if (com == 1) { // Toggle
+        if (pin_b_) {
+            const bool cur = (pin_b_->port->read(pin_b_->port->port_address()) & (1U << pin_b_->bit)) != 0U;
+            apply_pin_level(pin_b_, !cur);
+            apply_pin_level(pin_b_neg_, cur);
+        }
+    } else if (com == 2) {
         if (up_direction_) {
             apply_pin_level(pin_b_, false);
             u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));
@@ -367,7 +393,13 @@ void Timer10::handle_compare_match_d() noexcept {
     update_interrupt_pending();
     if (adc_) adc_->notify_auto_trigger(desc_.compare_d_trigger_source);
     u8 com = (tccrc_ >> 2) & 0x03U; // COM4D is TCCR4C bits 3:2
-    if (com == 2) {
+    if (com == 1) { // Toggle
+        if (pin_d_) {
+            const bool cur = (pin_d_->port->read(pin_d_->port->port_address()) & (1U << pin_d_->bit)) != 0U;
+            apply_pin_level(pin_d_, !cur);
+            apply_pin_level(pin_d_neg_, cur);
+        }
+    } else if (com == 2) {
         if (up_direction_) {
             apply_pin_level(pin_d_, false);
             u8 delay = static_cast<u8>((dt4_ & 0x0FU) << ((tccrb_ >> 4U) & 0x03U));

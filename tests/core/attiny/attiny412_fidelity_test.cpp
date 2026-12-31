@@ -73,7 +73,7 @@ TEST_CASE("ATtiny412 — TCA basic PWM via full Machine") {
     bus.write_data(tca_desc.period_address + 1, 0x00U);
     bus.write_data(tca_desc.cmp0_address, 0x40U);
     bus.write_data(tca_desc.cmp0_address + 1, 0x00U);
-    bus.write_data(tca_desc.ctrlb_address, 0x10U);
+    bus.write_data(tca_desc.ctrlb_address, 0x13U); // CMP0EN | WGMODE=SINGLESLOPE
 
     bus.tick_peripherals(512);
 

@@ -679,6 +679,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
     // 14. TCD
     for (u8 i = 0; i < device.tcd_count; ++i) {
         auto tcd = std::make_unique<Tcd>(device.timers_tcd[i]);
+        tcd->set_ccp_check_callback([this]() noexcept { return cpu_.cpu_control().is_ccp_unlocked(); });
         tcd->set_pin_mux(&pin_mux_);
         bus_.attach_peripheral(*tcd);
         owned_peripherals_.push_back(std::move(tcd));

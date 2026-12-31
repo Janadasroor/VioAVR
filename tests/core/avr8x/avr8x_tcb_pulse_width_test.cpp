@@ -64,12 +64,13 @@ TEST_CASE("AVR8X TCB Pulse Width Measurement via CCL") {
 
     CHECK((tcb0->read(TCB0_STATUS) & 0x01) == 0); 
     
+    // Check interrupt flag before reading CCMPL (which auto-clears CAPT)
+    CHECK((tcb0->read(TCB0_INTFLAGS) & 0x01) != 0);
+
     // Read captured value (CCMP)
     u16 captured = tcb0->read(0x0A8C) | (static_cast<u16>(tcb0->read(0x0A8D)) << 8);
     
     CHECK(captured >= 100);
     CHECK(captured < 110);
-    
-    // Check interrupt flag
-    CHECK((tcb0->read(TCB0_INTFLAGS) & 0x01) != 0);
+    CHECK((tcb0->read(TCB0_INTFLAGS) & 0x01) == 0);
 }

@@ -56,16 +56,17 @@ TEST_CASE("AVR8X TCB - Input Capture Fidelity") {
     // Let's use EVSYS STROBE (0x0180) to fire Channel 0.
     bus.write_data(0x180, 0x01U); // Strobe CH0
 
-    // 5. Verify Capture
+    // 5. Verify Interrupt Flag before reading CCMP (reading CCMPL clears CAPT)
+    CHECK((bus.read_data(TCB0_INTFLAGS) & 0x01U) != 0);
+
+    // Verify Capture
     u16 ccmp = bus.read_data(TCB0_CCMP) | (static_cast<u16>(bus.read_data(TCB0_CCMP + 1)) << 8);
     CHECK(ccmp == cnt1);
+    CHECK((bus.read_data(TCB0_INTFLAGS) & 0x01U) == 0);
     
     // Verify Reset (Frequency Measurement mode resets CNT to 0)
     u16 cnt2 = bus.read_data(TCB0_CNT) | (static_cast<u16>(bus.read_data(TCB0_CNT + 1)) << 8);
     CHECK(cnt2 == 0);
-    
-    // Verify Interrupt Flag
-    CHECK((bus.read_data(TCB0_INTFLAGS) & 0x01U) != 0);
 }
 TEST_CASE("AVR8X TCB - Cascaded Mode Fidelity") {
     Machine machine{atmega4809};

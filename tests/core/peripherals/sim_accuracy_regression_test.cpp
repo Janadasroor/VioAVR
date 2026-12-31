@@ -226,9 +226,9 @@ TEST_CASE("Regression: TCD TwoRamp/FourRamp/DualSlope cycle correctly")
     {
         Tcd tcd(avr128db32.timers_tcd[0]);
         tcd.reset();
-        tcd.write(0x0BAAU, 10U); // CMPACLR
-        tcd.write(0x0BAEU, 20U); // CMPBCLR
-        tcd.write(0x0BA8U, 4U);  // CMPASET -> TRIGA in ramp 0
+        tcd.write(0x0BAAU, 10U); tcd.write(0x0BABU, 0U); // CMPACLR
+        tcd.write(0x0BAEU, 20U); tcd.write(0x0BAFU, 0U); // CMPBCLR
+        tcd.write(0x0BA8U, 4U);  tcd.write(0x0BA9U, 0U); // CMPASET -> TRIGA in ramp 0
         tcd.write(0x0B81U, 0x01U); // WGMODE=TwoRamp
         tcd.write(0x0B80U, 0x01U); // ENABLE, prescalers /1
         tcd.tick(29U);
@@ -242,10 +242,10 @@ TEST_CASE("Regression: TCD TwoRamp/FourRamp/DualSlope cycle correctly")
     {
         Tcd tcd(avr128db32.timers_tcd[0]);
         tcd.reset();
-        tcd.write(0x0BA8U, 5U);  // CMPASET (ramp 0)
-        tcd.write(0x0BAAU, 6U);  // CMPACLR (ramp 1)
-        tcd.write(0x0BACU, 7U);  // CMPBSET (ramp 2)
-        tcd.write(0x0BAEU, 8U);  // CMPBCLR (ramp 3)
+        tcd.write(0x0BA8U, 5U); tcd.write(0x0BA9U, 0U); // CMPASET (ramp 0)
+        tcd.write(0x0BAAU, 6U); tcd.write(0x0BABU, 0U); // CMPACLR (ramp 1)
+        tcd.write(0x0BACU, 7U); tcd.write(0x0BADU, 0U); // CMPBSET (ramp 2)
+        tcd.write(0x0BAEU, 8U); tcd.write(0x0BAFU, 0U); // CMPBCLR (ramp 3)
         tcd.write(0x0B81U, 0x02U); // WGMODE=FourRamp
         tcd.write(0x0B80U, 0x01U); // ENABLE
         tcd.tick(25U);
@@ -260,8 +260,8 @@ TEST_CASE("Regression: TCD TwoRamp/FourRamp/DualSlope cycle correctly")
     {
         Tcd tcd(avr128db32.timers_tcd[0]);
         tcd.reset();
-        tcd.write(0x0BAEU, 10U); // CMPBCLR
-        tcd.write(0x0BA8U, 4U);  // CMPASET -> TRIGA on the way down
+        tcd.write(0x0BAEU, 10U); tcd.write(0x0BAFU, 0U); // CMPBCLR
+        tcd.write(0x0BA8U, 4U);  tcd.write(0x0BA9U, 0U); // CMPASET -> TRIGA on the way down
         tcd.write(0x0B81U, 0x03U); // WGMODE=DualSlope
         tcd.write(0x0B80U, 0x01U); // ENABLE (starts at top, down)
         tcd.tick(6U); // 10 -> 4: down-match CMPASET
@@ -346,21 +346,21 @@ TEST_CASE("Regression: TCB ASYNC is output-only, CLKSEL width and reserved value
 
     // Reserved CLKSEL (3 on a 2-bit field) freezes the counter.
     bus.write_data(kCtrla, 0x00U); // disable
-    bus.write_data(kCnt, 0x00U);
+    bus.write_data(kCnt, 0x00U); bus.write_data(kCnt + 1U, 0x00U);
     bus.write_data(kCtrla, (0x03U << 1) | 0x01U);
     bus.tick_peripherals(100U);
     CHECK(bus.read_data(kCnt) == 0U);
 
     // CLKSEL = CLKTCA with TCA0 stopped freezes the counter too.
     bus.write_data(kCtrla, 0x00U);
-    bus.write_data(kCnt, 0x00U);
+    bus.write_data(kCnt, 0x00U); bus.write_data(kCnt + 1U, 0x00U);
     bus.write_data(kCtrla, (0x02U << 1) | 0x01U);
     bus.tick_peripherals(50U);
     CHECK(bus.read_data(kCnt) == 0U);
 
     // Running TCA0 (DIV1) supplies CLK_TCA at the CLK_PER rate.
     bus.write_data(kCtrla, 0x00U);
-    bus.write_data(kCnt, 0x00U);
+    bus.write_data(kCnt, 0x00U); bus.write_data(kCnt + 1U, 0x00U);
     bus.write_data(0x0A26U, 0x09U); // PER = 9
     bus.write_data(0x0A00U, 0x01U); // TCA0 ENABLE
     bus.write_data(kCtrla, (0x02U << 1) | 0x01U);
@@ -890,20 +890,21 @@ TEST_CASE("Regression: TCA CTRLE command encoding and split-mode commands")
         tca.write(D.ctrld_address, 0x01U); // SPLITM
         tca.write(D.period_address, 20U);     // LPER
         tca.write(D.period_address + 1U, 20U); // HPER
+        tca.write(D.ctrleset_address, 0x08U | 0x03U); // CMD=RESTART, CMDEN=BOTH -> loads LPER/HPER
         tca.tick(5U);
-        CHECK(tca.read(D.tcnt_address) == 5U);
-        CHECK(tca.read(D.tcnt_address + 1U) == 5U);
+        CHECK(tca.read(D.tcnt_address) == 15U);
+        CHECK(tca.read(D.tcnt_address + 1U) == 15U);
 
         tca.write(D.ctrleset_address, 0x08U | 0x03U); // CMD=RESTART, CMDEN=BOTH
-        CHECK(tca.read(D.tcnt_address) == 0U);
-        CHECK(tca.read(D.tcnt_address + 1U) == 0U);
+        CHECK(tca.read(D.tcnt_address) == 20U);
+        CHECK(tca.read(D.tcnt_address + 1U) == 20U);
         CHECK(tca.read(D.ctrleclr_address) == 0U); // CMD/CMDEN are write-only
 
         // CMDEN = 0 means no timer/counter is selected: nothing happens.
         tca.tick(3U);
-        CHECK(tca.read(D.tcnt_address) == 3U);
+        CHECK(tca.read(D.tcnt_address) == 17U);
         tca.write(D.ctrleset_address, 0x08U); // RESTART without CMDEN
-        CHECK(tca.read(D.tcnt_address) == 3U);
+        CHECK(tca.read(D.tcnt_address) == 17U);
     }
 }
 

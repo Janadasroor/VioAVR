@@ -34,6 +34,9 @@ public:
     [[nodiscard]] bool pending_interrupt_request(InterruptRequest& request) const noexcept override;
     [[nodiscard]] bool consume_interrupt_request(InterruptRequest& request) noexcept override;
     [[nodiscard]] bool supports_interrupt_mask() const noexcept override { return true; }
+    [[nodiscard]] ClockDomain clock_domain() const noexcept override {
+        return (ctrla_ & 0x40U) ? ClockDomain::async_timer : ClockDomain::io;
+    }
     
     [[nodiscard]] bool get_wo_level() const noexcept;
 
@@ -50,6 +53,7 @@ private:
     PortMux* port_mux_ {nullptr};
 
     void on_event(bool level) noexcept;
+    void on_count_event(bool level) noexcept;
     void update_outputs() noexcept;
 
     // Registers
@@ -88,6 +92,8 @@ private:
     u32 event_prescaler_ {0};
 
     u32 prescaler_counter_ {0};
+    bool last_event_level_ {false};
+    bool last_count_event_level_ {false};
     void update_interrupt_state() noexcept;
     void update_active_state() noexcept;
 };

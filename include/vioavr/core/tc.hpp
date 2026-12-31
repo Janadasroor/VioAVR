@@ -38,6 +38,7 @@ public:
     void write(u16 address, u8 value) noexcept override;
     [[nodiscard]] bool pending_interrupt_request(InterruptRequest& request) const noexcept override;
     [[nodiscard]] bool consume_interrupt_request(InterruptRequest& request) noexcept override;
+    [[nodiscard]] bool supports_interrupt_mask() const noexcept override { return true; }
 
     void on_routing_changed() noexcept override;
 
@@ -60,6 +61,7 @@ private:
     void update_interrupt_state() noexcept;
     void update_active_state() noexcept;
     void on_event(bool level) noexcept;
+    void update_event_subscription() noexcept;
 
     std::string name_;
     const TcDescriptor desc_;
@@ -108,6 +110,7 @@ private:
     bool just_hit_bottom_ {};
     bool wo_states_[4] {};
     bool wg_mode_in_ctrld_ {};
+    u8 registered_event_channel_ {0xFFU};
 };
 
 } // namespace vioavr::core

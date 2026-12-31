@@ -34,6 +34,9 @@ public:
     [[nodiscard]] bool pending_interrupt_request(InterruptRequest& request) const noexcept override;
     [[nodiscard]] bool consume_interrupt_request(InterruptRequest& request) noexcept override;
     [[nodiscard]] bool supports_interrupt_mask() const noexcept override { return true; }
+    [[nodiscard]] ClockDomain clock_domain() const noexcept override {
+        return (ctrla_ & 0x80U) ? ClockDomain::async_timer : ClockDomain::io;
+    }
 
     [[nodiscard]] bool get_wo_level(u8 index) const noexcept;
     // CLKTCA divisor for a cascaded TCB (TCB CLKSEL = TCA0/TCA1), or 0 when
@@ -140,7 +143,7 @@ private:
     void perform_tick_split();
     void update_outputs();
     void handle_cmd(u8 cmd) noexcept;
-    void handle_split_cmd(u8 cmd) noexcept;
+    void handle_split_cmd(u8 cmd, u8 cmden) noexcept;
     void on_event(bool level) noexcept;
     void on_event_b(bool level) noexcept;
     void perform_event_clock() noexcept;

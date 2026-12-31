@@ -123,6 +123,8 @@ TEST_CASE("ATmega4809 TCA0: Overflow Interrupt Cycle-Precise") {
     CHECK(req.vector_index == desc.luf_ovf_vector_index);
 
     CHECK(tca->consume_interrupt_request(req));
+    CHECK(tca->pending_interrupt_request(req)); // AVR8X INTFLAGS is W1C
+    bus.write_data(desc.intflags_address, 0x01);
     CHECK_FALSE(tca->pending_interrupt_request(req));
 
     // second period: 5 more ticks

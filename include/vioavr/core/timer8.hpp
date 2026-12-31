@@ -43,7 +43,7 @@ public:
 
     void reset() noexcept override;
     void tick(u64 elapsed_cycles) noexcept override;
-    void tick_async(const u64 elapsed_ticks) noexcept;
+    void tick_async(const u64 elapsed_ticks, bool retire_busy = true) noexcept;
     void on_power_state_change() noexcept override;
     bool on_external_pin_change(u16 address, u8 bit, PinLevel level) noexcept override;
 
@@ -87,8 +87,10 @@ private:
     void perform_tick() noexcept;
     void perform_ticks(u64 ticks) noexcept;
     void update_mode() noexcept;
-    void handle_compare_match_a() noexcept;
-    void handle_compare_match_b() noexcept;
+    void handle_compare_match_a(bool counting_up_override) noexcept;
+    void handle_compare_match_b(bool counting_up_override) noexcept;
+    void handle_compare_match_a() noexcept { handle_compare_match_a(counting_up_); }
+    void handle_compare_match_b() noexcept { handle_compare_match_b(counting_up_); }
     void handle_overflow() noexcept;
     [[nodiscard]] u8 get_top() const noexcept;
     void apply_pin_action(std::optional<BoundPin> pin, PinAction action) noexcept;

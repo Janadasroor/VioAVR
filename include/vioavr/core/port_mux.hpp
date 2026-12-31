@@ -144,6 +144,31 @@ public:
         pin_mux_->update_pin(port_idx, pin_bit, PinOwner::evout, true, level, false);
     }
 
+    void drive_tce0_wo(u8 wo_index, bool level, bool enabled, u8 port_override = 0xFF) noexcept {
+        if (!pin_mux_ || wo_index >= 6) return;
+        u8 port_idx = (port_override != 0xFF) ? port_override : (tcaroutea_ & 0x07);
+        if (port_idx >= 6) return;
+        u8 pin_bit = (wo_index < 6) ? desc_.tca_wo_pin_bit[wo_index] : wo_index;
+
+        if (enabled) {
+            tce0_wo_enabled_mask_ |= static_cast<u8>(1U << wo_index);
+            pin_mux_->claim_pin(port_idx, pin_bit, PinOwner::timer);
+            pin_mux_->update_pin(port_idx, pin_bit, PinOwner::timer, true, level, false);
+        } else {
+            tce0_wo_enabled_mask_ &= static_cast<u8>(~(1U << wo_index));
+            bool shared = false;
+            for (u8 i = 0; i < 6; ++i) {
+                if (((tce0_wo_enabled_mask_ | tca0_wo_enabled_mask_) & (1U << i)) && desc_.tca_wo_pin_bit[i] == pin_bit) {
+                    shared = true;
+                    break;
+                }
+            }
+            if (!shared) {
+                pin_mux_->release_pin(port_idx, pin_bit, PinOwner::timer);
+            }
+        }
+    }
+
     void drive_tca0_wo(u8 wo_index, bool level, bool enabled, u8 port_override = 0xFF) noexcept {
         if (!pin_mux_ || wo_index >= 6) return;
         u8 port_idx = (port_override != 0xFF) ? port_override : (tcaroutea_ & 0x07);
@@ -395,6 +420,7 @@ private:
     u8 evoutroutea_{0};
     u8 evout_claimed_mask_{0};
     u8 tca0_wo_enabled_mask_{0};
+    u8 tce0_wo_enabled_mask_{0};
     u8 tcaroutea_{0};
     u8 tcbroutea_{0};
     PinMux* pin_mux_{nullptr};
