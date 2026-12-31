@@ -27,6 +27,8 @@ inline constexpr DeviceDescriptor attiny87 {
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x78U,
+            .adch_address = 0x79U,
             .adcsra_address = 0x7AU,
             .adcsrb_address = 0x7BU,
             .admux_address = 0x7CU,
@@ -100,6 +102,7 @@ inline constexpr DeviceDescriptor attiny87 {
             .spcr_address = 0x4CU,
             .spsr_address = 0x4DU,
             .spdr_address = 0x4EU,
+            .vector_index = 14U,
         }
     }},
 

@@ -69,6 +69,7 @@ inline constexpr DeviceDescriptor atmega2560 {
             .vector_index = 29U,
             .adcsra_reset = 0x0U, .adcsrb_reset = 0x0U, .admux_reset = 0x0U,
             .didr0_address = 0x7EU,
+            .didr2_address = 0x7DU,
             .adc_pin_address = {{ 0x2FU, 0x2FU, 0x2FU, 0x2FU, 0x2FU, 0x2FU, 0x2FU, 0x2FU, 0x106U, 0x106U, 0x106U, 0x106U, 0x106U, 0x106U, 0x106U, 0x106U }},
             .adc_pin_bit = {{ 0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U }},
             .auto_trigger_map = {{ AdcAutoTriggerSource::free_running, AdcAutoTriggerSource::analog_comparator, AdcAutoTriggerSource::external_interrupt_0, AdcAutoTriggerSource::timer0_compare_a, AdcAutoTriggerSource::timer0_overflow, AdcAutoTriggerSource::timer1_compare_b, AdcAutoTriggerSource::timer1_overflow, AdcAutoTriggerSource::timer1_capture, AdcAutoTriggerSource::none, AdcAutoTriggerSource::none, AdcAutoTriggerSource::none, AdcAutoTriggerSource::none, AdcAutoTriggerSource::none, AdcAutoTriggerSource::none, AdcAutoTriggerSource::none, AdcAutoTriggerSource::none }},

@@ -263,9 +263,9 @@ inline constexpr DeviceDescriptor atmega328pb {
         {
             .udr_address = 0xCEU, .ucsra_address = 0xC8U, .ucsrb_address = 0xC9U, .ucsrc_address = 0xCAU, .ubrrl_address = 0xCCU, .ubrrh_address = 0xCDU,
             .ucsra_reset = 0x0U, .ucsrb_reset = 0x0U, .ucsrc_reset = 0x0U,
-            .rx_vector_index = 18U,
-            .udre_vector_index = 19U,
-            .tx_vector_index = 20U,
+            .rx_vector_index = 28U,
+            .udre_vector_index = 29U,
+            .tx_vector_index = 30U,
             .u2x_mask = 0x2U, 
             .rxc_mask = 0x80U, 
             .txc_mask = 0x40U, 
@@ -335,9 +335,9 @@ inline constexpr DeviceDescriptor atmega328pb {
             .ss_pin_bit = 2U,
         },
         {
-            .spcr_address = 0x0U, .spsr_address = 0x0U, .spdr_address = 0x0U,
-            .spcr_reset = 0x0U, .spsr_reset = 0x0U, .vector_index = 17U,
-            .spe_mask = 0x0U, .spie_mask = 0x0U, .mstr_mask = 0x0U, .spif_mask = 0x0U, .wcol_mask = 0x0U, .sp2x_mask = 0x0U,
+            .spcr_address = 0xACU, .spsr_address = 0xADU, .spdr_address = 0xAEU,
+            .spcr_reset = 0x0U, .spsr_reset = 0x0U, .vector_index = 39U,
+            .spe_mask = 0x40U, .spie_mask = 0x80U, .mstr_mask = 0x10U, .spif_mask = 0x80U, .wcol_mask = 0x40U, .sp2x_mask = 0x01U,
             .pr_address = 101, .pr_bit = 2,
             .mosi_pin_address = 0x25U,
             .mosi_pin_bit = 3U,
@@ -354,15 +354,15 @@ inline constexpr DeviceDescriptor atmega328pb {
     
     .twi_count = 2U,
     .twis = {{ {
-                .twbr_address = 0x0U, .twsr_address = 0x0U, .twar_address = 0x0U, .twdr_address = 0x0U, .twcr_address = 0x0U, .twamr_address = 0x0U,
+                .twbr_address = 0xB8U, .twsr_address = 0xB9U, .twar_address = 0xBAU, .twdr_address = 0xBBU, .twcr_address = 0xBCU, .twamr_address = 0xBDU,
                 .vector_index = 24U,
-                .twint_mask = 0x80U, .twen_mask = 0x01U, .twie_mask = 0x80U, .twsto_mask = 0x03U, .twsta_mask = 0x01U, .twea_mask = 0x04U,
+                .twint_mask = 0x80U, .twen_mask = 0x04U, .twie_mask = 0x01U, .twsto_mask = 0x10U, .twsta_mask = 0x20U, .twea_mask = 0x40U,
                 .pr_address = 0, .pr_bit = 255
             },
         {
-                .twbr_address = 0x0U, .twsr_address = 0x0U, .twar_address = 0x0U, .twdr_address = 0x0U, .twcr_address = 0x0U, .twamr_address = 0x0U,
-                .vector_index = 24U,
-                .twint_mask = 0x80U, .twen_mask = 0x01U, .twie_mask = 0x80U, .twsto_mask = 0x03U, .twsta_mask = 0x01U, .twea_mask = 0x04U,
+                .twbr_address = 0xD8U, .twsr_address = 0xD9U, .twar_address = 0xDAU, .twdr_address = 0xDBU, .twcr_address = 0xDCU, .twamr_address = 0xDDU,
+                .vector_index = 40U,
+                .twint_mask = 0x80U, .twen_mask = 0x04U, .twie_mask = 0x01U, .twsto_mask = 0x10U, .twsta_mask = 0x20U, .twea_mask = 0x40U,
                 .pr_address = 0, .pr_bit = 255
             } }},
 

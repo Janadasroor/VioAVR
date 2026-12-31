@@ -27,11 +27,14 @@ inline constexpr DeviceDescriptor attiny828 {
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x78U,
+            .adch_address = 0x79U,
             .adcsra_address = 0x7AU,
             .adcsrb_address = 0x7BU,
             .admux_address = 0x7CU,
             .vector_index = 20U,
             .didr0_address = 0x7EU,
+            .didr2_address = 0xDEU,
             .admuxb_address = 0x7DU,
         }
     }},
@@ -93,6 +96,16 @@ inline constexpr DeviceDescriptor attiny828 {
     .uart_count = 1U,
     .uarts = {{
         {
+            .udr_address = 0xC6U,
+            .ucsra_address = 0xC0U,
+            .ucsrb_address = 0xC1U,
+            .ucsrc_address = 0xC2U,
+            .ubrrl_address = 0xC4U,
+            .ubrrh_address = 0xC5U,
+            .rx_vector_index = 17U,
+            .udre_vector_index = 18U,
+            .tx_vector_index = 19U,
+            .uart_index = 0U,
         }
     }},
 
@@ -142,6 +155,7 @@ inline constexpr DeviceDescriptor attiny828 {
             .spcr_address = 0x4CU,
             .spsr_address = 0x4DU,
             .spdr_address = 0x4EU,
+            .vector_index = 15U,
         }
     }},
 

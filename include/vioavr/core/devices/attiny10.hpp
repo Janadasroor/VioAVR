@@ -29,6 +29,7 @@ inline constexpr DeviceDescriptor attiny10 {
     .adcs = {{
         {
             .adcl_address = 0x19U,
+            .adch_address = 0x1AU,
             .adcsra_address = 0x1DU,
             .adcsrb_address = 0x1CU,
             .admux_address = 0x1BU,

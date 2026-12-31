@@ -225,9 +225,9 @@ inline constexpr DeviceDescriptor atmega162 {
         {
             .udr_address = 0x23U, .ucsra_address = 0x22U, .ucsrb_address = 0x21U, .ucsrc_address = 0x5CU, .ubrrl_address = 0x20U, .ubrrh_address = 0x5CU,
             .ucsra_reset = 0x0U, .ucsrb_reset = 0x0U, .ucsrc_reset = 0x0U,
-            .rx_vector_index = 19U,
-            .udre_vector_index = 21U,
-            .tx_vector_index = 23U,
+            .rx_vector_index = 20U,
+            .udre_vector_index = 22U,
+            .tx_vector_index = 24U,
             .u2x_mask = 0x2U, 
             .rxc_mask = 0x80U, 
             .txc_mask = 0x40U, 

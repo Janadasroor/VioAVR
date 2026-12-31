@@ -189,3 +189,93 @@ TEST_CASE("Audit P1 [W4-PCINT02]: ATtiny84 PCINT0 fires via GIMSK(0x5B, bit 4) a
     REQUIRE(pcint.consume_interrupt_request(req));
     CHECK(req.vector_index == 2U);
 }
+
+TEST_CASE("Audit P1 [W5-USART01]: Multi-USART ATmega & ATtiny USART descriptors have ATDF-verified vectors and UBRR") {
+    const auto* m1280 = DeviceCatalog::find("ATmega1280");
+    REQUIRE(m1280 != nullptr);
+    REQUIRE(m1280->uart_count == 4U);
+    CHECK(m1280->uarts[0].rx_vector_index == 25U);
+    CHECK(m1280->uarts[1].rx_vector_index == 36U);
+    CHECK(m1280->uarts[1].udre_vector_index == 37U);
+    CHECK(m1280->uarts[1].tx_vector_index == 38U);
+    CHECK(m1280->uarts[2].rx_vector_index == 51U);
+    CHECK(m1280->uarts[3].rx_vector_index == 54U);
+
+    const auto* m328pb = DeviceCatalog::find("ATmega328PB");
+    REQUIRE(m328pb != nullptr);
+    REQUIRE(m328pb->uart_count == 2U);
+    CHECK(m328pb->uarts[1].rx_vector_index == 28U);
+    CHECK(m328pb->uarts[1].udre_vector_index == 29U);
+    CHECK(m328pb->uarts[1].tx_vector_index == 30U);
+
+    const auto* t2313 = DeviceCatalog::find("ATtiny2313");
+    REQUIRE(t2313 != nullptr);
+    REQUIRE(t2313->uart_count == 1U);
+    CHECK(t2313->uarts[0].udr_address == 0x2CU);
+    CHECK(t2313->uarts[0].ubrrl_address == 0x29U);
+    CHECK(t2313->uarts[0].ubrrh_address == 0x22U);
+    CHECK(t2313->uarts[0].rx_vector_index == 7U);
+
+    const auto* t841 = DeviceCatalog::find("ATtiny841");
+    REQUIRE(t841 != nullptr);
+    REQUIRE(t841->uart_count == 2U);
+    CHECK(t841->uarts[0].udr_address == 0x80U);
+    CHECK(t841->uarts[0].ubrrl_address == 0x81U);
+    CHECK(t841->uarts[0].rx_vector_index == 22U);
+    CHECK(t841->uarts[1].udr_address == 0x90U);
+    CHECK(t841->uarts[1].ubrrl_address == 0x91U);
+    CHECK(t841->uarts[1].rx_vector_index == 26U);
+}
+
+TEST_CASE("Audit P1 [W5-SPI-TWI01]: ATmega328PB/324PB SPI1 & TWI0/1 and ATtiny SPI/TWI have ATDF-verified registers, masks, and vectors") {
+    const auto* m328pb = DeviceCatalog::find("ATmega328PB");
+    REQUIRE(m328pb != nullptr);
+    REQUIRE(m328pb->spi_count == 2U);
+    CHECK(m328pb->spis[1].spcr_address == 0xACU);
+    CHECK(m328pb->spis[1].spsr_address == 0xADU);
+    CHECK(m328pb->spis[1].spdr_address == 0xAEU);
+    CHECK(m328pb->spis[1].spe_mask == 0x40U);
+    CHECK(m328pb->spis[1].vector_index == 39U);
+
+    REQUIRE(m328pb->twi_count == 2U);
+    CHECK(m328pb->twis[0].twbr_address == 0xB8U);
+    CHECK(m328pb->twis[0].twcr_address == 0xBCU);
+    CHECK(m328pb->twis[0].twen_mask == 0x04U);
+    CHECK(m328pb->twis[0].twie_mask == 0x01U);
+    CHECK(m328pb->twis[0].vector_index == 24U);
+    CHECK(m328pb->twis[1].twbr_address == 0xD8U);
+    CHECK(m328pb->twis[1].twcr_address == 0xDCU);
+    CHECK(m328pb->twis[1].vector_index == 40U);
+
+    const auto* t88 = DeviceCatalog::find("ATtiny88");
+    REQUIRE(t88 != nullptr);
+    REQUIRE(t88->spi_count == 1U);
+    CHECK(t88->spis[0].vector_index == 15U);
+    REQUIRE(t88->twi_count == 1U);
+    CHECK(t88->twis[0].vector_index == 19U);
+}
+
+TEST_CASE("Audit P1 [W5-ADC01]: ATtiny ADCL/ADCH, ATmega DIDR2, and AVR-DD WCOMP vectors match ATDF") {
+    const auto* t13 = DeviceCatalog::find("ATtiny13");
+    REQUIRE(t13 != nullptr);
+    REQUIRE(t13->adc_count == 1U);
+    CHECK(t13->adcs[0].adcl_address == 0x24U);
+    CHECK(t13->adcs[0].adch_address == 0x25U);
+
+    const auto* t20 = DeviceCatalog::find("ATtiny20");
+    REQUIRE(t20 != nullptr);
+    REQUIRE(t20->adc_count == 1U);
+    CHECK(t20->adcs[0].adcl_address == 0x0EU);
+    CHECK(t20->adcs[0].adch_address == 0x0FU);
+    CHECK(t20->adcs[0].vector_index == 13U);
+
+    const auto* m2560 = DeviceCatalog::find("ATmega2560");
+    REQUIRE(m2560 != nullptr);
+    REQUIRE(m2560->adc_count == 1U);
+    CHECK(m2560->adcs[0].didr2_address == 0x7DU);
+
+    const auto* dd32 = DeviceCatalog::find("AVR64DD32");
+    REQUIRE(dd32 != nullptr);
+    REQUIRE(dd32->adc8x_count == 1U);
+    CHECK(dd32->adcs8x[0].wcomp_vector_index == 27U);
+}

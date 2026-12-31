@@ -64,6 +64,16 @@ inline constexpr DeviceDescriptor attiny104 {
     .uart_count = 1U,
     .uarts = {{
         {
+            .udr_address = 0x8U,
+            .ucsra_address = 0xEU,
+            .ucsrb_address = 0xDU,
+            .ucsrc_address = 0xCU,
+            .ubrrl_address = 0x9U,
+            .ubrrh_address = 0xAU,
+            .rx_vector_index = 13U,
+            .udre_vector_index = 14U,
+            .tx_vector_index = 15U,
+            .uart_index = 0U,
         }
     }},
 

@@ -26,6 +26,9 @@ inline constexpr DeviceDescriptor attiny26 {
     .adc_count = 1U,
     .adcs = {{
         {
+            .adcl_address = 0x24U,
+            .adch_address = 0x25U,
+            .adcsra_address = 0x26U,
             .admux_address = 0x27U,
             .vector_index = 11U,
         }
