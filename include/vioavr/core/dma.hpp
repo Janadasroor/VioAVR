@@ -49,6 +49,9 @@ private:
         u8 addrctrl{0};
         u16 srcaddr{0};
         u16 dstaddr{0};
+        u8 srcaddr2{0};
+        u8 dstaddr2{0};
+        u8 repcnt{0};
         u16 cnt{0};
         u32 remaining_count{0};
         u16 descaddr{0};
@@ -66,7 +69,7 @@ private:
     EventSystem* evsys_{nullptr};
 
     std::array<Channel, 4> channels_{};
-    std::array<AddressRange, 12> ranges_{};
+    std::array<AddressRange, 20> ranges_{};
 
     u8 ctrla_{0};
     u8 status_{0};
@@ -85,7 +88,12 @@ private:
         return cnt == 0U ? 65536U : static_cast<u32>(cnt);
     }
 
-    [[nodiscard]] bool is_enabled() const noexcept { return ctrla_ & 0x01; }
+    [[nodiscard]] bool is_enabled() const noexcept {
+        return desc_.xmega_layout ? ((ctrla_ & 0x80U) != 0U) : ((ctrla_ & 0x01U) != 0U);
+    }
+    [[nodiscard]] bool channel_enabled(u8 ctrla) const noexcept {
+        return desc_.xmega_layout ? ((ctrla & 0x80U) != 0U) : ((ctrla & 0x01U) != 0U);
+    }
     [[nodiscard]] bool reload_enabled(u8 ctrlb) const noexcept { return (ctrlb & 0x80U) != 0; }
 };
 

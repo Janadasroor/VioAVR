@@ -65,7 +65,10 @@ private:
     u8 linerr_{0};
     u8 linbtr_{0};
     u8 linbrr_{0};
+    u8 linbrrh_{0};
+    u8 lindlr_{0};
     u8 linidr_{0};
+    u8 linsel_{0};
     u8 lindat_{0};
 
     std::vector<u8> fifo_;

@@ -254,6 +254,25 @@ u16 Rtc::get_pit_period() const noexcept {
 }
 
 bool Rtc::pending_interrupt_request(InterruptRequest& request) const noexcept {
+    if (desc_.xmega_layout) {
+        // XMEGA RTC.INTCTRL: bits [1:0]=OVFINTLVL, bits [3:2]=COMPINTLVL (0=OFF, 1=LO, 2=MED, 3=HI)
+        // XMEGA RTC.INTFLAGS: bit 0=OVFIF (0x01), bit 1=COMPIF (0x02)
+        const u8 ovf_lvl = static_cast<u8>(intctrl_ & 0x03U);
+        const u8 cmp_lvl = static_cast<u8>((intctrl_ >> 2U) & 0x03U);
+        for (u8 lvl = 3U; lvl >= 1U; --lvl) {
+            if (ovf_lvl == lvl && (intflags_ & 0x01U) != 0U) {
+                request.vector_index = desc_.ovf_vector_index;
+                request.priority = lvl;
+                return true;
+            }
+            if (cmp_lvl == lvl && (intflags_ & 0x02U) != 0U && desc_.pit_vector_index != 0U) {
+                request.vector_index = desc_.pit_vector_index;
+                request.priority = lvl;
+                return true;
+            }
+        }
+        return false;
+    }
     if ((intflags_ & intctrl_) & 0x03) {
         request.vector_index = desc_.ovf_vector_index;
         return true;

@@ -6,6 +6,7 @@
 #include "vioavr/core/devices/at90pwm316.hpp"
 #include "vioavr/core/devices/atmega169p.hpp"
 #include "vioavr/core/devices/atmega2560.hpp"
+#include "vioavr/core/devices/atmega32m1.hpp"
 #include "vioavr/core/devices/atmega32u4.hpp"
 #include "vioavr/core/devices/xmega/atxmega128a1u.hpp"
 #include "vioavr/core/hex_image.hpp"
@@ -118,13 +119,14 @@ TEST_CASE("GCC firmware: ATxmega128A1U DMA/EBI/PROGMEM/HIRES/AWEX/DACB/ACA/IRCOM
     // GPIO_GPIOR0=0x00, GPIO_GPIOR1=0x01, GPIO_GPIOR2=0x02 on ATxmega128A1U
     auto r = run_until_sentinel(m, 0x00U, 0x01U, 0x02U, 1'500'000ULL);
     CHECK(r.gpior0 == 0xA5U);
-    // Bits 1..7 pass (EBI, PROGMEM, AWEX/HIRES/TCC0, DACB, ACA, IRCOM, PMIC/RTC).
-    // Bit 0 (DMA transfer) is a known descriptor gap: atxmega128a1u.hpp defines
-    // dmas[0] with channel_count = 0 (DMA_CH0_* registers at 0x0110..0x011E unmapped).
-    CHECK(r.gpior1 == 0xFEU);
+    // All 8 bits pass: DMA, EBI, PROGMEM, AWEX/HIRES/TCC0, DACB, ACA, IRCOM, PMIC/RTC (MED).
+    CHECK(r.gpior1 == 0xFFU);
     CHECK(r.gpior2 != 0x00U);
-    CHECK((m.bus().read_data(256U) & 0x80U) != 0U); // DMA_CTRL ENABLE
-    CHECK(m.bus().read_data(0x2000U) != 0x00U);     // g_rtc_hits (RTC ISR fired)
+    CHECK((m.bus().read_data(256U) & 0x80U) != 0U);      // DMA_CTRL ENABLE
+    CHECK((m.bus().read_data(0x0111U) & 0x10U) != 0U);   // DMA_CH0_CTRLB.TRNIF
+    CHECK((m.bus().read_data(0x0103U) & 0x01U) != 0U);   // DMA_INTFLAGS.CH0TRNIF
+    CHECK(m.bus().read_data(1026U) == 0x02U);            // RTC_INTCTRL = MED
+    CHECK(m.bus().read_data(0x2000U) != 0x00U);          // g_rtc_hits (RTC ISR fired)
 
     // Live peripheral checks
     CHECK(m.bus().read_data(0x0890U) == 0x01U); // HIRESC_CTRLA
@@ -238,4 +240,32 @@ TEST_CASE("GCC firmware: AT90PWM316 PROGMEM/filter/EEPROM/EUSART/PSC/DAC/AMP/AC"
     CHECK(interp.gpior1 == jit.gpior1);
     CHECK(interp.gpior2 == jit.gpior2);
     CHECK(interp.uart_tx == jit.uart_tx);
+}
+
+TEST_CASE("GCC firmware: ATmega32M1 LIN/CAN/DAC/PROGMEM/EEPROM/SRAM") {
+    const auto path = firmware_hex_path("atmega32m1_lin_can_dac_mem.hex");
+
+    auto run_mode = [&](bool jit_enabled) {
+        Machine m(devices::atmega32m1);
+        load_firmware(m, path, jit_enabled);
+
+        // GPIOR0=0x3E, GPIOR1=0x39, GPIOR2=0x3A on ATmega32M1
+        auto r = run_until_sentinel(m, 0x3EU, 0x39U, 0x3AU, 500'000ULL);
+        CHECK(r.gpior0 == 0xA5U);
+        CHECK(r.gpior1 == 0x3FU);
+        CHECK(r.gpior2 != 0x00U);
+        CHECK((m.bus().read_data(0xC9U) & 0x02U) != 0U); // LINSIR.LTXOK
+        CHECK(m.bus().read_data(0xD0U) == 0x21U);        // LINIDR
+        CHECK((m.bus().read_data(0xD8U) & 0x02U) != 0U); // CANGCON.ENASTB
+        CHECK(m.bus().read_data(0xE2U) == 0x06U);        // CANBT1
+        CHECK((m.bus().read_data(0x90U) & 0x03U) == 0x03U); // DACON DAEN|DAOE
+        CHECK(m.bus().read_data(0x91U) == 0x55U);        // DACL
+        CHECK((m.bus().read_data(0x92U) & 0x03U) == 0x02U); // DACH
+        return r;
+    };
+
+    const auto interp = run_mode(false);
+    const auto jit = run_mode(true);
+    CHECK(interp.gpior1 == jit.gpior1);
+    CHECK(interp.gpior2 == jit.gpior2);
 }

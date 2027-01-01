@@ -6,7 +6,8 @@ namespace vioavr::core {
 
 LinUART::LinUART(const LinDescriptor& desc) noexcept : desc_(desc) {
     if (desc_.ctrla_address != 0) {
-        ranges_[0] = {desc_.ctrla_address, static_cast<u16>(desc_.ctrla_address + 7)};
+        const u16 span = desc_.atmega_m1_layout ? 10U : 7U;
+        ranges_[0] = {desc_.ctrla_address, static_cast<u16>(desc_.ctrla_address + span)};
     }
 }
 
@@ -21,7 +22,10 @@ void LinUART::reset() noexcept {
     linerr_ = 0;
     linbtr_ = 0x20U;
     linbrr_ = 0;
+    linbrrh_ = 0;
+    lindlr_ = 0;
     linidr_ = 0;
+    linsel_ = 0;
     lindat_ = 0;
     state_ = State::Idle;
     fifo_.clear();
@@ -94,6 +98,22 @@ void LinUART::tick(u64 elapsed_cycles) noexcept {
 
 u8 LinUART::read(u16 address) noexcept {
     u16 offset = address - desc_.ctrla_address;
+    if (desc_.atmega_m1_layout) {
+        switch (offset) {
+            case 0: return lincr_;
+            case 1: return linsir_;
+            case 2: return linenir_;
+            case 3: return linerr_;
+            case 4: return linbtr_;
+            case 5: return linbrr_;
+            case 6: return linbrrh_;
+            case 7: return lindlr_;
+            case 8: return linidr_;
+            case 9: return linsel_;
+            case 10: return lindat_;
+            default: return 0;
+        }
+    }
     switch (offset) {
         case 0: return lincr_;
         case 1: return linsir_;
@@ -109,6 +129,16 @@ u8 LinUART::read(u16 address) noexcept {
 
 void LinUART::write(u16 address, u8 value) noexcept {
     u16 offset = address - desc_.ctrla_address;
+    if (desc_.atmega_m1_layout) {
+        switch (offset) {
+            case 6: linbrrh_ = value; return;
+            case 7: lindlr_ = value; return;
+            case 8: offset = 6; break; // LINIDR
+            case 9: linsel_ = value; return;
+            case 10: offset = 7; break; // LINDAT
+            default: break;
+        }
+    }
     switch (offset) {
         case 0: {
             lincr_ = value;

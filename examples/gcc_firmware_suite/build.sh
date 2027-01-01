@@ -15,6 +15,7 @@ TARGETS=(
     "at90can128:at90can128_can_twi_wdt_mem"
     "atmega169p:atmega169p_lcd_usi_pcint_mem"
     "at90pwm316:at90pwm316_psc_dac_amp_ac_eusart_mem"
+    "atmega32m1:atmega32m1_lin_can_dac_mem"
 )
 
 echo "=== Compiling GCC Firmware Suite ==="

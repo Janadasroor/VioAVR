@@ -949,6 +949,7 @@ struct RtcDescriptor {
     u8 pit_vector_index {};
     u8 ovf_generator_id {};
     u8 cmp_generator_id {};
+    bool xmega_layout {false};
 };
 
 struct EvsysDescriptor {
@@ -1130,6 +1131,7 @@ struct DmaDescriptor {
     u16 pr_address {0U};
     u8 pr_bit {0xFFU};
     u8 vector_index {0xFFU};
+    bool xmega_layout {false};
 };
 
 struct ZcdDescriptor {
@@ -1189,6 +1191,7 @@ struct LinDescriptor {
     u8 linsir_lrxok_mask {0x01U};
     u16 pr_address {0U};
     u8 pr_bit {0xFFU};
+    bool atmega_m1_layout {false};
 };
 
 struct PscDescriptor {

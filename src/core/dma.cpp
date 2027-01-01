@@ -24,9 +24,21 @@ Dma::Dma(const DmaDescriptor& desc) : desc_(desc) {
         add_if_valid(c.ctrla_address);
         add_if_valid(c.ctrlb_address);
         add_if_valid(c.addrctrl_address);
-        if (c.srcaddr_address != 0U) { add_if_valid(c.srcaddr_address); add_if_valid(c.srcaddr_address + 1U); }
-        if (c.dstaddr_address != 0U) { add_if_valid(c.dstaddr_address); add_if_valid(c.dstaddr_address + 1U); }
-        if (c.cnt_address != 0U) { add_if_valid(c.cnt_address); add_if_valid(c.cnt_address + 1U); }
+        if (c.srcaddr_address != 0U) {
+            add_if_valid(c.srcaddr_address);
+            add_if_valid(c.srcaddr_address + 1U);
+            if (desc_.xmega_layout) add_if_valid(c.srcaddr_address + 2U);
+        }
+        if (c.dstaddr_address != 0U) {
+            add_if_valid(c.dstaddr_address);
+            add_if_valid(c.dstaddr_address + 1U);
+            if (desc_.xmega_layout) add_if_valid(c.dstaddr_address + 2U);
+        }
+        if (c.cnt_address != 0U) {
+            add_if_valid(c.cnt_address);
+            add_if_valid(c.cnt_address + 1U);
+            if (desc_.xmega_layout) add_if_valid(c.cnt_address + 2U); // REPCNT
+        }
         if (c.descaddr_address != 0U) { add_if_valid(c.descaddr_address); add_if_valid(c.descaddr_address + 1U); }
         add_if_valid(c.trigsrc_address);
         add_if_valid(c.intctrl_address);
@@ -118,9 +130,16 @@ void Dma::start_transfer(u8 channel_idx) noexcept {
     auto& c = channels_[channel_idx];
     c.busy = true;
     c.pending_trigger = false;
-    c.xfer.trigact = c.ctrlb & 0x03U;
-    u8 burstlen = ((c.ctrla >> 2) & 0x03U);
-    c.xfer.block_size = static_cast<u8>(1U << burstlen);
+    if (desc_.xmega_layout) {
+        c.ctrla &= static_cast<u8>(~0x10U); // Self-clear TRFREQ on start
+        const u8 burstlen = c.ctrla & 0x03U;
+        c.xfer.block_size = static_cast<u8>(1U << burstlen);
+        c.xfer.trigact = (c.ctrla & 0x04U) ? 2U : 0U; // SINGLE = 1 burst per trigger
+    } else {
+        c.xfer.trigact = c.ctrlb & 0x03U;
+        u8 burstlen = ((c.ctrla >> 2) & 0x03U);
+        c.xfer.block_size = static_cast<u8>(1U << burstlen);
+    }
     c.xfer.started = true;
     c.xfer.beats_in_burst = 0;
 
@@ -192,7 +211,11 @@ void Dma::process_transfer_beats(u8 channel_idx) noexcept {
 
         // Address increment from ADDRCTRL (if separate register) or CTRLA
         u8 srcinc, dstinc;
-        if (desc_.channels[channel_idx].addrctrl_address != 0) {
+        if (desc_.xmega_layout) {
+            // XMEGA DMA_CH.ADDRCTRL: bits [5:4]=SRCDIR, bits [1:0]=DESTDIR
+            srcinc = (c.addrctrl >> 4U) & 0x03U;
+            dstinc = c.addrctrl & 0x03U;
+        } else if (desc_.channels[channel_idx].addrctrl_address != 0) {
             srcinc = (c.addrctrl >> 6) & 0x03U;
             dstinc = (c.addrctrl >> 4) & 0x03U;
         } else {
@@ -212,6 +235,9 @@ void Dma::process_transfer_beats(u8 channel_idx) noexcept {
 
         if (c.remaining_count == 0U) {
             c.intflags |= 0x01U;
+            if (desc_.xmega_layout) {
+                c.ctrlb |= 0x10U; // DMA_CH_TRNIF_bm
+            }
             sync_global_intflags();
             c.busy = false;
             c.xfer.started = false;
@@ -274,15 +300,18 @@ u8 Dma::read(u16 address) noexcept {
         if (cd.srcaddr_address != 0U) {
             if (address == cd.srcaddr_address) return static_cast<u8>(c.srcaddr & 0xFFU);
             if (address == static_cast<u16>(cd.srcaddr_address + 1U)) return static_cast<u8>((c.srcaddr >> 8U) & 0xFFU);
+            if (desc_.xmega_layout && address == static_cast<u16>(cd.srcaddr_address + 2U)) return c.srcaddr2;
         }
         if (cd.dstaddr_address != 0U) {
             if (address == cd.dstaddr_address) return static_cast<u8>(c.dstaddr & 0xFFU);
             if (address == static_cast<u16>(cd.dstaddr_address + 1U)) return static_cast<u8>((c.dstaddr >> 8U) & 0xFFU);
+            if (desc_.xmega_layout && address == static_cast<u16>(cd.dstaddr_address + 2U)) return c.dstaddr2;
         }
         if (cd.cnt_address != 0U) {
             const u16 cnt_rb = static_cast<u16>(c.remaining_count & 0xFFFFU);
             if (address == cd.cnt_address) return static_cast<u8>(cnt_rb & 0xFFU);
             if (address == static_cast<u16>(cd.cnt_address + 1U)) return static_cast<u8>((cnt_rb >> 8U) & 0xFFU);
+            if (desc_.xmega_layout && address == static_cast<u16>(cd.cnt_address + 2U)) return c.repcnt;
         }
         if (cd.descaddr_address != 0U) {
             if (address == cd.descaddr_address) return static_cast<u8>(c.descaddr & 0xFFU);
@@ -298,6 +327,10 @@ u8 Dma::read(u16 address) noexcept {
 
 void Dma::write(u16 address, u8 value) noexcept {
     if (desc_.ctrla_address != 0U && address == desc_.ctrla_address) {
+        if (desc_.xmega_layout && (value & 0x40U) != 0U) {
+            reset();
+            return;
+        }
         ctrla_ = value;
     } else if (desc_.status_address != 0U && address == desc_.status_address) {
         // Read-only status register
@@ -308,9 +341,11 @@ void Dma::write(u16 address, u8 value) noexcept {
         for (u8 i = 0; i < desc_.channel_count; ++i) {
             if (value & static_cast<u8>(1U << i)) {
                 channels_[i].intflags &= static_cast<u8>(~0x01U);
+                if (desc_.xmega_layout) channels_[i].ctrlb &= static_cast<u8>(~0x10U);
             }
             if (value & static_cast<u8>(1U << (i + 4U))) {
                 channels_[i].intflags &= static_cast<u8>(~0x02U);
+                if (desc_.xmega_layout) channels_[i].ctrlb &= static_cast<u8>(~0x20U);
             }
         }
         sync_global_intflags();
@@ -321,8 +356,8 @@ void Dma::write(u16 address, u8 value) noexcept {
             const auto& cd = desc_.channels[i];
             auto& c = channels_[i];
             if (cd.ctrla_address != 0U && address == cd.ctrla_address) {
-                const bool was_enabled = (c.ctrla & 0x01U) != 0U;
-                const bool now_enabled = (value & 0x01U) != 0U;
+                const bool was_enabled = channel_enabled(c.ctrla);
+                const bool now_enabled = channel_enabled(value);
                 c.ctrla = value;
                 if (!was_enabled && now_enabled) {
                     // Only reload on 0 -> 1 ENABLE transition; 0 maps to 65536 (DMA-01, DMA-06)
@@ -334,24 +369,44 @@ void Dma::write(u16 address, u8 value) noexcept {
                     c.xfer.beats_remaining = 0;
                     c.xfer.cycle_accumulator = 0;
                 }
+                if (desc_.xmega_layout && now_enabled && (value & 0x10U) != 0U) {
+                    // XMEGA software transfer request (TRFREQ): self-clearing trigger
+                    c.pending_trigger = true;
+                    c.ctrla &= static_cast<u8>(~0x10U);
+                }
             } else if (cd.ctrlb_address != 0U && address == cd.ctrlb_address) {
-                c.ctrlb = value;
+                if (desc_.xmega_layout) {
+                    // Bits 5:4 (ERRIF/TRNIF) are W1C; bits 3:0 (ERRINTLVL/TRNINTLVL) are RW.
+                    const u8 keep_flags = static_cast<u8>((c.ctrlb & 0x30U) & static_cast<u8>(~value));
+                    c.ctrlb = static_cast<u8>((value & 0x0FU) | keep_flags);
+                    if ((value & 0x10U) != 0U) c.intflags &= static_cast<u8>(~0x01U);
+                    if ((value & 0x20U) != 0U) c.intflags &= static_cast<u8>(~0x02U);
+                    sync_global_intflags();
+                } else {
+                    c.ctrlb = value;
+                }
             } else if (cd.addrctrl_address != 0U && address == cd.addrctrl_address) {
                 c.addrctrl = value;
             } else if (cd.srcaddr_address != 0U && address == cd.srcaddr_address) {
                 c.srcaddr = static_cast<u16>((c.srcaddr & 0xFF00U) | value);
             } else if (cd.srcaddr_address != 0U && address == static_cast<u16>(cd.srcaddr_address + 1U)) {
                 c.srcaddr = static_cast<u16>((c.srcaddr & 0x00FFU) | (static_cast<u16>(value) << 8U));
+            } else if (desc_.xmega_layout && cd.srcaddr_address != 0U && address == static_cast<u16>(cd.srcaddr_address + 2U)) {
+                c.srcaddr2 = value;
             } else if (cd.dstaddr_address != 0U && address == cd.dstaddr_address) {
                 c.dstaddr = static_cast<u16>((c.dstaddr & 0xFF00U) | value);
             } else if (cd.dstaddr_address != 0U && address == static_cast<u16>(cd.dstaddr_address + 1U)) {
                 c.dstaddr = static_cast<u16>((c.dstaddr & 0x00FFU) | (static_cast<u16>(value) << 8U));
+            } else if (desc_.xmega_layout && cd.dstaddr_address != 0U && address == static_cast<u16>(cd.dstaddr_address + 2U)) {
+                c.dstaddr2 = value;
             } else if (cd.cnt_address != 0U && address == cd.cnt_address) {
                 c.cnt = static_cast<u16>((c.cnt & 0xFF00U) | value);
-                if (!(c.ctrla & 0x01U)) c.remaining_count = effective_transfer_count(c.cnt);
+                if (!channel_enabled(c.ctrla)) c.remaining_count = effective_transfer_count(c.cnt);
             } else if (cd.cnt_address != 0U && address == static_cast<u16>(cd.cnt_address + 1U)) {
                 c.cnt = static_cast<u16>((c.cnt & 0x00FFU) | (static_cast<u16>(value) << 8U));
-                if (!(c.ctrla & 0x01U)) c.remaining_count = effective_transfer_count(c.cnt);
+                if (!channel_enabled(c.ctrla)) c.remaining_count = effective_transfer_count(c.cnt);
+            } else if (desc_.xmega_layout && cd.cnt_address != 0U && address == static_cast<u16>(cd.cnt_address + 2U)) {
+                c.repcnt = value;
             } else if (cd.descaddr_address != 0U && address == cd.descaddr_address) {
                 c.descaddr = static_cast<u16>((c.descaddr & 0xFF00U) | value);
             } else if (cd.descaddr_address != 0U && address == static_cast<u16>(cd.descaddr_address + 1U)) {
@@ -407,7 +462,7 @@ void Dma::set_event_system(EventSystem* evsys) noexcept {
                 if (user_addr >= user_base) {
                     u8 user_idx = static_cast<u8>(user_addr - user_base);
                     evsys_->register_user_callback(user_idx, [this, i](bool level) {
-                        if (level && is_enabled() && (channels_[i].ctrla & 0x01U)) {
+                        if (level && is_enabled() && channel_enabled(channels_[i].ctrla)) {
                             channels_[i].pending_trigger = true;
                         }
                     });
@@ -421,7 +476,7 @@ void Dma::on_trigger(u8 trigger_id) noexcept {
     if (!is_enabled()) return;
 
     for (u8 i = 0; i < desc_.channel_count; ++i) {
-        if (channels_[i].trigsrc == trigger_id && (channels_[i].ctrla & 0x01)) {
+        if (channels_[i].trigsrc == trigger_id && channel_enabled(channels_[i].ctrla)) {
             channels_[i].pending_trigger = true;
         }
     }

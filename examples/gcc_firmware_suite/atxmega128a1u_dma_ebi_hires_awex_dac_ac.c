@@ -64,7 +64,7 @@ int main(void) {
     DMA_CH0_DESTADDR0 = (uint8_t)(dst_addr & 0xFFU);
     DMA_CH0_DESTADDR1 = (uint8_t)(dst_addr >> 8);
     DMA_CH0_DESTADDR2 = 0x00U;
-    DMA_CH0_CTRLA = DMA_CH_ENABLE_bm | DMA_CH_SINGLE_bm | DMA_CH_BURSTLEN_1BYTE_gc;
+    DMA_CH0_CTRLA = DMA_CH_ENABLE_bm | DMA_CH_BURSTLEN_1BYTE_gc;
     DMA_CH0_CTRLA |= DMA_CH_TRFREQ_bm;
 
     for (uint16_t guard = 0; guard < 10000U; ++guard) {
@@ -135,7 +135,7 @@ int main(void) {
     PMIC_CTRL = PMIC_HILVLEN_bm | PMIC_MEDLVLEN_bm | PMIC_LOLVLEN_bm;
     RTC_PER = 5U;
     RTC_CNT = 0U;
-    RTC_INTCTRL = RTC_OVFINTLVL_LO_gc;
+    RTC_INTCTRL = RTC_OVFINTLVL_MED_gc;
     RTC_CTRL = RTC_PRESCALER_DIV1_gc;
     sei();
 
