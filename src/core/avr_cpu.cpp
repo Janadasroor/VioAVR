@@ -133,6 +133,8 @@ void AvrCpu::reset(ResetCause cause) noexcept
     reset_triggered_ = true;
     interrupt_pending_ = false;
     interrupt_depth_ = 0U;
+    rampz_ = 0U;
+    eind_ = 0U;
 #ifdef VIOAVR_HAVE_JIT
     if (jit_) jit_->invalidate_all();
 #endif
@@ -840,7 +842,7 @@ void AvrCpu::run(const u64 cycle_budget)
                         const u16 nz = static_cast<u16>(old_z + 2U);
                         regs[30] = static_cast<u8>(nz & 0xFFU);
                         regs[31] = static_cast<u8>((nz >> 8U) & 0xFFU);
-                        if (nz < old_z && bus_->device().flash_words > 65536U) {
+                        if (nz < old_z && bus_->device().flash_words >= 65536U) {
                             const u32 flash_bytes = bus_->device().flash_words * 2U;
                             const u32 max_rampz = (flash_bytes > 0x10000U) ? ((flash_bytes - 1U) >> 16U) : 0U;
                             rampz_ = (static_cast<u32>(rampz_) + 1U > max_rampz) ? 0U : static_cast<u8>(rampz_ + 1U);
@@ -2664,11 +2666,11 @@ void AvrCpu::execute_load_indirect(const u8 destination,
     }
 
     write_register(destination, read_data_bus(address));
-    advance_cycles(2U);
     if (post_increment) {
         write_register_pair(pointer_low_register, static_cast<u16>(address + 1U));
     }
     ++program_counter_;
+    advance_cycles(2U);
 }
 
 void AvrCpu::execute_store_indirect(const u16 address,
@@ -3520,7 +3522,7 @@ void AvrCpu::execute_spm(const DecodedInstruction& instruction)
     if (post_inc) {
         const u16 new_z = static_cast<u16>(old_z + 2U);
         write_register_pair(30U, new_z);
-        if (new_z < old_z && bus_->device().flash_words > 65536U) {
+        if (new_z < old_z && bus_->device().flash_words >= 65536U) {
             const u32 flash_bytes = bus_->device().flash_words * 2U;
             const u32 max_rampz = (flash_bytes > 0x10000U) ? ((flash_bytes - 1U) >> 16U) : 0U;
             rampz_ = (static_cast<u32>(rampz_) + 1U > max_rampz) ? 0U : static_cast<u8>(rampz_ + 1U);
@@ -3851,7 +3853,8 @@ void AvrCpu::execute_ijmp(const DecodedInstruction& instruction)
 void AvrCpu::execute_eijmp(const DecodedInstruction& instruction)
 {
     (void)instruction;
-    program_counter_ = (static_cast<u32>(eind_) << 16U) | z_pointer();
+    const i64 target = static_cast<i64>((static_cast<u32>(eind_) << 16U) | z_pointer());
+    program_counter_ = wrap_pc_words(target, bus_->flash_size_words());
     advance_cycles(2U);
 }
 
@@ -3890,7 +3893,8 @@ void AvrCpu::execute_icall(const DecodedInstruction& instruction)
 void AvrCpu::execute_eicall(const DecodedInstruction& instruction)
 {
     push_pc(instruction.word_address + 1U);
-    program_counter_ = (static_cast<u32>(eind_) << 16U) | z_pointer();
+    const i64 target = static_cast<i64>((static_cast<u32>(eind_) << 16U) | z_pointer());
+    program_counter_ = wrap_pc_words(target, bus_->flash_size_words());
     advance_cycles(4U);
 }
 

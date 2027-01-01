@@ -108,7 +108,9 @@ u8 Dma::compute_status() const noexcept {
 void Dma::tick(u64 elapsed_cycles) noexcept {
     if (!is_enabled() || !bus_ || desc_.channel_count == 0U) return;
 
-    const bool round_robin = ((ctrla_ & 0x0CU) == 0x0CU);
+    const bool round_robin = desc_.xmega_layout
+        ? ((ctrla_ & 0x03U) == 0x00U)
+        : ((ctrla_ & 0x0CU) == 0x0CU);
     const u8 count = desc_.channel_count;
     const u8 start_idx = round_robin ? static_cast<u8>((last_channel_ + 1U) % count) : 0U;
 
@@ -130,6 +132,8 @@ void Dma::start_transfer(u8 channel_idx) noexcept {
     auto& c = channels_[channel_idx];
     c.busy = true;
     c.pending_trigger = false;
+    c.burst_srcaddr = c.srcaddr;
+    c.burst_dstaddr = c.dstaddr;
     if (desc_.xmega_layout) {
         c.ctrla &= static_cast<u8>(~0x10U); // Self-clear TRFREQ on start
         const u8 burstlen = c.ctrla & 0x03U;
@@ -234,14 +238,52 @@ void Dma::process_transfer_beats(u8 channel_idx) noexcept {
         c.xfer.cycle_accumulator -= beat_cost;
 
         if (c.remaining_count == 0U) {
-            c.intflags |= 0x01U;
+            bool repeat_block = false;
             if (desc_.xmega_layout) {
-                c.ctrlb |= 0x10U; // DMA_CH_TRNIF_bm
+                const u8 srcreload = static_cast<u8>((c.addrctrl >> 6U) & 0x03U);
+                const u8 dstreload = static_cast<u8>((c.addrctrl >> 2U) & 0x03U);
+                // Block reload applies at end of block (even on repeat)
+                if (srcreload == 1U) c.srcaddr = c.block_srcaddr;
+                else if (srcreload == 2U) c.srcaddr = c.burst_srcaddr;
+                if (dstreload == 1U) c.dstaddr = c.block_dstaddr;
+                else if (dstreload == 2U) c.dstaddr = c.burst_dstaddr;
+
+                const bool repeat_en = (c.ctrla & 0x20U) != 0U;
+                if (repeat_en) {
+                    if (c.infinite_repeat) {
+                        repeat_block = true;
+                    } else if (c.repcnt > 1U) {
+                        c.repcnt--;
+                        repeat_block = true;
+                    } else {
+                        c.repcnt = 0U;
+                    }
+                }
+                if (!repeat_block) {
+                    // Transaction end: reload src/dst if mode is TRANSACTION (3)
+                    if (srcreload == 3U) c.srcaddr = c.srcaddr_init;
+                    if (dstreload == 3U) c.dstaddr = c.dstaddr_init;
+                    c.intflags |= 0x01U;
+                    c.ctrlb |= 0x10U; // DMA_CH_TRNIF_bm
+                    sync_global_intflags();
+                } else {
+                    c.remaining_count = effective_transfer_count(c.cnt);
+                    c.block_srcaddr = c.srcaddr;
+                    c.block_dstaddr = c.dstaddr;
+                }
+            } else {
+                c.intflags |= 0x01U;
+                sync_global_intflags();
             }
-            sync_global_intflags();
+
             c.busy = false;
             c.xfer.started = false;
             c.xfer.cycle_accumulator = 0;
+
+            if (repeat_block) {
+                start_transfer(channel_idx);
+                return;
+            }
 
             // Try to chain to next descriptor
             try_reload_descriptor(channel_idx);
@@ -253,6 +295,12 @@ void Dma::process_transfer_beats(u8 channel_idx) noexcept {
     }
 
     if (c.xfer.beats_remaining == 0U && c.remaining_count > 0U) {
+        if (desc_.xmega_layout) {
+            const u8 srcreload = static_cast<u8>((c.addrctrl >> 6U) & 0x03U);
+            const u8 dstreload = static_cast<u8>((c.addrctrl >> 2U) & 0x03U);
+            if (srcreload == 2U) c.srcaddr = c.burst_srcaddr;
+            if (dstreload == 2U) c.dstaddr = c.burst_dstaddr;
+        }
         switch (c.xfer.trigact) {
             case 0:
                 c.busy = false;
@@ -362,9 +410,17 @@ void Dma::write(u16 address, u8 value) noexcept {
                 if (!was_enabled && now_enabled) {
                     // Only reload on 0 -> 1 ENABLE transition; 0 maps to 65536 (DMA-01, DMA-06)
                     c.remaining_count = effective_transfer_count(c.cnt);
+                    c.srcaddr_init = c.srcaddr;
+                    c.dstaddr_init = c.dstaddr;
+                    c.block_srcaddr = c.srcaddr;
+                    c.block_dstaddr = c.dstaddr;
+                    if (desc_.xmega_layout) {
+                        c.infinite_repeat = ((value & 0x20U) != 0U && c.repcnt == 0U);
+                    }
                 } else if (!now_enabled) {
                     c.busy = false;
                     c.pending_trigger = false;
+                    c.infinite_repeat = false;
                     c.xfer.started = false;
                     c.xfer.beats_remaining = 0;
                     c.xfer.cycle_accumulator = 0;
@@ -424,6 +480,31 @@ void Dma::write(u16 address, u8 value) noexcept {
 }
 
 bool Dma::pending_interrupt_request(InterruptRequest& request) const noexcept {
+    if (desc_.xmega_layout) {
+        // XMEGA DMA_CHx.CTRLB: bit4=TRNIF, bit5=ERRIF, [1:0]=TRNINTLVL, [3:2]=ERRINTLVL
+        for (u8 lvl = 3U; lvl >= 1U; --lvl) {
+            for (u8 i = 0; i < desc_.channel_count; ++i) {
+                const u8 vec = (desc_.channels[i].vector_index != 0xFFU)
+                    ? desc_.channels[i].vector_index
+                    : desc_.vector_index;
+                if (vec == 0xFFU) continue;
+                const u8 ctrlb = channels_[i].ctrlb;
+                const u8 trn_lvl = static_cast<u8>(ctrlb & 0x03U);
+                const u8 err_lvl = static_cast<u8>((ctrlb >> 2U) & 0x03U);
+                if (trn_lvl == lvl && (ctrlb & 0x10U) != 0U) {
+                    request.vector_index = vec;
+                    request.priority = lvl;
+                    return true;
+                }
+                if (err_lvl == lvl && (ctrlb & 0x20U) != 0U) {
+                    request.vector_index = vec;
+                    request.priority = lvl;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
     if (desc_.vector_index == 0xFFU) return false;
     for (u8 i = 0; i < desc_.channel_count; ++i) {
         if ((channels_[i].intflags & channels_[i].intctrl & 0x03U) != 0U) {
@@ -435,15 +516,7 @@ bool Dma::pending_interrupt_request(InterruptRequest& request) const noexcept {
 }
 
 bool Dma::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (desc_.vector_index == 0xFFU) return false;
-    for (u8 i = 0; i < desc_.channel_count; ++i) {
-        const u8 pending = static_cast<u8>(channels_[i].intflags & channels_[i].intctrl & 0x03U);
-        if (pending != 0U) {
-            request.vector_index = desc_.vector_index;
-            return true;
-        }
-    }
-    return false;
+    return pending_interrupt_request(request);
 }
 
 void Dma::set_event_system(EventSystem* evsys) noexcept {

@@ -145,14 +145,18 @@ void Ebi::tick(u64 elapsed_cycles) noexcept {
 }
 
 u8 Ebi::read(u16 address) noexcept {
-    if (address == desc_.ctrl_address)              return ctrl_;
-    if (address == desc_.sdramctrla_address)        return sdramctrla_;
-    if (address == desc_.refresh_address)           return static_cast<u8>(refresh_);
-    if (address == desc_.refresh_address + 1)       return static_cast<u8>(refresh_ >> 8);
-    if (address == desc_.initdly_address)           return static_cast<u8>(initdly_);
-    if (address == desc_.initdly_address + 1)       return static_cast<u8>(initdly_ >> 8);
-    if (address == desc_.sdramctrlb_address)        return sdramctrlb_;
-    if (address == desc_.sdramctrlc_address)        return sdramctrlc_;
+    if (desc_.ctrl_address != 0U && address == desc_.ctrl_address) return ctrl_;
+    if (desc_.sdramctrla_address != 0U && address == desc_.sdramctrla_address) return sdramctrla_;
+    if (desc_.refresh_address != 0U) {
+        if (address == desc_.refresh_address) return static_cast<u8>(refresh_);
+        if (address == static_cast<u16>(desc_.refresh_address + 1U)) return static_cast<u8>(refresh_ >> 8);
+    }
+    if (desc_.initdly_address != 0U) {
+        if (address == desc_.initdly_address) return static_cast<u8>(initdly_);
+        if (address == static_cast<u16>(desc_.initdly_address + 1U)) return static_cast<u8>(initdly_ >> 8);
+    }
+    if (desc_.sdramctrlb_address != 0U && address == desc_.sdramctrlb_address) return sdramctrlb_;
+    if (desc_.sdramctrlc_address != 0U && address == desc_.sdramctrlc_address) return sdramctrlc_;
     for (u8 i = 0; i < 4; ++i) {
         u16 ca = cs_ctrla_address(desc_, i);
         if (!ca) continue;
@@ -168,7 +172,7 @@ u8 Ebi::read(u16 address) noexcept {
 }
 
 void Ebi::write(u16 address, u8 value) noexcept {
-    if (address == desc_.ctrl_address) {
+    if (desc_.ctrl_address != 0U && address == desc_.ctrl_address) {
         bool was_enabled = is_sdram_enabled();
         ctrl_ = value;
         bool now_enabled = is_sdram_enabled();
@@ -180,25 +184,25 @@ void Ebi::write(u16 address, u8 value) noexcept {
         sdram_enabled_ = now_enabled;
         for (u8 i = 0; i < 4; ++i) update_cs_range(i);
     }
-    else if (address == desc_.sdramctrla_address) {
+    else if (desc_.sdramctrla_address != 0U && address == desc_.sdramctrla_address) {
         sdramctrla_ = value;
     }
-    else if (address == desc_.refresh_address) {
+    else if (desc_.refresh_address != 0U && address == desc_.refresh_address) {
         refresh_ = (refresh_ & 0xFF00) | value;
     }
-    else if (address == desc_.refresh_address + 1) {
+    else if (desc_.refresh_address != 0U && address == static_cast<u16>(desc_.refresh_address + 1U)) {
         refresh_ = (refresh_ & 0x00FF) | (static_cast<u16>(value) << 8);
     }
-    else if (address == desc_.initdly_address) {
+    else if (desc_.initdly_address != 0U && address == desc_.initdly_address) {
         initdly_ = (initdly_ & 0xFF00) | value;
     }
-    else if (address == desc_.initdly_address + 1) {
+    else if (desc_.initdly_address != 0U && address == static_cast<u16>(desc_.initdly_address + 1U)) {
         initdly_ = (initdly_ & 0x00FF) | (static_cast<u16>(value) << 8);
     }
-    else if (address == desc_.sdramctrlb_address) {
+    else if (desc_.sdramctrlb_address != 0U && address == desc_.sdramctrlb_address) {
         sdramctrlb_ = value;
     }
-    else if (address == desc_.sdramctrlc_address) {
+    else if (desc_.sdramctrlc_address != 0U && address == desc_.sdramctrlc_address) {
         sdramctrlc_ = value;
     }
     else {
@@ -246,11 +250,19 @@ u8 Ebi::get_wait_states(u16 address) const noexcept {
     return 0;
 }
 
+bool Ebi::covers_address(u16 address) const noexcept {
+    for (const auto& cs : cs_) {
+        if (cs.enabled_ && address >= cs.start_ && address <= cs.end_) {
+            return true;
+        }
+    }
+    return false;
+}
+
 u8 Ebi::external_read(u16 address) noexcept {
     for (const auto& cs : cs_) {
         if (cs.enabled_ && address >= cs.start_ && address <= cs.end_) {
             if (address < memory_.size()) {
-                if (bus_) bus_->request_cpu_stall(cs.ctrlb_ & 0x07U);
                 return memory_[address];
             }
         }
@@ -262,7 +274,6 @@ void Ebi::external_write(u16 address, u8 value) noexcept {
     for (const auto& cs : cs_) {
         if (cs.enabled_ && address >= cs.start_ && address <= cs.end_) {
             if (address < memory_.size()) {
-                if (bus_) bus_->request_cpu_stall(cs.ctrlb_ & 0x07U);
                 memory_[address] = value;
             }
             return;

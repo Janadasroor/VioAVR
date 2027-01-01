@@ -163,7 +163,7 @@ endif()
 
 # Sanitizers
 if(VIOAVR_ENABLE_SANITIZERS)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
         add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
         add_link_options(-fsanitize=address,undefined)
     endif()
@@ -179,7 +179,7 @@ endif()
 
 # Warnings
 if(VIOAVR_ENABLE_WERROR)
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang")
         add_compile_options(-Wall -Wextra -Wpedantic -Wconversion -Wsign-conversion -Werror)
     endif()
 endif()
@@ -289,11 +289,6 @@ else()
     message(STATUS "vioavr_oscope: disabled (Qt6 Charts not found)")
 endif()
 
-if(Qt6_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tools/term/CMakeLists.txt")
-    add_subdirectory(tools/term)
-    message(STATUS "vioavr_term: enabled (Qt6 Widgets found)")
-endif()
-
 if(VIOAVR_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
@@ -320,6 +315,14 @@ install(TARGETS vioavr_core
     INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
 )
 
+if(VIOAVR_ENABLE_QT)
+    install(TARGETS vioavr_qt
+        EXPORT VioAVRTargets
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    )
+endif()
+
 # CLI apps
 install(TARGETS vioavr
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
@@ -331,13 +334,24 @@ if(HAVE_SHM_OPEN)
 endif()
 
 # Public headers
-install(DIRECTORY include/vioavr/
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/vioavr
-    FILES_MATCHING
-        PATTERN "*.hpp"
-        PATTERN "*.h"
-        PATTERN "*.hxx"
-)
+if(VIOAVR_ENABLE_QT)
+    install(DIRECTORY include/vioavr/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/vioavr
+        FILES_MATCHING
+            PATTERN "*.hpp"
+            PATTERN "*.h"
+            PATTERN "*.hxx"
+    )
+else()
+    install(DIRECTORY include/vioavr/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/vioavr
+        FILES_MATCHING
+            PATTERN "*.hpp"
+            PATTERN "*.h"
+            PATTERN "*.hxx"
+            PATTERN "qt" EXCLUDE
+    )
+endif()
 
 # CMake targets export
 install(EXPORT VioAVRTargets

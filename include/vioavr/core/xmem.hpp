@@ -41,7 +41,6 @@ private:
     // Registers
     u8 xmcra_ {0x0U};
     u8 xmcrb_ {0x0U};
-    bool enabled_ {false};
     
     // External SRAM data
     std::vector<u8> memory_;

@@ -32,6 +32,7 @@ public:
 
     void set_memory_bus(MemoryBus* bus) noexcept override { bus_ = bus; }
 
+    [[nodiscard]] bool covers_address(u16 address) const noexcept;
     [[nodiscard]] bool is_cs_active(u8 cs_index) const noexcept;
     [[nodiscard]] u16 cs_start(u8 cs_index) const noexcept;
     [[nodiscard]] u16 cs_end(u8 cs_index) const noexcept;

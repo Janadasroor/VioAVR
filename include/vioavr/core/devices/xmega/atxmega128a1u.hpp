@@ -716,6 +716,7 @@ inline constexpr DeviceDescriptor atxmega128a1u {
                     .cnt_address = 0x0114U,
                     .trigsrc_address = 0x0113U,
                     .addrctrl_address = 0x0112U,
+                    .vector_index = 6U,
                 },
                 {
                     .ctrla_address = 0x0120U,
@@ -725,6 +726,7 @@ inline constexpr DeviceDescriptor atxmega128a1u {
                     .cnt_address = 0x0124U,
                     .trigsrc_address = 0x0123U,
                     .addrctrl_address = 0x0122U,
+                    .vector_index = 7U,
                 },
                 {
                     .ctrla_address = 0x0130U,
@@ -734,6 +736,7 @@ inline constexpr DeviceDescriptor atxmega128a1u {
                     .cnt_address = 0x0134U,
                     .trigsrc_address = 0x0133U,
                     .addrctrl_address = 0x0132U,
+                    .vector_index = 8U,
                 },
                 {
                     .ctrla_address = 0x0140U,
@@ -743,6 +746,7 @@ inline constexpr DeviceDescriptor atxmega128a1u {
                     .cnt_address = 0x0144U,
                     .trigsrc_address = 0x0143U,
                     .addrctrl_address = 0x0142U,
+                    .vector_index = 9U,
                 },
             },
             .xmega_layout = true,

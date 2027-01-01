@@ -419,10 +419,8 @@ inline u8 MemoryBus::read_data(const u16 address) noexcept
         return xmem_->read_external(address);
     }
 
-    if (ebi_ != nullptr) {
-        u8 val = ebi_->external_read(address);
-        if (val != 0xFF || (address >= ebi_->cs0_start() && address <= ebi_->cs0_end()))
-            return val;
+    if (ebi_ != nullptr && ebi_->covers_address(address)) {
+        return ebi_->external_read(address);
     }
 
     return 0xFFU;
@@ -554,7 +552,7 @@ inline void MemoryBus::write_data(const u16 address, const u8 value) noexcept
         return;
     }
 
-    if (ebi_ != nullptr && address >= ebi_->cs0_start() && address <= ebi_->cs0_end()) {
+    if (ebi_ != nullptr && ebi_->covers_address(address)) {
         ebi_->external_write(address, value);
     }
 }
@@ -564,8 +562,8 @@ inline u8 MemoryBus::get_wait_states(const u16 address) const noexcept
     // Fast path: internal memory has 0 wait states
     if (address < data_.size()) return 0U;
     if (xmem_ != nullptr) return xmem_->get_wait_states(address);
-    if (ebi_ != nullptr && address >= ebi_->cs0_start() && address <= ebi_->cs0_end())
-        return ebi_->get_wait_states();
+    if (ebi_ != nullptr && ebi_->covers_address(address))
+        return ebi_->get_wait_states(address);
     return 0U;
 }
 

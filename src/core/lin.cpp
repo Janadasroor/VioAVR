@@ -49,7 +49,10 @@ void LinUART::tick(u64 elapsed_cycles) noexcept {
     if (power_reduction_enabled()) return;
     u64 lbt = linbtr_ & 0x3FU;
     if (lbt == 0U) lbt = 32U;
-    u64 bit_duration = lbt * (static_cast<u64>(linbrr_) + 1ULL);
+    const u16 brr = desc_.atmega_m1_layout
+        ? static_cast<u16>((static_cast<u16>(linbrrh_ & 0x0FU) << 8U) | linbrr_)
+        : static_cast<u16>(linbrr_);
+    u64 bit_duration = lbt * (static_cast<u64>(brr) + 1ULL);
     if (bit_duration < 8) bit_duration = 8;
 
     if (tx_active_) {
@@ -297,6 +300,15 @@ void LinUART::calculate_checksum(u8 data) noexcept {
 }
 
 u8 LinUART::get_frame_length() const noexcept {
+    if (desc_.atmega_m1_layout && lindlr_ != 0U) {
+        const u8 lcmd = lincr_ & desc_.lincr_lcmd_mask;
+        const u8 len = (lcmd == 0x01U)
+            ? static_cast<u8>((lindlr_ >> 4U) & 0x0FU)
+            : static_cast<u8>(lindlr_ & 0x0FU);
+        if (len != 0U) {
+            return (len > 8U) ? 8U : len;
+        }
+    }
     u8 conf = (lincr_ & desc_.lincr_lconf_mask) >> 4;
     switch (conf) {
         case 0: return 2;

@@ -1116,6 +1116,7 @@ struct DmaChannelDescriptor {
     u16 user_event_address {0U};
     u16 descaddr_address {0U};
     u16 addrctrl_address {0U};
+    u8 vector_index {0xFFU};
 };
 
 struct DmaDescriptor {

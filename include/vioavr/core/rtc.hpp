@@ -66,14 +66,16 @@ private:
     u32 sync_busy_cycles_pit_ {0};
     u64 internal_ticks_ {0};
     u64 pit_ticks_ {0};
-    u16 calib_accum_ {0};
+    u32 calib_accum_ {0};
     
     void handle_pit_tick();
     void handle_rtc_tick();
     void tick_core();
     void update_interrupt_state() noexcept;
     
-    bool is_rtc_enabled() const noexcept { return ctrla_ & 0x01; }
+    bool is_rtc_enabled() const noexcept {
+        return desc_.xmega_layout ? ((ctrla_ & 0x07U) != 0U) : ((ctrla_ & 0x01U) != 0U);
+    }
     bool is_pit_enabled() const noexcept { return pitctrla_ & 0x01; }
     u16 get_prescaler() const noexcept;
     u16 get_pit_period() const noexcept;

@@ -49,9 +49,16 @@ private:
         u8 addrctrl{0};
         u16 srcaddr{0};
         u16 dstaddr{0};
+        u16 srcaddr_init{0};
+        u16 dstaddr_init{0};
+        u16 block_srcaddr{0};
+        u16 block_dstaddr{0};
+        u16 burst_srcaddr{0};
+        u16 burst_dstaddr{0};
         u8 srcaddr2{0};
         u8 dstaddr2{0};
         u8 repcnt{0};
+        bool infinite_repeat{false};
         u16 cnt{0};
         u32 remaining_count{0};
         u16 descaddr{0};

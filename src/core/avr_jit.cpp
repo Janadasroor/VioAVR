@@ -122,7 +122,10 @@ void jit_write_data(JitState* state, uint16_t addr, uint8_t value) {
     if (dev.io_range.begin != 0U) {
         auto reg_range = dev.register_file_range;
         if (addr >= reg_range.begin && addr <= reg_range.end) {
-            state->gpr[addr - reg_range.begin] = value;
+            const u8 reg_idx = static_cast<u8>(addr - reg_range.begin);
+            if (!(dev.is_avr8l && reg_idx < 16U)) {
+                state->gpr[reg_idx] = value;
+            }
             return;
         }
     }
@@ -475,7 +478,6 @@ static constexpr uint8_t imm8_ldi(u16 op) {
 // 8-bit register MOV: dst = src, using MOV r/m8, r8 (0x88 /r)
 static void emit_mov8(CodeBuffer& buf, Reg8 dst, Reg8 src) {
     // opcode 88 /r: MOV r/m8, r8 (dst is r/m8, src is r8)
-    bool need_rex = static_cast<uint8_t>(dst) >= 8 || static_cast<uint8_t>(src) >= 8;
     buf.rex(false, static_cast<uint8_t>(src) >= 8, false, static_cast<uint8_t>(dst) >= 8);
     buf.emit8(0x88);
     buf.modrm(3, static_cast<uint8_t>(src) & 7, static_cast<uint8_t>(dst) & 7);
@@ -509,6 +511,11 @@ void* AvrJit::emit_to_arena(const uint8_t* data, size_t size, bool& owns_code_ou
     void* exec_mem = allocate_executable(size);
     if (!exec_mem) return nullptr;
     memcpy(exec_mem, data, size);
+    DWORD old_protect = 0;
+    if (!VirtualProtect(exec_mem, size, PAGE_EXECUTE_READ, &old_protect)) {
+        free_executable(exec_mem, size);
+        return nullptr;
+    }
     return exec_mem;
 #else
     owns_code_out = false;
@@ -563,7 +570,7 @@ void* AvrJit::emit_to_arena(const uint8_t* data, size_t size, bool& owns_code_ou
 
 void* AvrJit::allocate_executable(size_t size) {
 #ifdef _WIN32
-    void* ptr = VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    void* ptr = VirtualAlloc(nullptr, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     return ptr;
 #else
     long page_size = sysconf(_SC_PAGESIZE);

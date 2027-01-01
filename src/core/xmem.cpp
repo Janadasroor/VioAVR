@@ -27,7 +27,6 @@ std::span<const AddressRange> Xmem::mapped_ranges() const noexcept { return rang
 void Xmem::reset() noexcept {
     xmcra_ = 0U;
     xmcrb_ = 0U;
-    enabled_ = false;
     // Memory contents usually preserved or random, we'll keep existing contents
 }
 

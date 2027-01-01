@@ -472,8 +472,8 @@ function(add_doctest_group TARGET_NAME)
         endif()
     endforeach()
     
-    if((VIOAVR_ENABLE_SANITIZERS OR VIOAVR_ENABLE_COVERAGE OR CMAKE_BUILD_TYPE STREQUAL "Debug") AND group_timeout LESS 360)
-        set(group_timeout 360)
+    if((VIOAVR_ENABLE_SANITIZERS OR VIOAVR_ENABLE_COVERAGE OR CMAKE_BUILD_TYPE STREQUAL "Debug") AND group_timeout LESS 600)
+        set(group_timeout 600)
     endif()
     set_tests_properties(${TARGET_NAME} PROPERTIES TIMEOUT ${group_timeout})
     if(deps)
@@ -537,6 +537,7 @@ add_doctest_group(vioavr_golden_firmware_e2e_test golden_firmware_e2e_test.cpp)
 add_doctest_group(vioavr_cross_peripheral_cosim_stress_test cross_peripheral_cosim_stress_test.cpp)
 add_doctest_group(vioavr_gcc_firmware_memory_peripherals gcc_firmware_memory_peripherals_test.cpp)
 target_compile_definitions(vioavr_gcc_firmware_memory_peripherals PRIVATE VIOAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+add_doctest_group(vioavr_wave_t_cpu_dma_ebi_rtc_lin wave_t_cpu_dma_ebi_rtc_lin_test.cpp)
 add_doctest_group(vioavr_tests ${ALL_DOCTEST_SRCS})
 target_precompile_headers(vioavr_tests PRIVATE
     "doctest.h"
@@ -570,7 +571,11 @@ foreach(src ${NON_DOCTEST_TESTS})
     add_executable(${target_name} ${src})
     target_link_libraries(${target_name} PRIVATE VioAVR::core VioAVR::paths)
     add_test(NAME ${target_name} COMMAND ${target_name})
-    set_tests_properties(${target_name} PROPERTIES TIMEOUT 120)
+    set(standalone_timeout 120)
+    if(VIOAVR_ENABLE_SANITIZERS OR VIOAVR_ENABLE_COVERAGE OR CMAKE_BUILD_TYPE STREQUAL "Debug")
+        set(standalone_timeout 600)
+    endif()
+    set_tests_properties(${target_name} PROPERTIES TIMEOUT ${standalone_timeout})
 
     # c_api_test needs a real .hex file; inject the path via environment so
     # there are no hardcoded machine-local paths in the source code.

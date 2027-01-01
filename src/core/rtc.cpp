@@ -166,7 +166,7 @@ void Rtc::tick(u64 elapsed_cycles) noexcept {
     advance_busy(sync_busy_cycles_cmp_, status_, 0x08U);
     advance_busy(sync_busy_cycles_pit_, pitstatus_, 0x01U);
 
-    if (!(ctrla_ & 0x01) && !(pitctrla_ & 0x01)) return;
+    if (!is_rtc_enabled() && !is_pit_enabled()) return;
 
     if (is_rtc_enabled()) {
         u16 div = get_prescaler();
@@ -237,6 +237,11 @@ void Rtc::handle_pit_tick() {
 }
 
 u16 Rtc::get_prescaler() const noexcept {
+    if (desc_.xmega_layout) {
+        // XMEGA RTC.CTRL PRESCALER[2:0]: 0=OFF, 1..7 -> {1, 2, 8, 16, 64, 256, 1024}
+        static constexpr u16 kXmegaDiv[8] = {1U, 1U, 2U, 8U, 16U, 64U, 256U, 1024U};
+        return kXmegaDiv[ctrla_ & 0x07U];
+    }
     // PRESCALER[3:0]: DIV1..DIV32768 for p=0..15 (datasheet RTC.CTRLA).
     // 1U<<15 = 32768 fits u16; no clamp needed.
     u8 p = (ctrla_ >> 3) & 0x0F;
