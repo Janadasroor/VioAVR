@@ -132,8 +132,12 @@ void Machine::reset(ResetCause cause) noexcept
     pcint_shared_state_.pcifr = 0U;
     cpu_->reset(cause);
     pin_mux_->reset();
+    const auto bus_periphs = bus_->peripherals();
     for (auto& p : owned_peripherals_) {
-        p->reset();
+        const bool on_bus = std::find(bus_periphs.begin(), bus_periphs.end(), p.get()) != bus_periphs.end();
+        if (!on_bus) {
+            p->reset();
+        }
     }
 }
 

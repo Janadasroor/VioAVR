@@ -6,7 +6,9 @@
 #include <string>
 #include <thread>
 #include <atomic>
+#include <condition_variable>
 #include <memory>
+#include <mutex>
 
 namespace vioavr::core {
 
@@ -31,6 +33,9 @@ private:
     std::unique_ptr<GdbStub> gdb_stub_;
     std::unique_ptr<VcdWriter> vcd_writer_;
     std::atomic<bool> running_ {false};
+    std::mutex loop_mutex_;
+    std::condition_variable loop_cv_;
+    int active_loops_ {0};
 
     void handle_step();
     void handle_command(uint32_t cmd);

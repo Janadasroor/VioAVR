@@ -270,7 +270,6 @@ void AvrCpu::run(const u64 cycle_budget)
                 pending_cycles = 0;
                 cached_domains = active_clock_domains();
             }
-            bus_->consume_stall_cycle();
             advance_cycles(1U, cached_domains);
             continue;
         }
@@ -2439,9 +2438,12 @@ bool AvrCpu::service_interrupt_if_needed()
     state_ = CpuState::running;
     ++interrupt_depth_;
 
-    // Handle CPUINT Status
+    // Handle CPUINT / PMIC Status
     if (cpu_int != nullptr) {
-        if (cpu_int->is_lvl1_vector(request.vector_index)) {
+        if (cpu_int->is_pmic()) {
+            const u8 level = (request.priority >= 1U && request.priority <= 3U) ? request.priority : 1U;
+            cpu_int->set_executing_pmic_level(level, true);
+        } else if (cpu_int->is_lvl1_vector(request.vector_index)) {
             cpu_int->set_executing_lvl1(true);
         } else {
             cpu_int->set_executing_lvl0(true);

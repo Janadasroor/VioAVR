@@ -10,6 +10,7 @@ TraceBuffer::TraceBuffer(size_t capacity)
 
 std::vector<CpuSnapshot> TraceBuffer::snapshots() const {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (capacity_ == 0 || size_ == 0) return {};
     std::vector<CpuSnapshot> result;
     result.reserve(size_);
     
@@ -36,7 +37,7 @@ void TraceBuffer::on_instruction(u32 address, u16 opcode, std::string_view mnemo
     (void)opcode;
     (void)mnemonic;
     
-    if (!cpu_) return;
+    if (!cpu_ || capacity_ == 0) return;
 
     std::lock_guard<std::mutex> lock(mutex_);
     buffer_[head_] = cpu_->snapshot();

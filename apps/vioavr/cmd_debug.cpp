@@ -398,7 +398,7 @@ void debug_repl(DebugSession& session) {
             c("stats / status",    "Show execution statistics (cycles, IPC, memory, JIT)");
             c("help / h",          "Show this help");
             c("quit / q / exit",   "Exit debugger");
-            return;
+            continue;
         }
 
         // regs

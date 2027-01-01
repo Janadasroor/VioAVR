@@ -385,14 +385,22 @@ bool MemoryBus::pending_interrupt_request(InterruptRequest& request, const u8 ac
 
         InterruptRequest candidate {};
         if (peripheral->pending_interrupt_request(candidate)) {
-            if (cpu_int_ != nullptr && !cpu_int_->is_pmic()) {
-                // AVR8X CPUINT level masking: LVL1EX blocks all maskable interrupts;
-                // LVL0EX blocks all Level 0 interrupts while allowing Level 1 preemption.
-                if (cpu_int_->is_executing_lvl1()) {
-                    continue;
-                }
-                if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
-                    continue;
+            if (cpu_int_ != nullptr) {
+                if (cpu_int_->is_pmic()) {
+                    const u8 cand_lvl = (candidate.priority >= 1U && candidate.priority <= 3U) ? candidate.priority : 1U;
+                    const u8 status = cpu_int_->status();
+                    if ((status & 0x04U) != 0U) continue; // HILVLEX blocks all maskable interrupts
+                    if ((status & 0x02U) != 0U && cand_lvl <= 2U) continue; // MEDLVLEX blocks MED/LO
+                    if ((status & 0x01U) != 0U && cand_lvl <= 1U) continue; // LOLVLEX blocks LO
+                } else {
+                    // AVR8X CPUINT level masking: LVL1EX blocks all maskable interrupts;
+                    // LVL0EX blocks all Level 0 interrupts while allowing Level 1 preemption.
+                    if (cpu_int_->is_executing_lvl1()) {
+                        continue;
+                    }
+                    if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
+                        continue;
+                    }
                 }
             }
             bool replace = false;
@@ -493,12 +501,20 @@ bool MemoryBus::consume_interrupt_request(InterruptRequest& request, const u8 ac
 
         InterruptRequest candidate {};
         if (peripheral->pending_interrupt_request(candidate)) {
-            if (cpu_int_ != nullptr && !cpu_int_->is_pmic()) {
-                if (cpu_int_->is_executing_lvl1()) {
-                    continue;
-                }
-                if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
-                    continue;
+            if (cpu_int_ != nullptr) {
+                if (cpu_int_->is_pmic()) {
+                    const u8 cand_lvl = (candidate.priority >= 1U && candidate.priority <= 3U) ? candidate.priority : 1U;
+                    const u8 status = cpu_int_->status();
+                    if ((status & 0x04U) != 0U) continue;
+                    if ((status & 0x02U) != 0U && cand_lvl <= 2U) continue;
+                    if ((status & 0x01U) != 0U && cand_lvl <= 1U) continue;
+                } else {
+                    if (cpu_int_->is_executing_lvl1()) {
+                        continue;
+                    }
+                    if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
+                        continue;
+                    }
                 }
             }
             bool replace = false;

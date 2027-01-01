@@ -35,6 +35,7 @@
 #else
 #  include <sys/ioctl.h>
 #  include <sys/select.h>
+#  include <sys/wait.h>
 #  include <unistd.h>
 #  include <fcntl.h>
 #endif
@@ -117,7 +118,20 @@ static bool check_arduino_cli() {
     return true;
 }
 
-std::string run_cmd(const std::string& cmd) {
+std::string run_cmd_argv(const std::vector<std::string>& argv, bool merge_stderr = true) {
+    if (argv.empty()) return {};
+#ifdef _WIN32
+    // Fallback for Windows: quote each argument safely for CreateProcess/cmd.
+    std::string cmd;
+    for (size_t i = 0; i < argv.size(); ++i) {
+        if (i > 0) cmd += ' ';
+        cmd += '"';
+        for (char c : argv[i]) {
+            if (c == '"') cmd += "\\\"";
+            else cmd += c;
+        }
+        cmd += '"';
+    }
     std::array<char, 4096> buf;
     std::string result;
     std::unique_ptr<FILE, decltype(&pclose)> pipe(popen(cmd.c_str(), "r"), pclose);
@@ -127,6 +141,57 @@ std::string run_cmd(const std::string& cmd) {
     while (fgets(buf.data(), buf.size(), pipe.get()) != nullptr)
         result += buf.data();
     return result;
+#else
+    int pipefd[2];
+    if (pipe(pipefd) == -1) {
+        throw std::runtime_error(std::string("pipe failed: ") + std::strerror(errno));
+    }
+
+    pid_t pid = fork();
+    if (pid == -1) {
+        const int saved_errno = errno;
+        close(pipefd[0]);
+        close(pipefd[1]);
+        throw std::runtime_error(std::string("fork failed: ") + std::strerror(saved_errno));
+    }
+
+    if (pid == 0) {
+        close(pipefd[0]);
+        dup2(pipefd[1], STDOUT_FILENO);
+        if (merge_stderr) {
+            dup2(pipefd[1], STDERR_FILENO);
+        }
+        close(pipefd[1]);
+
+        std::vector<char*> c_argv;
+        c_argv.reserve(argv.size() + 1);
+        for (const auto& a : argv) {
+            c_argv.push_back(const_cast<char*>(a.c_str()));
+        }
+        c_argv.push_back(nullptr);
+        execvp(c_argv[0], c_argv.data());
+        _exit(127);
+    }
+
+    close(pipefd[1]);
+    std::string result;
+    std::array<char, 4096> buf;
+    while (true) {
+        ssize_t n = read(pipefd[0], buf.data(), buf.size());
+        if (n > 0) {
+            result.append(buf.data(), static_cast<size_t>(n));
+        } else if (n == -1 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    close(pipefd[0]);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) == -1 && errno == EINTR) {}
+    return result;
+#endif
 }
 
 // Locate a bootloader hex file.
@@ -245,16 +310,9 @@ static bool validate_board_options(const std::string& base_fqbn,
     std::string arduino_bin = find_arduino_cli();
     if (arduino_bin.empty()) return true; // can't validate without arduino-cli
 
-    std::ostringstream cmd;
-#ifdef _WIN32
-    cmd << arduino_bin
-#else
-    cmd << arduino_bin << " 2>&1"
-#endif
-        << " board details -b " << base_fqbn
-        << " --board-options " << board_opts;
-
-    std::string out = run_cmd(cmd.str());
+    std::string out = run_cmd_argv({
+        arduino_bin, "board", "details", "-b", base_fqbn, "--board-options", board_opts
+    });
     // If arduino-cli prints an error, it starts with "Error getting board details:"
     if (out.find("Error") != std::string::npos || out.find("invalid value") != std::string::npos) {
         // Trim the output to first meaningful line
@@ -516,18 +574,11 @@ CompileResult compile_sketch(const fs::path& sketch_path, const std::string& fqb
               << " for " << display_name << " (" << fqbn << ")"
               << Terminal::reset_all() << "\n";
 
-#ifdef _WIN32
-    std::string arduino_cmd = arduino_bin;
-#else
-    std::string arduino_cmd = arduino_bin + " 2>&1";
-#endif
-    std::ostringstream compile_cmd;
-    compile_cmd << arduino_cmd
-                << " compile --fqbn " << fqbn
-                << " --output-dir \"" << build_dir.string() << "\""
-                << " \"" << sketch_path.string() << "\"";
-
-    std::string compile_out = run_cmd(compile_cmd.str());
+    std::string compile_out = run_cmd_argv({
+        arduino_bin, "compile", "--fqbn", fqbn,
+        "--output-dir", build_dir.string(),
+        sketch_path.string()
+    });
     std::cout << compile_out;
 
     // Prefer standard sketch .hex over with_bootloader version because boards

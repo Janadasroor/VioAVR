@@ -111,6 +111,10 @@ BridgeShmServer::BridgeShmServer(const DeviceDescriptor& device, std::string ins
 
 BridgeShmServer::~BridgeShmServer() {
     stop();
+    {
+        std::unique_lock<std::mutex> lock(loop_mutex_);
+        loop_cv_.wait(lock, [this] { return active_loops_ == 0; });
+    }
     if (shm_) {
         sem_destroy(&shm_->sem_req);
         sem_destroy(&shm_->sem_ack);
@@ -141,6 +145,21 @@ void BridgeShmServer::stop() {
 }
 
 void BridgeShmServer::run_loop() {
+    struct LoopGuard {
+        BridgeShmServer& self;
+        explicit LoopGuard(BridgeShmServer& s) : self(s) {
+            std::lock_guard<std::mutex> lock(self.loop_mutex_);
+            ++self.active_loops_;
+        }
+        ~LoopGuard() {
+            {
+                std::lock_guard<std::mutex> lock(self.loop_mutex_);
+                --self.active_loops_;
+            }
+            self.loop_cv_.notify_all();
+        }
+    } guard(*this);
+
     running_ = true;
     shm_->status.store(BridgeStatus::Running);
 

@@ -77,6 +77,12 @@ inline Args parse_args(int argc, char** argv) {
         if (arg == "--help" || arg == "-h") {
             args.options["--help"] = "true";
             ++i;
+        } else if (arg == "--color" && i + 1 < argc) {
+            Terminal::set_color_mode(Terminal::parse_color_mode(argv[++i]));
+            ++i;
+        } else if (arg.substr(0, 8) == "--color=") {
+            Terminal::set_color_mode(Terminal::parse_color_mode(arg.substr(8).data()));
+            ++i;
         } else if (arg.substr(0, 2) == "--") {
             std::string key(arg.substr(2));
             if (!is_boolean_flag(key) && i + 1 < argc && argv[i + 1][0] != '-') {
@@ -84,12 +90,6 @@ inline Args parse_args(int argc, char** argv) {
             } else {
                 args.options[key] = "true";
             }
-            ++i;
-        } else if (arg == "--color" && i + 1 < argc) {
-            Terminal::set_color_mode(Terminal::parse_color_mode(argv[++i]));
-            ++i;
-        } else if (arg.substr(0, 8) == "--color=") {
-            Terminal::set_color_mode(Terminal::parse_color_mode(arg.substr(8).data()));
             ++i;
         } else if (arg.substr(0, 1) == "-") {
             std::string key(1, arg[1]);

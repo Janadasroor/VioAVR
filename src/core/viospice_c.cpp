@@ -488,7 +488,12 @@ uint8_t vioavr_hc05_read_tx_byte(VioSpiceHandle handle) {
 
 void vioavr_hc05_inject_data(VioSpiceHandle handle, const uint8_t* data, uint16_t len) {
     auto* spice = to_spice(handle);
-    if (spice) spice->hc05().inject_external_data(data, len);
+    if (!spice) return;
+    if (len > 0 && data == nullptr) {
+        spice->set_error("Null data buffer in vioavr_hc05_inject_data", VIOAVR_ERR_INVALID_PARAM);
+        return;
+    }
+    spice->hc05().inject_external_data(data, len);
 }
 
 void vioavr_set_hc05_pty_fd(VioSpiceHandle handle, int fd) {

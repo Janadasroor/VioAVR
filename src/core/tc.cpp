@@ -367,6 +367,7 @@ bool Tc::pending_interrupt_request(InterruptRequest& request) const noexcept {
             if (s.vec != 0U && s.level == lvl && (intflags_ & s.flag) != 0U) {
                 request.vector_index = s.vec;
                 request.source_id = 0U;
+                request.priority = lvl;
                 return true;
             }
         }

@@ -51,6 +51,7 @@ std::span<const AddressRange> WatchdogTimer::mapped_ranges() const noexcept
 
 void WatchdogTimer::reset() noexcept
 {
+    cpu_.bus().scheduler().cancel(watchdog_callback, this);
     wdtcsr_ = 0U;
     cycles_left_ = 0U;
     timed_sequence_active_ = false;

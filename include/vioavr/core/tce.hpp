@@ -59,7 +59,7 @@ private:
 
     std::string name_;
     const TceDescriptor desc_;
-    std::array<AddressRange, 8> ranges_;
+    std::array<AddressRange, 24> ranges_{};
     MemoryBus* bus_ {};
     EventSystem* evsys_ {};
     PortMux* port_mux_ {};

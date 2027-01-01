@@ -406,6 +406,7 @@ u8 Hc05::read_injected_byte() {
 }
 
 void Hc05::inject_external_data(const u8* data, u16 len) {
+    if (!data || len == 0) return;
     for (u16 i = 0; i < len; i++) {
         if (ext_rx_count_ >= FIFO_SIZE) break;
         ext_rx_fifo_[ext_rx_head_] = data[i];

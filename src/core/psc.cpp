@@ -312,6 +312,7 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
             fault_active_ = true;
             pifr_ |= desc_.capt_flag_mask; // Fault interrupt
             if (bus_) bus_->request_analysis_freeze();
+            update_outputs();
         } else if (!fault_occured && fault_active_) {
             if (prfm_a == 0x06 || prfm_b == 0x06) { // Auto-restart mode
                 fault_active_ = false;
@@ -577,20 +578,30 @@ void Psc::update_outputs() noexcept {
         const u8 pom_a = pom_ & 0x0FU;
         const u8 pom_b = static_cast<u8>((pom_ >> 4U) & 0x0FU);
         if (pom_a != 0U) {
-            const bool a_mix = ((pom_a & 0x01U) && output_a_) ||
-                               ((pom_a & 0x02U) && output_b_) ||
-                               ((pom_a & 0x04U) && output_c_) ||
-                               ((pom_a & 0x08U) && output_d_);
-            phys_a = a_mix;
-            phys_b = !a_mix;
+            if (fault_active_) {
+                phys_a = false;
+                phys_b = false;
+            } else {
+                const bool a_mix = ((pom_a & 0x01U) && output_a_) ||
+                                   ((pom_a & 0x02U) && output_b_) ||
+                                   ((pom_a & 0x04U) && output_c_) ||
+                                   ((pom_a & 0x08U) && output_d_);
+                phys_a = a_mix;
+                phys_b = !a_mix;
+            }
         }
         if (pom_b != 0U) {
-            const bool c_mix = ((pom_b & 0x01U) && output_a_) ||
-                               ((pom_b & 0x02U) && output_b_) ||
-                               ((pom_b & 0x04U) && output_c_) ||
-                               ((pom_b & 0x08U) && output_d_);
-            phys_c = c_mix;
-            phys_d = !c_mix;
+            if (fault_active_) {
+                phys_c = false;
+                phys_d = false;
+            } else {
+                const bool c_mix = ((pom_b & 0x01U) && output_a_) ||
+                                   ((pom_b & 0x02U) && output_b_) ||
+                                   ((pom_b & 0x04U) && output_c_) ||
+                                   ((pom_b & 0x08U) && output_d_);
+                phys_c = c_mix;
+                phys_d = !c_mix;
+            }
         }
     }
 

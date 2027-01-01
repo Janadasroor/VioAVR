@@ -2,45 +2,57 @@
 #include "vioavr/core/memory_bus.hpp"
 #include "vioavr/core/evsys.hpp"
 #include "vioavr/core/port_mux.hpp"
+#include <algorithm>
 
 namespace vioavr::core {
 
 Tce::Tce(std::string name, const TceDescriptor& desc) noexcept
     : name_(std::move(name)), desc_(desc) {
-    u8 ri = 0;
-    auto add_range = [&](u16 addr) {
-        if (addr == 0) return;
-        for (u8 j = 0; j < ri; ++j) {
-            if (addr >= ranges_[j].begin && addr <= ranges_[j].end) return;
-        }
-        bool merged = false;
-        for (u8 j = 0; j < ri; ++j) {
-            if (addr == ranges_[j].end + 1) { ranges_[j].end = addr; merged = true; break; }
-            if (addr == ranges_[j].begin - 1) { ranges_[j].begin = addr; merged = true; break; }
-        }
-        if (!merged && ri < ranges_.size()) { ranges_[ri++] = {addr, addr}; }
+    std::array<u16, 36> addrs{};
+    size_t n = 0;
+    auto push_addr = [&](u16 addr) {
+        if (addr != 0 && n < addrs.size()) addrs[n++] = addr;
     };
-    add_range(desc_.ctrla_address);
-    add_range(desc_.ctrlb_address);
-    add_range(desc_.ctrlc_address);
-    add_range(desc_.ctrleclr_address);
-    add_range(desc_.ctrleset_address);
-    add_range(desc_.ctrlfclr_address);
-    add_range(desc_.ctrlfset_address);
-    add_range(desc_.evgenctrl_address);
-    add_range(desc_.evctrl_address);
-    add_range(desc_.intctrl_address);
-    add_range(desc_.intflags_address);
-    add_range(desc_.dbgctrl_address);
-    add_range(desc_.tcnt_address);
-    add_range(desc_.period_address);
-    add_range(desc_.cmp0_address);
-    add_range(desc_.cmp1_address);
-    add_range(desc_.cmp2_address);
-    add_range(desc_.perbuf_address);
-    add_range(desc_.cmp0buf_address);
-    add_range(desc_.cmp1buf_address);
-    add_range(desc_.cmp2buf_address);
+    auto push_reg16 = [&](u16 addr) {
+        if (addr != 0) {
+            push_addr(addr);
+            if (addr < 0xFFFFU) push_addr(static_cast<u16>(addr + 1U));
+        }
+    };
+    push_addr(desc_.ctrla_address);
+    push_addr(desc_.ctrlb_address);
+    push_addr(desc_.ctrlc_address);
+    push_addr(desc_.ctrleclr_address);
+    push_addr(desc_.ctrleset_address);
+    push_addr(desc_.ctrlfclr_address);
+    push_addr(desc_.ctrlfset_address);
+    push_addr(desc_.evgenctrl_address);
+    push_addr(desc_.evctrl_address);
+    push_addr(desc_.intctrl_address);
+    push_addr(desc_.intflags_address);
+    push_addr(desc_.dbgctrl_address);
+    push_addr(desc_.temp_address);
+    push_reg16(desc_.tcnt_address);
+    push_reg16(desc_.period_address);
+    push_reg16(desc_.cmp0_address);
+    push_reg16(desc_.cmp1_address);
+    push_reg16(desc_.cmp2_address);
+    push_reg16(desc_.perbuf_address);
+    push_reg16(desc_.cmp0buf_address);
+    push_reg16(desc_.cmp1buf_address);
+    push_reg16(desc_.cmp2buf_address);
+
+    std::sort(addrs.begin(), addrs.begin() + static_cast<std::ptrdiff_t>(n));
+    size_t ri = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const u16 a = addrs[i];
+        if (ri > 0 && a <= ranges_[ri - 1].end) continue;
+        if (ri > 0 && a == static_cast<u16>(ranges_[ri - 1].end + 1U)) {
+            ranges_[ri - 1].end = a;
+        } else if (ri < ranges_.size()) {
+            ranges_[ri++] = {a, a};
+        }
+    }
     for (; ri < ranges_.size(); ++ri) ranges_[ri] = {0, 0};
 }
 
