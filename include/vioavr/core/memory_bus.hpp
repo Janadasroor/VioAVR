@@ -407,6 +407,9 @@ inline u8 MemoryBus::read_data(const u16 address) noexcept
                 value |= 0x40U; // RWWSB
             }
         }
+        if (__builtin_expect(trace_hook_ != nullptr && trace_hook_->is_active(), 0)) {
+            trace_hook_->on_memory_read(address, value);
+        }
         return value;
     }
 
@@ -535,6 +538,9 @@ inline void MemoryBus::write_data(const u16 address, const u8 value) noexcept
                 lpm_special_mode_timeout_ = 5U;
                 last_spmcsr_val_ = value;
             }
+        }
+        if (__builtin_expect(trace_hook_ != nullptr && trace_hook_->is_active(), 0)) {
+            trace_hook_->on_memory_write(address, value);
         }
         return;
     }

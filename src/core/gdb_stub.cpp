@@ -391,9 +391,11 @@ void GdbStub::handle_packet(const std::string& packet) {
         case 'z': // Remove breakpoint
             handle_breakpoint_remove(packet);
             break;
-        case 'v': // vCont or other v packet
+        case 'v': // vCont, vFlash*, or other v packet
             if (packet.find("vCont") == 0) {
                 handle_vcont(packet);
+            } else if (packet.rfind("vFlash", 0) == 0) {
+                handle_vflash(packet);
             } else {
                 send_packet("");
             }
@@ -584,7 +586,7 @@ void GdbStub::handle_continue() {
 
 void GdbStub::handle_vcont(const std::string& cmd) {
     if (cmd == "vCont?") {
-        send_packet("vCont;c;s;C;S");
+        send_packet("vCont;c;s");
         return;
     }
 
@@ -593,6 +595,64 @@ void GdbStub::handle_vcont(const std::string& cmd) {
         handle_continue();
     } else if (cmd.find("vCont;s") == 0) {
         handle_step();
+    } else {
+        send_packet("");
+    }
+}
+
+void GdbStub::handle_vflash(const std::string& cmd) {
+    if (cmd.rfind("vFlashErase:", 0) == 0) {
+        const size_t colon = cmd.find(':');
+        const size_t comma = cmd.find(',', colon + 1);
+        if (comma == std::string::npos || comma <= colon + 1 || comma + 1 >= cmd.size()) {
+            send_packet("E01");
+            return;
+        }
+        uint64_t addr64 = 0, len64 = 0;
+        if (!parse_strict_hex_u64(cmd.substr(colon + 1, comma - colon - 1), addr64) ||
+            !parse_strict_hex_u64(cmd.substr(comma + 1), len64) ||
+            addr64 > 0x7FFFFFU || len64 > 0x800000U) {
+            send_packet("E01");
+            return;
+        }
+        std::lock_guard<std::mutex> lock(cpu_mutex_);
+        const uint32_t start_word = static_cast<uint32_t>(addr64 / 2U);
+        const uint32_t end_word = static_cast<uint32_t>((addr64 + len64 + 1U) / 2U);
+        for (uint32_t w = start_word; w < end_word && w < bus_.flash_size_words(); ++w) {
+            bus_.write_program_word(w, 0xFFFFU);
+        }
+        send_packet("OK");
+    } else if (cmd.rfind("vFlashWrite:", 0) == 0) {
+        const size_t colon1 = cmd.find(':');
+        const size_t colon2 = cmd.find(':', colon1 + 1);
+        if (colon2 == std::string::npos || colon2 <= colon1 + 1) {
+            send_packet("E01");
+            return;
+        }
+        uint64_t addr64 = 0;
+        if (!parse_strict_hex_u64(cmd.substr(colon1 + 1, colon2 - colon1 - 1), addr64) ||
+            addr64 > 0x7FFFFFU) {
+            send_packet("E01");
+            return;
+        }
+        const std::string data = cmd.substr(colon2 + 1);
+        std::lock_guard<std::mutex> lock(cpu_mutex_);
+        for (size_t i = 0; i < data.size(); ++i) {
+            const uint64_t byte_addr = addr64 + i;
+            const uint32_t word_addr = static_cast<uint32_t>(byte_addr >> 1U);
+            if (word_addr >= bus_.flash_size_words()) break;
+            u16 word = bus_.flash_words()[word_addr];
+            const u8 b = static_cast<u8>(data[i]);
+            if ((byte_addr & 1U) == 0U) {
+                word = static_cast<u16>((word & 0xFF00U) | b);
+            } else {
+                word = static_cast<u16>((word & 0x00FFU) | (static_cast<u16>(b) << 8U));
+            }
+            bus_.write_program_word(word_addr, word);
+        }
+        send_packet("OK");
+    } else if (cmd == "vFlashDone") {
+        send_packet("OK");
     } else {
         send_packet("");
     }
@@ -611,7 +671,39 @@ void GdbStub::handle_step() {
 
 void GdbStub::handle_query(const std::string& cmd) {
     if (cmd.rfind("qSupported", 0) == 0) {
-        send_packet("PacketSize=2000;hwbreak+;swbreak+;vCont+");
+        send_packet("PacketSize=2000;hwbreak+;swbreak+;vCont+;qXfer:memory-map:read+");
+    } else if (cmd.rfind("qXfer:memory-map:read::", 0) == 0) {
+        const std::string args = cmd.substr(std::strlen("qXfer:memory-map:read::"));
+        const size_t comma = args.find(',');
+        if (comma == std::string::npos || comma == 0 || comma + 1 >= args.size()) {
+            send_packet("E01");
+            return;
+        }
+        uint64_t offset = 0, length = 0;
+        if (!parse_strict_hex_u64(args.substr(0, comma), offset) ||
+            !parse_strict_hex_u64(args.substr(comma + 1), length)) {
+            send_packet("E01");
+            return;
+        }
+        const uint32_t flash_bytes = bus_.flash_size_words() * 2U;
+        const uint32_t block_size = bus_.device().flash_page_size > 0
+                                        ? static_cast<uint32_t>(bus_.device().flash_page_size) * 2U
+                                        : 128U;
+        std::ostringstream xml;
+        xml << "<memory-map>"
+            << "<memory type=\"flash\" start=\"0x0\" length=\"0x" << std::hex << flash_bytes << "\">"
+            << "<property name=\"blocksize\">0x" << block_size << "</property>"
+            << "</memory>"
+            << "<memory type=\"ram\" start=\"0x800000\" length=\"0x10000\"/>"
+            << "</memory-map>";
+        const std::string body = xml.str();
+        if (offset >= body.size()) {
+            send_packet("l");
+        } else {
+            const size_t chunk = static_cast<size_t>(std::min<uint64_t>(length, body.size() - offset));
+            const char prefix = (offset + chunk >= body.size()) ? 'l' : 'm';
+            send_packet(prefix + body.substr(static_cast<size_t>(offset), chunk));
+        }
     } else if (cmd.find("qAttached") == 0) {
         send_packet("1");
     } else if (cmd.find("qfThreadInfo") == 0) {
@@ -691,7 +783,7 @@ void GdbStub::handle_breakpoint_set(const std::string& cmd) {
     // Z<type>,addr,kind
     if (cmd.size() < 4) { send_packet("E01"); return; }
     const char type = cmd[1];
-    if (type != '0' && type != '1') {
+    if (type < '0' || type > '4') {
         send_packet(""); // Unsupported watchpoint type
         return;
     }
@@ -711,7 +803,13 @@ void GdbStub::handle_breakpoint_set(const std::string& cmd) {
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    breakpoints_.insert(static_cast<uint32_t>(addr64));
+    if (type == '0' || type == '1') {
+        breakpoints_.insert(static_cast<uint32_t>(addr64));
+    } else {
+        const u16 data_addr = static_cast<u16>((addr64 >= 0x800000ULL) ? (addr64 - 0x800000ULL) : addr64);
+        if (type == '2' || type == '4') write_watchpoints_.insert(data_addr);
+        if (type == '3' || type == '4') read_watchpoints_.insert(data_addr);
+    }
     send_packet("OK");
 }
 
@@ -719,7 +817,7 @@ void GdbStub::handle_breakpoint_remove(const std::string& cmd) {
     // z<type>,addr,kind
     if (cmd.size() < 4) { send_packet("E01"); return; }
     const char type = cmd[1];
-    if (type != '0' && type != '1') {
+    if (type < '0' || type > '4') {
         send_packet(""); // Unsupported watchpoint type
         return;
     }
@@ -739,7 +837,13 @@ void GdbStub::handle_breakpoint_remove(const std::string& cmd) {
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    breakpoints_.erase(static_cast<uint32_t>(addr64));
+    if (type == '0' || type == '1') {
+        breakpoints_.erase(static_cast<uint32_t>(addr64));
+    } else {
+        const u16 data_addr = static_cast<u16>((addr64 >= 0x800000ULL) ? (addr64 - 0x800000ULL) : addr64);
+        if (type == '2' || type == '4') write_watchpoints_.erase(data_addr);
+        if (type == '3' || type == '4') read_watchpoints_.erase(data_addr);
+    }
     send_packet("OK");
 }
 
@@ -758,6 +862,42 @@ void GdbStub::on_instruction(u32 address, u16 opcode, std::string_view mnemonic)
         bool expected = true;
         if (waiting_for_stop_.compare_exchange_strong(expected, false)) {
             send_packet("S05");
+        }
+    }
+}
+
+void GdbStub::on_memory_read(u16 address, u8 value) {
+    (void)value;
+    bool hit = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        hit = (read_watchpoints_.count(address) != 0);
+    }
+    if (hit) {
+        cpu_.halt();
+        bool expected = true;
+        if (waiting_for_stop_.compare_exchange_strong(expected, false)) {
+            std::ostringstream ss;
+            ss << "T05rwatch:" << std::hex << (0x800000U + address) << ";";
+            send_packet(ss.str());
+        }
+    }
+}
+
+void GdbStub::on_memory_write(u16 address, u8 value) {
+    (void)value;
+    bool hit = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        hit = (write_watchpoints_.count(address) != 0);
+    }
+    if (hit) {
+        cpu_.halt();
+        bool expected = true;
+        if (waiting_for_stop_.compare_exchange_strong(expected, false)) {
+            std::ostringstream ss;
+            ss << "T05watch:" << std::hex << (0x800000U + address) << ";";
+            send_packet(ss.str());
         }
     }
 }

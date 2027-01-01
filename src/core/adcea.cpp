@@ -188,7 +188,9 @@ void AdcEa::complete_conversion() noexcept {
     bool leftadj = (ctrlf_ & 0x10) != 0;
     const u32 result_raw = diff ? static_cast<u32>(acc_signed) : acc_unsigned;
     if (leftadj) {
-        result_ = result_raw << (16 - resolution);
+        const u8 eff_bits = static_cast<u8>(resolution + sampnum);
+        const u8 shift = (eff_bits < 16U) ? static_cast<u8>(16U - eff_bits) : 0U;
+        result_ = result_raw << shift;
     } else {
         result_ = result_raw;
     }

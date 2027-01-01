@@ -33,6 +33,8 @@ public:
     
     [[nodiscard]] bool get_channel_level(u8 channel_index) const noexcept;
     [[nodiscard]] bool get_user_level(u8 user_index) const noexcept;
+    [[nodiscard]] bool get_sync_channel_level(u8 channel_index) const noexcept;
+    [[nodiscard]] bool get_sync_user_level(u8 user_index) const noexcept;
     
     // Callbacks for users
     // Callbacks for users: true = active/high/rising, false = inactive/low/falling

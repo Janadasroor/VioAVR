@@ -117,7 +117,7 @@ void XmegaAc::update_window() noexcept {
 
     bool trigger = false;
     switch (wintmode) {
-        case 1: trigger = (wstate == 3U); break; // ABOVE
+        case 1: trigger = (wstate >= 2U); break; // ABOVE (wstate == 2 or 3)
         case 2: trigger = (wstate == 0U); break; // BELOW
         case 3: trigger = true; break;           // OUTSIDE/INSIDE change
     }

@@ -40,7 +40,12 @@ VcdWriter::~VcdWriter() {
 void VcdWriter::add_signal(const std::string& name, int width, const std::string& id) {
     if (width <= 0 || width > 64) return;
     if (!is_valid_vcd_token(name) || !is_valid_vcd_token(id)) return;
-    signals_[id] = {name, width, 0, false};
+    signals_[id] = {name, width, false, 0, 0.0, false};
+}
+
+void VcdWriter::add_real_signal(const std::string& name, const std::string& id) {
+    if (!is_valid_vcd_token(name) || !is_valid_vcd_token(id)) return;
+    signals_[id] = {name, 64, true, 0, 0.0, false};
 }
 
 void VcdWriter::write_header() {
@@ -59,7 +64,11 @@ void VcdWriter::write_header() {
     file_ << "$scope module top $end\n";
 
     for (const auto& [id, sig] : signals_) {
-        file_ << "$var wire " << sig.width << " " << id << " " << sig.name << " $end\n";
+        if (sig.is_real) {
+            file_ << "$var real 64 " << id << " " << sig.name << " $end\n";
+        } else {
+            file_ << "$var wire " << sig.width << " " << id << " " << sig.name << " $end\n";
+        }
     }
 
     file_ << "$upscope $end\n";
@@ -67,13 +76,14 @@ void VcdWriter::write_header() {
     file_ << "$dumpvars\n";
     file_ << "$end\n";
     file_.flush();
+    timestamps_since_flush_ = 0;
 }
 
 void VcdWriter::update_signal(const std::string& id, uint64_t value) {
     if (!file_.is_open() || !file_.good()) return;
 
     auto it = signals_.find(id);
-    if (it == signals_.end()) return;
+    if (it == signals_.end() || it->second.is_real) return;
     if (it->second.width <= 0 || it->second.width > 64) return;
 
     const uint64_t masked = mask_to_width(value, it->second.width);
@@ -92,13 +102,36 @@ void VcdWriter::update_signal(const std::string& id, uint64_t value) {
     }
 }
 
+void VcdWriter::update_real_signal(const std::string& id, double value) {
+    if (!file_.is_open() || !file_.good()) return;
+
+    auto it = signals_.find(id);
+    if (it == signals_.end() || !it->second.is_real) return;
+
+    if (!it->second.has_value || it->second.last_real_value != value) {
+        file_ << "r" << std::setprecision(16) << value << " " << id << "\n";
+        it->second.last_real_value = value;
+        it->second.has_value = true;
+    }
+}
+
 void VcdWriter::next_timestamp(uint64_t ns) {
     if (!file_.is_open() || !file_.good()) return;
 
     if (ns > current_time_) {
         current_time_ = ns;
         file_ << "#" << current_time_ << "\n";
+        if (++timestamps_since_flush_ >= kFlushInterval) {
+            file_.flush();
+            timestamps_since_flush_ = 0;
+        }
+    }
+}
+
+void VcdWriter::flush() {
+    if (file_.is_open() && file_.good()) {
         file_.flush();
+        timestamps_since_flush_ = 0;
     }
 }
 

@@ -97,7 +97,8 @@ void Adc10b::start_conversion() noexcept {
     if (sampdur < 2) sampdur = 2;
     u8 mode = (command_ >> 4) & 0x07;
     u8 resolution = (mode == 0x00) ? 8 : 10;
-    u32 sample_count = 1U << (ctrlf_ & 0x07U);
+    const u8 sampnum = (ctrlf_ & 0x0FU) <= 10U ? static_cast<u8>(ctrlf_ & 0x0FU) : 10U;
+    const u32 sample_count = 1U << sampnum;
 
     u32 total_cycles = sampdur * presc_div + resolution * presc_div + 1;
     total_cycles *= sample_count;
@@ -129,7 +130,8 @@ void Adc10b::complete_conversion() noexcept {
         raw = static_cast<u16>((vin / vref) * 1023.0 + 0.5);
     }
 
-    const u32 sample_count = 1U << (ctrlf_ & 0x07U);
+    const u8 sampnum = (ctrlf_ & 0x0FU) <= 10U ? static_cast<u8>(ctrlf_ & 0x0FU) : 10U;
+    const u32 sample_count = 1U << sampnum;
     u8 mode = (command_ >> 4) & 0x07;
     u8 resolution = (mode == 0x00) ? 8 : 10;
     if (resolution == 8) {
@@ -137,6 +139,9 @@ void Adc10b::complete_conversion() noexcept {
     } else {
         const u32 acc = static_cast<u32>(raw & 0x3FFU) * sample_count;
         result_ = static_cast<u16>(acc > 0xFFFFU ? 0xFFFFU : acc);
+    }
+    if ((ctrlf_ & 0x10U) != 0U && sampnum == 0U) {
+        result_ = static_cast<u16>(result_ << (16U - resolution));
     }
 
     sample_ = raw & 0x3FF;
@@ -248,7 +253,7 @@ void Adc10b::write(u16 address, u8 value) noexcept {
     else if (address == desc_.ctrlc_address) ctrlc_ = value & 0x07;
     else if (address == desc_.ctrld_address) ctrld_ = value & 0x07;
     else if (address == desc_.ctrle_address) ctrle_ = value & 0x1F;
-    else if (address == desc_.ctrlf_address) ctrlf_ = value & 0x47;
+    else if (address == desc_.ctrlf_address) ctrlf_ = value & 0x5F;
     else if (address == desc_.intctrl_address) {
         intctrl_ = value;
         update_interrupt_state();

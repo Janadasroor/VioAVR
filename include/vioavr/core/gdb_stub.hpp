@@ -92,8 +92,8 @@ public:
     void on_instruction(u32 address, u16 opcode, std::string_view mnemonic) override;
     void on_register_write([[maybe_unused]] u8 index, [[maybe_unused]] u8 value) override {}
     void on_sreg_write([[maybe_unused]] u8 value) override {}
-    void on_memory_read([[maybe_unused]] u16 address, [[maybe_unused]] u8 value) override {}
-    void on_memory_write([[maybe_unused]] u16 address, [[maybe_unused]] u8 value) override {}
+    void on_memory_read(u16 address, u8 value) override;
+    void on_memory_write(u16 address, u8 value) override;
     void on_interrupt([[maybe_unused]] u8 vector) override {}
 
 private:
@@ -115,6 +115,7 @@ private:
     void handle_step();
     void handle_continue();
     void handle_vcont(const std::string& cmd);
+    void handle_vflash(const std::string& cmd);
     void handle_breakpoint_set(const std::string& cmd);
     void handle_breakpoint_remove(const std::string& cmd);
 
@@ -136,6 +137,8 @@ private:
     std::atomic<bool> running_ {false};
     std::atomic<bool> waiting_for_stop_ {false};
     std::set<u32> breakpoints_;
+    std::set<u16> write_watchpoints_;
+    std::set<u16> read_watchpoints_;
     mutable std::mutex mutex_;
     mutable std::mutex send_mutex_;
     mutable std::mutex cpu_mutex_;

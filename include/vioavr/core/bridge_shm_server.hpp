@@ -36,6 +36,7 @@ private:
     std::mutex loop_mutex_;
     std::condition_variable loop_cv_;
     int active_loops_ {0};
+    uint32_t last_pc_ {0};
 
     void handle_step();
     void handle_command(uint32_t cmd);
