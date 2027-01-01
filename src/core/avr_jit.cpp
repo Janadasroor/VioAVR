@@ -164,6 +164,7 @@ void jit_write_data(JitState* state, uint16_t addr, uint8_t value) {
     }
     state->bus->write_data(addr, value);
     if ((state->reset_triggered_ptr != nullptr && *state->reset_triggered_ptr) ||
+        state->bus->should_stall_cpu(state->pc) ||
         ((state->sreg & 0x80U) != 0U && state->bus->interrupts_dirty())) {
         state->cycle_budget_limit = 0;
     }
