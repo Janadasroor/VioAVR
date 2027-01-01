@@ -83,6 +83,8 @@ void CanBus::reset() noexcept {
     
     tx_wait_cycles_ = 0;
     current_tx_mob_ = -1;
+    boff_recovery_bits_ = 0U;
+    boff_bit_cycles_ = 0U;
     
     for (auto& mob : mobs_) {
         mob.canstmob = 0;
@@ -95,14 +97,32 @@ void CanBus::reset() noexcept {
 void CanBus::tick(u64 elapsed_cycles) noexcept {
     if (power_reduction_enabled()) return;
 
+    if (cangsta_ & 0x02U) { // BOFF: recover after 128 * 11 recessive bit times
+        const u32 cycles_per_bit = std::max<u32>(1U, compute_cycles_per_bit());
+        boff_bit_cycles_ += static_cast<u32>(elapsed_cycles);
+        while (boff_bit_cycles_ >= cycles_per_bit) {
+            boff_bit_cycles_ -= cycles_per_bit;
+            if (++boff_recovery_bits_ >= 128U * 11U) {
+                boff_recovery_bits_ = 0U;
+                boff_bit_cycles_ = 0U;
+                cantec_ = 0U;
+                canrec_ = 0U;
+                cangsta_ &= ~0x03U; // Clear BOFF & ERRP
+                evaluate_interrupts();
+                break;
+            }
+        }
+        return;
+    }
+
     // Basic timer logic
     if (cangcon_ & 0x02U) { // ENA
-        u32 brp = (canbt1_ & 0x3FU);
-        u32 cycles_per_tq = brp + 1;
-        
+        const u32 brp = (canbt1_ & 0x3FU);
+        const u32 cycles_per_tim = brp + 1U;
+
         timer_prescaler_cycles_ += static_cast<u32>(elapsed_cycles);
-        while (timer_prescaler_cycles_ >= cycles_per_tq) {
-            timer_prescaler_cycles_ -= cycles_per_tq;
+        while (timer_prescaler_cycles_ >= cycles_per_tim) {
+            timer_prescaler_cycles_ -= cycles_per_tim;
             cantim_++;
             if (cantim_ == 0) {
                 cangit_ |= 0x20U; // OVRTIM (bit 5)
@@ -477,12 +497,12 @@ void CanBus::simulate_bus_error() noexcept {
 }
 
 u32 CanBus::compute_cycles_per_bit() const noexcept {
-    u32 brp = (canbt1_ & 0x3FU);
-    u32 prop_seg = (canbt3_ & 0x0FU) + 1;
-    u32 phase_seg1 = ((canbt3_ >> 4U) & 0x07U) + 1;
-    u32 phase_seg2 = (canbt2_ & 0x0FU) + 1;
-    u32 total_tqs = 1 + prop_seg + phase_seg1 + phase_seg2;
-    return (brp + 1) * total_tqs;
+    u32 brp = (canbt1_ >> 1U) & 0x3FU;
+    u32 prop_seg = ((canbt2_ >> 1U) & 0x07U) + 1U;
+    u32 phase_seg1 = ((canbt3_ >> 1U) & 0x07U) + 1U;
+    u32 phase_seg2 = ((canbt3_ >> 4U) & 0x07U) + 1U;
+    u32 total_tqs = 1U + prop_seg + phase_seg1 + phase_seg2;
+    return (brp + 1U) * total_tqs;
 }
 
 u32 CanBus::compute_frame_bits(u8 dlc, bool ext_id) const noexcept {

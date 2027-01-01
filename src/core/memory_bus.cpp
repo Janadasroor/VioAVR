@@ -87,6 +87,15 @@ void MemoryBus::reset() noexcept
     fuses_ = device_.fuses;
     lockbit_ = device_.lockbit_reset;
     spm_busy_cycles_left_ = 0U;
+    io_stall_cycles_ = 0U;
+    spm_command_ = 0U;
+    spm_address_ = 0U;
+    spm_data_ = 0U;
+    lpm_special_mode_timeout_ = 0U;
+    pending_interrupt_mask_ = 0U;
+    std::fill(flash_page_buffer_.begin(), flash_page_buffer_.end(), 0xFFFFU);
+    std::fill(eeprom_page_buffer_.begin(), eeprom_page_buffer_.end(), 0xFFU);
+    std::fill(eeprom_buffer_dirty_.begin(), eeprom_buffer_dirty_.end(), 0U);
     flash_rww_busy_ = false;
     spm_blocks_cpu_ = true;
     scheduler_.reset();
@@ -407,38 +416,69 @@ bool MemoryBus::pending_interrupt_request(InterruptRequest& request, const u8 ac
             if (!found) {
                 replace = true;
             } else if (cpu_int_) {
-                // CPUINT Priority (AVR8X)
-                bool candidate_is_lvl1 = cpu_int_->is_lvl1_vector(candidate.vector_index);
-                bool best_is_lvl1 = cpu_int_->is_lvl1_vector(best_request.vector_index);
-
-                if (candidate_is_lvl1 && !best_is_lvl1) {
-                    replace = true;
-                } else if (!candidate_is_lvl1 && best_is_lvl1) {
-                    replace = false;
+                if (cpu_int_->is_pmic()) {
+                    const u8 cand_lvl = (candidate.priority >= 1U && candidate.priority <= 3U) ? candidate.priority : 1U;
+                    const u8 best_lvl = (best_request.priority >= 1U && best_request.priority <= 3U) ? best_request.priority : 1U;
+                    if (cand_lvl > best_lvl) {
+                        replace = true;
+                    } else if (cand_lvl < best_lvl) {
+                        replace = false;
+                    } else if (cand_lvl == 1U) {
+                        // Round-robin within LOLVL
+                        u8 base = cpu_int_->highest_priority_vector();
+                        u32 n = static_cast<u32>(device_.interrupt_vector_count);
+                        if (n > 1U) {
+                            const u32 num_vecs = n - 1U;
+                            u32 b = static_cast<u32>(base);
+                            if (b == 0U || b >= n) b = 1U;
+                            const u32 b_idx = b - 1U;
+                            const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                            const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                            const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                            const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
+                            if (p_candidate < p_best) {
+                                replace = true;
+                            }
+                        } else if (candidate.vector_index < best_request.vector_index) {
+                            replace = true;
+                        }
+                    } else if (candidate.vector_index < best_request.vector_index) {
+                        replace = true;
+                    }
                 } else {
-                    // Same level (either both Level 1 or both Level 0)
-                    u8 base = cpu_int_->highest_priority_vector();
-                    u32 n = static_cast<u32>(device_.interrupt_vector_count);
+                    // CPUINT Priority (AVR8X)
+                    bool candidate_is_lvl1 = cpu_int_->is_lvl1_vector(candidate.vector_index);
+                    bool best_is_lvl1 = cpu_int_->is_lvl1_vector(best_request.vector_index);
 
-                    if (n > 1U) {
-                        const u32 num_vecs = n - 1U; // interrupt vectors are 1..(n-1), vector 0 is RESET
-                        u32 b = static_cast<u32>(base);
-                        if (b == 0U || b >= n) {
-                            b = 1U;
-                        }
-                        const u32 b_idx = b - 1U;
-                        const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
-                        const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
-                        const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
-                        const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
-
-                        if (p_candidate < p_best) {
-                            replace = true;
-                        }
+                    if (candidate_is_lvl1 && !best_is_lvl1) {
+                        replace = true;
+                    } else if (!candidate_is_lvl1 && best_is_lvl1) {
+                        replace = false;
                     } else {
-                        // Fallback to legacy
-                        if (candidate.vector_index < best_request.vector_index) {
-                            replace = true;
+                        // Same level (either both Level 1 or both Level 0)
+                        u8 base = cpu_int_->highest_priority_vector();
+                        u32 n = static_cast<u32>(device_.interrupt_vector_count);
+
+                        if (n > 1U) {
+                            const u32 num_vecs = n - 1U; // interrupt vectors are 1..(n-1), vector 0 is RESET
+                            u32 b = static_cast<u32>(base);
+                            if (b == 0U || b >= n) {
+                                b = 1U;
+                            }
+                            const u32 b_idx = b - 1U;
+                            const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                            const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                            const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                            const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
+
+                            if (p_candidate < p_best) {
+                                replace = true;
+                            }
+                        } else {
+                            // Fallback to legacy
+                            if (candidate.vector_index < best_request.vector_index) {
+                                replace = true;
+                            }
                         }
                     }
                 }
@@ -521,35 +561,65 @@ bool MemoryBus::consume_interrupt_request(InterruptRequest& request, const u8 ac
             if (!found) {
                 replace = true;
             } else if (cpu_int_) {
-                bool candidate_is_lvl1 = cpu_int_->is_lvl1_vector(candidate.vector_index);
-                bool best_is_lvl1 = cpu_int_->is_lvl1_vector(best_request.vector_index);
-
-                if (candidate_is_lvl1 && !best_is_lvl1) {
-                    replace = true;
-                } else if (!candidate_is_lvl1 && best_is_lvl1) {
-                    replace = false;
+                if (cpu_int_->is_pmic()) {
+                    const u8 cand_lvl = (candidate.priority >= 1U && candidate.priority <= 3U) ? candidate.priority : 1U;
+                    const u8 best_lvl = (best_request.priority >= 1U && best_request.priority <= 3U) ? best_request.priority : 1U;
+                    if (cand_lvl > best_lvl) {
+                        replace = true;
+                    } else if (cand_lvl < best_lvl) {
+                        replace = false;
+                    } else if (cand_lvl == 1U) {
+                        u8 base = cpu_int_->highest_priority_vector();
+                        u32 n = static_cast<u32>(device_.interrupt_vector_count);
+                        if (n > 1U) {
+                            const u32 num_vecs = n - 1U;
+                            u32 b = static_cast<u32>(base);
+                            if (b == 0U || b >= n) b = 1U;
+                            const u32 b_idx = b - 1U;
+                            const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                            const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                            const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                            const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
+                            if (p_candidate < p_best) {
+                                replace = true;
+                            }
+                        } else if (candidate.vector_index < best_request.vector_index) {
+                            replace = true;
+                        }
+                    } else if (candidate.vector_index < best_request.vector_index) {
+                        replace = true;
+                    }
                 } else {
-                    u8 base = cpu_int_->highest_priority_vector();
-                    u32 n = static_cast<u32>(device_.interrupt_vector_count);
+                    bool candidate_is_lvl1 = cpu_int_->is_lvl1_vector(candidate.vector_index);
+                    bool best_is_lvl1 = cpu_int_->is_lvl1_vector(best_request.vector_index);
 
-                    if (n > 1U) {
-                        const u32 num_vecs = n - 1U;
-                        u32 b = static_cast<u32>(base);
-                        if (b == 0U || b >= n) {
-                            b = 1U;
-                        }
-                        const u32 b_idx = b - 1U;
-                        const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
-                        const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
-                        const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
-                        const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
-
-                        if (p_candidate < p_best) {
-                            replace = true;
-                        }
+                    if (candidate_is_lvl1 && !best_is_lvl1) {
+                        replace = true;
+                    } else if (!candidate_is_lvl1 && best_is_lvl1) {
+                        replace = false;
                     } else {
-                        if (candidate.vector_index < best_request.vector_index) {
-                            replace = true;
+                        u8 base = cpu_int_->highest_priority_vector();
+                        u32 n = static_cast<u32>(device_.interrupt_vector_count);
+
+                        if (n > 1U) {
+                            const u32 num_vecs = n - 1U;
+                            u32 b = static_cast<u32>(base);
+                            if (b == 0U || b >= n) {
+                                b = 1U;
+                            }
+                            const u32 b_idx = b - 1U;
+                            const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                            const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                            const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                            const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
+
+                            if (p_candidate < p_best) {
+                                replace = true;
+                            }
+                        } else {
+                            if (candidate.vector_index < best_request.vector_index) {
+                                replace = true;
+                            }
                         }
                     }
                 }

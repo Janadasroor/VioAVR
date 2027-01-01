@@ -32,6 +32,9 @@ public:
     /// Called by companion TC to set raw WO levels
     void set_wo_level(u8 channel, bool level) noexcept;
 
+    /// Called by companion TC on UPDATE event to commit double-buffered dead-time registers
+    void on_update() noexcept;
+
     /// Get AWEX-processed levels (with dead-time applied)
     [[nodiscard]] bool get_dh_level(u8 channel) const noexcept;
     [[nodiscard]] bool get_dl_level(u8 channel) const noexcept;

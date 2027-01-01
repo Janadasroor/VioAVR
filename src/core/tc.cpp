@@ -244,6 +244,7 @@ void Tc::handle_cmd(u8 cmd) noexcept {
             if (ccb_buf_valid_) { ccb_ = ccb_buf_; ccb_buf_valid_ = false; ctrlg_ &= ~0x04; }
             if (ccc_buf_valid_) { ccc_ = ccc_buf_; ccc_buf_valid_ = false; ctrlg_ &= ~0x08; }
             if (ccd_buf_valid_) { ccd_ = ccd_buf_; ccd_buf_valid_ = false; ctrlg_ &= ~0x10; }
+            if (awex_companion_) awex_companion_->on_update();
             break;
         }
         case 2: // RESTART

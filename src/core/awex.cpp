@@ -99,6 +99,20 @@ void Awex::set_wo_level(u8 channel, bool level) noexcept {
     drive_outputs();
 }
 
+void Awex::on_update() noexcept {
+    if (status_ & 0x02U) { // DTLSBUFV
+        dtls_ = dtlsbuf_;
+    }
+    if (status_ & 0x04U) { // DTHSBUFV
+        dths_ = dthsbuf_;
+    }
+    if ((status_ & 0x06U) == 0x06U) {
+        dtboth_ = dtbothbuf_;
+    }
+    status_ &= static_cast<u8>(~0x06U); // Clear DTLSBUFV | DTHSBUFV
+    drive_outputs();
+}
+
 bool Awex::dt_enabled_for_channel(u8 ch) const noexcept {
     return (ctrl_ & (1 << ch)) != 0;
 }
@@ -115,8 +129,8 @@ bool Awex::get_dh_level(u8 ch) const noexcept {
         // During dead-time, hold high-side output LOW until dt_counters_[ch] expires
         return false;
     }
-    // PGM (CTRL bit 5 = 0x20): Pattern Generation Mode routes WO[0] to all channels
-    const u8 src_ch = (ctrl_ & 0x20U) ? 0U : ch;
+    // PGM (bit 5 = 0x20) or CWCM (bit 4 = 0x10): route WO[0] (CC0) to all channels
+    const u8 src_ch = (ctrl_ & 0x30U) ? 0U : ch;
     return ((wo_levels_ >> src_ch) & 0x01U) != 0U;
 }
 
@@ -131,7 +145,7 @@ bool Awex::get_dl_level(u8 ch) const noexcept {
         // During dead-time, hold low-side output LOW until dt_counters_[ch] expires
         return false;
     }
-    const u8 src_ch = (ctrl_ & 0x20U) ? 0U : ch;
+    const u8 src_ch = (ctrl_ & 0x30U) ? 0U : ch;
     const bool dh = ((wo_levels_ >> src_ch) & 0x01U) != 0U;
     return !dh;
 }

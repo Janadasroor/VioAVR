@@ -151,6 +151,9 @@ void Timer8::tick(const u64 elapsed_cycles) noexcept
 
 void Timer8::tick_async(const u64 elapsed_ticks, const bool retire_busy) noexcept
 {
+    if (power_reduction_enabled()) {
+        return;
+    }
     if (retire_busy && elapsed_ticks > 0U) {
         retire_async_busy(elapsed_ticks * 512U);
     }
@@ -410,7 +413,7 @@ void Timer8::perform_tick() noexcept
             }
         }
     } else if (is_fast_pwm) {
-        if (tcnt_ == top) {
+        if (tcnt_ == top || tcnt_ == 0xFFU) {
             handle_overflow();
             ocra_ = ocra_buffer_;
             ocrb_ = ocrb_buffer_;

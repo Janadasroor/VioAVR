@@ -151,13 +151,16 @@ void Tce::perform_tick() noexcept {
     bool update_cond = false;
 
     bool matches_handled = false;
-    if (wg_mode == 5) {
+    if (wg_mode == 5 || wg_mode == 6 || wg_mode == 7) {
         if (counting_up_) {
             ++tcnt_;
             if (tcnt_ >= per_) {
                 tcnt_ = per_;
                 counting_up_ = false;
                 update_cond = true;
+                if (wg_mode == 6) {
+                    intflags_ |= 0x01; // DSBOTH sets OVF at TOP as well as BOTTOM
+                }
             }
         } else {
             if (tcnt_ > 0) --tcnt_;
@@ -322,6 +325,7 @@ bool Tce::consume_interrupt_request(InterruptRequest& request) noexcept {
 }
 
 void Tce::on_event(bool level) noexcept {
+    if ((evctrl_ & 0x01U) == 0U) return;
     if (level == last_event_level_) return;
     last_event_level_ = level;
     if (!level) return;

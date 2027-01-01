@@ -139,10 +139,16 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
                     if (slave_bits_left_ == 0) {
                         // All 8 bits inclusive of bit 0 just sampled.
                         if (slave_phase_ == TwiSlavePhase::addr) {
-                            u8 addr = slave_shift_register_ >> 1;
-                            u8 my_addr = saddr_ >> 1;
-                            u8 mask = saddrmask_ >> 1;
-                            if ((addr & ~mask) == (my_addr & ~mask)) {
+                            const u8 addr = slave_shift_register_ >> 1;
+                            const u8 my_addr = saddr_ >> 1;
+                            const u8 mask = saddrmask_ >> 1;
+                            const bool pmen = (sctrla_ & 0x04U) != 0U;
+                            const bool gc_match = (addr == 0x00U) && ((saddr_ & 0x01U) != 0U);
+                            const bool addren = (saddrmask_ & 0x01U) != 0U;
+                            const bool addr_match = addren
+                                ? ((addr & ~mask) == (my_addr & ~mask))
+                                : ((addr == my_addr) || (mask != 0U && addr == mask));
+                            if (pmen || gc_match || addr_match) {
                                 sstatus_ |= (SSTATUS_APIF | SSTATUS_AP | SSTATUS_CLKHOLD);
                                 if (slave_shift_register_ & 0x01) sstatus_ |= SSTATUS_DIR;
                                 else sstatus_ &= ~SSTATUS_DIR;
@@ -218,8 +224,14 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
 void Twi8x::tick_master_core() noexcept {
     if ((mstatus_ & MSTATUS_CLKHOLD) || host_phase_ == TwiPhase::idle || bits_left_ == 0U) return;
 
-    cycle_counter_++;
     u64 half = bit_duration_ / 2;
+    // Clock stretching: if master already released SCL HIGH (> half) and a slave holds SCL LOW, stall counter.
+    if (port_mux_ != nullptr && cycle_counter_ > half &&
+        port_mux_->get_twi_scl_level(desc_.index) == PinLevel::low) {
+        return;
+    }
+
+    cycle_counter_++;
     
     // Hold START (SCL HIGH, SDA LOW) for the first 1/4 of the first bit time.
     // Without this, START lasts only 0-1 CPU cycle — too brief for bit-banged

@@ -420,6 +420,11 @@ void Tcb::on_event(bool level) noexcept {
         }
     } else if (mode == 5) { // Frequency and Pulse-Width Measurement (FRQPW)
         if (match_edge) {
+            if (status_ & 0x01U) {
+                ccmp_ = cnt_;
+                raise_capt();
+                updated = true;
+            }
             cnt_ = 0;
             status_ |= 0x01U;
         } else if (opposite_edge && (status_ & 0x01U)) {
