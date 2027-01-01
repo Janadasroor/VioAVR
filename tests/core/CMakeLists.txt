@@ -535,6 +535,8 @@ add_doctest_group(vioavr_wave_p_firmware_jit_parity wave_p_firmware_jit_parity_t
 add_doctest_group(vioavr_wave_r_audit_remediation wave_r_audit_remediation_test.cpp)
 add_doctest_group(vioavr_golden_firmware_e2e_test golden_firmware_e2e_test.cpp)
 add_doctest_group(vioavr_cross_peripheral_cosim_stress_test cross_peripheral_cosim_stress_test.cpp)
+add_doctest_group(vioavr_gcc_firmware_memory_peripherals gcc_firmware_memory_peripherals_test.cpp)
+target_compile_definitions(vioavr_gcc_firmware_memory_peripherals PRIVATE VIOAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_doctest_group(vioavr_tests ${ALL_DOCTEST_SRCS})
 target_precompile_headers(vioavr_tests PRIVATE
     "doctest.h"

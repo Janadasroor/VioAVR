@@ -46,6 +46,7 @@ void Rtc::reset() noexcept {
     sync_busy_cycles_cmp_ = 0;
     sync_busy_cycles_cnt_ = 0;
     sync_busy_cycles_pit_ = 0;
+    update_interrupt_state();
 }
 
 
@@ -100,8 +101,10 @@ void Rtc::write(u16 address, u8 value) noexcept {
         sync_busy_cycles_ctrla_ = 64;
     } else if (address == desc_.intctrl_address) {
         intctrl_ = value;
+        update_interrupt_state();
     } else if (address == desc_.intflags_address) {
         intflags_ &= ~value;
+        update_interrupt_state();
     } else if (address == desc_.temp_address) {
         temp_ = value;
     } else if (address == desc_.cnt_address) {
@@ -136,8 +139,10 @@ void Rtc::write(u16 address, u8 value) noexcept {
         dbgctrl_ = value;
     } else if (address == desc_.pitintctrl_address) {
         pitintctrl_ = value;
+        update_interrupt_state();
     } else if (address == desc_.pitintflags_address) {
         pitintflags_ &= ~value;
+        update_interrupt_state();
     }
 }
 
@@ -188,18 +193,24 @@ void Rtc::tick(u64 elapsed_cycles) noexcept {
 
 void Rtc::tick_core() {
     const u16 old_cnt = cnt_;
+    bool flag_changed = false;
     if (old_cnt == cmp_) {
         intflags_ |= 0x02;
+        flag_changed = true;
         if (evsys_ && desc_.cmp_generator_id != 0)
             evsys_->trigger_event(desc_.cmp_generator_id);
     }
     if (old_cnt == per_) {
         cnt_ = 0;
         intflags_ |= 0x01;
+        flag_changed = true;
         if (evsys_ && desc_.ovf_generator_id != 0)
             evsys_->trigger_event(desc_.ovf_generator_id);
     } else {
         cnt_++;
+    }
+    if (flag_changed) {
+        update_interrupt_state();
     }
 }
 
@@ -222,6 +233,7 @@ void Rtc::handle_rtc_tick() {
 
 void Rtc::handle_pit_tick() {
     pitintflags_ |= 0x01; // PIT
+    update_interrupt_state();
 }
 
 u16 Rtc::get_prescaler() const noexcept {
@@ -256,6 +268,11 @@ bool Rtc::pending_interrupt_request(InterruptRequest& request) const noexcept {
 bool Rtc::consume_interrupt_request(InterruptRequest& request) noexcept {
     // INTFLAGS / PITINTFLAGS are sticky W1C — do not auto-clear on dispatch (RTC-01).
     return pending_interrupt_request(request);
+}
+
+void Rtc::update_interrupt_state() noexcept {
+    InterruptRequest req;
+    set_interrupt_pending(pending_interrupt_request(req));
 }
 
 } // namespace vioavr::core

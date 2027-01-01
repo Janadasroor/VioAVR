@@ -71,6 +71,7 @@ private:
     void handle_pit_tick();
     void handle_rtc_tick();
     void tick_core();
+    void update_interrupt_state() noexcept;
     
     bool is_rtc_enabled() const noexcept { return ctrla_ & 0x01; }
     bool is_pit_enabled() const noexcept { return pitctrla_ & 0x01; }
