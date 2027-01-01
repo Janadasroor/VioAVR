@@ -12,6 +12,7 @@ class MemoryBus;
 class EventSystem;
 class PortMux;
 class PinMux;
+class Hires;
 
 class Tc final : public IoPeripheral, public IRoutingObserver {
 public:
@@ -28,6 +29,12 @@ public:
         awex_companion_ = awex;
         if (awex) awex->set_port_index(port_index_);
     }
+    void set_hires(Hires* hires, u8 tc_index = 0U) noexcept {
+        hires_companion_ = hires;
+        hires_tc_index_ = tc_index;
+    }
+    [[nodiscard]] Hires* hires() const noexcept { return hires_companion_; }
+    [[nodiscard]] u8 resolution_multiplier() const noexcept;
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
     [[nodiscard]] std::span<const AddressRange> mapped_ranges() const noexcept override;
@@ -71,6 +78,8 @@ private:
     PortMux* port_mux_ {};
     PinMux* pin_mux_ {};
     Awex* awex_companion_ {};
+    Hires* hires_companion_ {};
+    u8 hires_tc_index_ {0U};
     u8 port_index_ {0xFF};
 
     u8 ctrla_ {};

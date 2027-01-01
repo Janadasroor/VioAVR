@@ -19,12 +19,11 @@ public:
         : policy_(std::move(policy)) {}
 
     ~DefaultSyncEngine() override {
-        {
-            std::lock_guard lock(mutex_);
-            stopped_ = true;
-            resumed_ = true;
-        }
+        std::unique_lock lock(mutex_);
+        stopped_ = true;
+        resumed_ = true;
         cv_.notify_all();
+        waiters_done_cv_.wait(lock, [this] { return active_waiters_ == 0; });
     }
 
     void on_reset() noexcept override {
@@ -65,8 +64,13 @@ public:
             return;
         }
 
+        ++active_waiters_;
         cv_.wait(lock, [this] { return resumed_ || stopped_; });
+        --active_waiters_;
         if (stopped_) {
+            if (active_waiters_ == 0) {
+                waiters_done_cv_.notify_all();
+            }
             return;
         }
         resumed_ = false;
@@ -103,6 +107,8 @@ private:
     std::unique_ptr<ISyncPolicy> policy_;
     mutable std::mutex mutex_;
     std::condition_variable cv_;
+    std::condition_variable waiters_done_cv_;
+    int active_waiters_ {0};
     bool resumed_ {true};
     bool stopped_ {false};
     u64 total_cycles_ {0};

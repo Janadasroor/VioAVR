@@ -348,10 +348,10 @@ void Dma::write(u16 address, u8 value) noexcept {
                 c.dstaddr = static_cast<u16>((c.dstaddr & 0x00FFU) | (static_cast<u16>(value) << 8U));
             } else if (cd.cnt_address != 0U && address == cd.cnt_address) {
                 c.cnt = static_cast<u16>((c.cnt & 0xFF00U) | value);
-                if (!(c.ctrla & 0x01U)) c.remaining_count = c.cnt;
+                if (!(c.ctrla & 0x01U)) c.remaining_count = effective_transfer_count(c.cnt);
             } else if (cd.cnt_address != 0U && address == static_cast<u16>(cd.cnt_address + 1U)) {
                 c.cnt = static_cast<u16>((c.cnt & 0x00FFU) | (static_cast<u16>(value) << 8U));
-                if (!(c.ctrla & 0x01U)) c.remaining_count = c.cnt;
+                if (!(c.ctrla & 0x01U)) c.remaining_count = effective_transfer_count(c.cnt);
             } else if (cd.descaddr_address != 0U && address == cd.descaddr_address) {
                 c.descaddr = static_cast<u16>((c.descaddr & 0xFF00U) | value);
             } else if (cd.descaddr_address != 0U && address == static_cast<u16>(cd.descaddr_address + 1U)) {

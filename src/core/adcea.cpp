@@ -112,7 +112,7 @@ void AdcEa::tick(u64 elapsed_cycles) noexcept {
 }
 
 void AdcEa::start_conversion() noexcept {
-    if (!is_enabled()) return;
+    if (!is_enabled() || converting_) return;
 
     u8 prescaler = get_prescaler();
     static const u16 presc_table[] = {2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64};
@@ -162,6 +162,7 @@ void AdcEa::complete_conversion() noexcept {
             double vpos = signal_bank_->voltage(muxpos_ & 0x3F);
             double vneg = signal_bank_->voltage(muxneg_ & 0x3F);
             double vin = (vpos - vneg) * gain;
+            if (!std::isfinite(vin)) vin = 0.0;
             if (vin > vref) vin = vref;
             if (vin < -vref) vin = -vref;
             const i32 half_scale = 1 << (resolution - 1);
@@ -174,6 +175,7 @@ void AdcEa::complete_conversion() noexcept {
         } else {
             double vin = signal_bank_->voltage(muxpos_ & 0x3F);
             vin *= gain;
+            if (!std::isfinite(vin)) vin = 0.0;
             if (vin > vref) vin = vref;
             if (vin < 0.0) vin = 0.0;
             u16 max_val = (1 << resolution) - 1;
@@ -186,7 +188,9 @@ void AdcEa::complete_conversion() noexcept {
     bool leftadj = (ctrlf_ & 0x10) != 0;
     const u32 result_raw = diff ? static_cast<u32>(acc_signed) : acc_unsigned;
     if (leftadj) {
-        result_ = result_raw << (16 - resolution);
+        const u8 eff_bits = static_cast<u8>(resolution + sampnum);
+        const u8 shift = (eff_bits < 16U) ? static_cast<u8>(16U - eff_bits) : 0U;
+        result_ = result_raw << shift;
     } else {
         result_ = result_raw;
     }

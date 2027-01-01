@@ -53,6 +53,8 @@ private:
     u8 shift_register_{0U};
     u8 rx_byte_{0U};
     bool tx_buffer_full_{false};
+    u8 rx_fifo_[2]{0U, 0U};
+    u8 rx_fifo_count_{0U};
     bool intflags_read_since_if_{false};
     bool intflags_read_since_wrcol_{false};
 

@@ -245,7 +245,8 @@ void AvrCpu::run(const u64 cycle_budget)
             break;
         }
         // Handle pending interrupt before fetching next instruction (match step())
-        if (__builtin_expect(interrupt_delay_ > 0U, 0)) {
+        const bool interrupt_delay_active = (interrupt_delay_ > 0U);
+        if (__builtin_expect(interrupt_delay_active, 0)) {
             --interrupt_delay_;
         } else if (__builtin_expect(interrupt_pending_ != 0, 0)) {
             if (pending_cycles > 0) {
@@ -270,7 +271,6 @@ void AvrCpu::run(const u64 cycle_budget)
                 pending_cycles = 0;
                 cached_domains = active_clock_domains();
             }
-            bus_->consume_stall_cycle();
             advance_cycles(1U, cached_domains);
             continue;
         }
@@ -288,7 +288,7 @@ void AvrCpu::run(const u64 cycle_budget)
 #ifdef VIOAVR_HAVE_JIT
         // JIT execution path: stay in a tight inner loop across consecutive
         // blocks so GPRs/state are copied once instead of on every basic block.
-        if (jit_enabled_ && jit_ && interrupt_delay_ == 0U && spm_lock_timeout_ == 0U && (trace_hook_ == nullptr || !trace_hook_->is_active())) {
+        if (jit_enabled_ && jit_ && !interrupt_delay_active && interrupt_delay_ == 0U && spm_lock_timeout_ == 0U && (trace_hook_ == nullptr || !trace_hook_->is_active())) {
             if (pending_cycles > 0) {
                 advance_cycles(pending_cycles, cached_domains);
                 pending_cycles = 0;
@@ -1206,7 +1206,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                     const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
-                    if (addr >= sram_begin && addr <= sram_end) [[likely]] {
+                    if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]] {
                         write_reg(dest, bus_data[addr]);
                     } else {
                         if (pending_cycles > 0) {
@@ -1224,7 +1224,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                     const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
-                    if (addr >= sram_begin && addr <= sram_end) [[likely]] {
+                    if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]] {
                         write_reg(dest, bus_data[addr]);
                     } else {
                         if (pending_cycles > 0) {
@@ -1242,7 +1242,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                     const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
-                    if (addr >= sram_begin && addr <= sram_end) [[likely]] {
+                    if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]] {
                         bus_data[addr] = regs[src];
                     } else {
                         if (pending_cycles > 0) {
@@ -1260,7 +1260,7 @@ bool AvrCpu::handle_slow_path(const u16 opcode, u32& pending_cycles, u8* regs, c
                     const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
                     const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
                     const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
-                    if (addr >= sram_begin && addr <= sram_end) [[likely]] {
+                    if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]] {
                         bus_data[addr] = regs[src];
                     } else {
                         if (pending_cycles > 0) {
@@ -1793,7 +1793,7 @@ void AvrCpu::step()
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
             const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
-            if (addr >= sram_begin && addr <= sram_end) [[likely]]
+            if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]]
                 write_reg(dest, bus_data[addr]);
             else
                 write_reg(dest, read_data_bus(addr));
@@ -1803,7 +1803,7 @@ void AvrCpu::step()
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
             const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
-            if (addr >= sram_begin && addr <= sram_end) [[likely]]
+            if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]]
                 write_reg(dest, bus_data[addr]);
             else
                 write_reg(dest, read_data_bus(addr));
@@ -1813,7 +1813,7 @@ void AvrCpu::step()
             const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
             const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
-            if (addr >= sram_begin && addr <= sram_end) [[likely]]
+            if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]]
                 bus_data[addr] = regs[src];
             else
                 write_data_bus(addr, regs[src]);
@@ -1823,7 +1823,7 @@ void AvrCpu::step()
             const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
             const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
-            if (addr >= sram_begin && addr <= sram_end) [[likely]]
+            if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]]
                 bus_data[addr] = regs[src];
             else
                 write_data_bus(addr, regs[src]);
@@ -2439,9 +2439,12 @@ bool AvrCpu::service_interrupt_if_needed()
     state_ = CpuState::running;
     ++interrupt_depth_;
 
-    // Handle CPUINT Status
+    // Handle CPUINT / PMIC Status
     if (cpu_int != nullptr) {
-        if (cpu_int->is_lvl1_vector(request.vector_index)) {
+        if (cpu_int->is_pmic()) {
+            const u8 level = (request.priority >= 1U && request.priority <= 3U) ? request.priority : 1U;
+            cpu_int->set_executing_pmic_level(level, true);
+        } else if (cpu_int->is_lvl1_vector(request.vector_index)) {
             cpu_int->set_executing_lvl1(true);
         } else {
             cpu_int->set_executing_lvl0(true);

@@ -223,6 +223,23 @@ bool EventSystem::get_user_level(u8 user_index) const noexcept {
     return false;
 }
 
+bool EventSystem::get_sync_channel_level(u8 channel_index) const noexcept {
+    if (channel_index < sync_channel_levels_.size()) {
+        return sync_channel_levels_[channel_index];
+    }
+    return false;
+}
+
+bool EventSystem::get_sync_user_level(u8 user_index) const noexcept {
+    if (user_index < sync_users_.size()) {
+        u8 channel_id = sync_users_[user_index];
+        if (channel_id > 0 && channel_id <= sync_channel_levels_.size()) {
+            return sync_channel_levels_[channel_id - 1];
+        }
+    }
+    return false;
+}
+
 void EventSystem::rebuild_cache() noexcept {
     routing_cache_.clear();
     sync_routing_cache_.clear();
@@ -258,6 +275,18 @@ void EventSystem::register_user_callback(u8 user_index, EventCallback callback) 
 void EventSystem::unregister_user_callback(u8 user_index) {
     if (user_index < callbacks_.size()) {
         callbacks_[user_index] = nullptr;
+    }
+}
+
+void EventSystem::register_sync_user_callback(u8 user_index, EventCallback callback) {
+    if (user_index < sync_callbacks_.size()) {
+        sync_callbacks_[user_index] = std::move(callback);
+    }
+}
+
+void EventSystem::unregister_sync_user_callback(u8 user_index) {
+    if (user_index < sync_callbacks_.size()) {
+        sync_callbacks_[user_index] = nullptr;
     }
 }
 

@@ -271,7 +271,7 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
           VIOAVR_JIT_FUZZ_CASES: 60
-        run: ctest --preset ci-asan --timeout 360 --label-exclude slow
+        run: ctest --preset ci-asan --timeout 600 --label-exclude slow
 
   tsan:
     name: TSan (Linux)

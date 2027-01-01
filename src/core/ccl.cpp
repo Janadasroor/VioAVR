@@ -133,6 +133,18 @@ void Ccl::set_memory_bus(MemoryBus* bus) noexcept {
 }
 
 void Ccl::set_event_system(EventSystem* evsys) noexcept {
+    if (evsys_) {
+        for (auto& lut : luts_) {
+            if (lut.user_a_index != 0xFF) {
+                evsys_->unregister_user_callback(lut.user_a_index);
+                lut.user_a_index = 0xFF;
+            }
+            if (lut.user_b_index != 0xFF) {
+                evsys_->unregister_user_callback(lut.user_b_index);
+                lut.user_b_index = 0xFF;
+            }
+        }
+    }
     evsys_ = evsys;
     if (!evsys_) return;
     
@@ -141,12 +153,15 @@ void Ccl::set_event_system(EventSystem* evsys) noexcept {
         u16 user_a_addr = desc_.luts[i].user_event_a_address;
         u16 user_b_addr = desc_.luts[i].user_event_b_address;
         
-        if (user_a_addr != 0) {
-            luts_[i].user_a_index = static_cast<u8>(user_a_addr - evsys_->users_base());
+        const u16 users_base = evsys_->users_base();
+        if (user_a_addr != 0 && user_a_addr >= users_base &&
+            static_cast<unsigned>(user_a_addr - users_base) < 0xFFU) {
+            luts_[i].user_a_index = static_cast<u8>(user_a_addr - users_base);
             evsys_->register_user_callback(luts_[i].user_a_index, [this](bool) { update_logic(); });
         }
-        if (user_b_addr != 0) {
-            luts_[i].user_b_index = static_cast<u8>(user_b_addr - evsys_->users_base());
+        if (user_b_addr != 0 && user_b_addr >= users_base &&
+            static_cast<unsigned>(user_b_addr - users_base) < 0xFFU) {
+            luts_[i].user_b_index = static_cast<u8>(user_b_addr - users_base);
             evsys_->register_user_callback(luts_[i].user_b_index, [this](bool) { update_logic(); });
         }
     }
@@ -376,6 +391,7 @@ void Ccl::update_logic(bool clock_filters) noexcept {
         const u8 insel2 = static_cast<u8>(luts_[s * 2].ctrlc & 0x0FU);
         bool in2 = false;
         switch (insel2) {
+            case 0x00: in2 = false; break;
             case 0x01: in2 = raw_outputs_[s * 2] != 0; break;
             case 0x02: in2 = outputs_[(s * 2 + desc_.lut_count - 1) % desc_.lut_count] != 0; break;
             case 0x03:

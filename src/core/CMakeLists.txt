@@ -85,6 +85,9 @@ target_sources(vioavr_core
         tc.cpp
         adcea.cpp
         awex.cpp
+        wex.cpp
+        hires.cpp
+        sigrow.cpp
         ebi.cpp
         ircom.cpp
         xmega_dac.cpp

@@ -447,7 +447,7 @@ void Tcd::run_counter(u64 cycles) noexcept {
                     intflags_ |= INT_OVF;
                     update_interrupt_pending();
                     bool stopped = commit_eoc();
-                    counter_ = cmpbcl_;
+                    counter_ = ramp_limit(cmpbcl_);
                     counting_down_ = true;
                     if (stopped) break;
                 }

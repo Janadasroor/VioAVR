@@ -342,7 +342,8 @@ VioAvrError vioavr_set_external_voltage_by_pin(VioSpiceHandle handle, uint32_t e
 VioAvrError vioavr_set_external_voltages(VioSpiceHandle handle, uint32_t count, const uint32_t* external_ids, const double* voltages) {
     auto* spice = to_spice(handle);
     if (!spice) return VIOAVR_ERR_NULL_HANDLE;
-    if (!external_ids || !voltages || count == 0) return VIOAVR_OK;
+    if (count == 0) return VIOAVR_OK;
+    if (!external_ids || !voltages) return VIOAVR_ERR_INVALID_PARAM;
     spice->set_external_voltages(
         std::span<const u32>(external_ids, count),
         std::span<const double>(voltages, count));
@@ -433,38 +434,45 @@ void vioavr_write_data(VioSpiceHandle handle, uint16_t address, uint8_t value) {
 bool vioavr_uart_has_tx_byte(VioSpiceHandle handle) {
     auto* spice = to_spice(handle);
     if (!spice) return false;
-    auto* uart = spice->uart();
-    return uart ? uart->has_tx_byte() : false;
+    if (auto* uart = spice->uart()) return uart->has_tx_byte();
+    if (auto* uart8x = spice->uart8x()) return uart8x->has_tx_byte();
+    return false;
 }
 
 uint16_t vioavr_uart_read_tx_byte(VioSpiceHandle handle) {
     auto* spice = to_spice(handle);
     if (!spice) return 0;
-    auto* uart = spice->uart();
-    return uart ? uart->read_tx_byte() : 0;
+    if (auto* uart = spice->uart()) return uart->read_tx_byte();
+    if (auto* uart8x = spice->uart8x()) {
+        u16 data = 0;
+        return uart8x->consume_transmitted_byte(data) ? data : 0;
+    }
+    return 0;
 }
 
 bool vioavr_uart_can_inject_rx(VioSpiceHandle handle) {
     auto* spice = to_spice(handle);
     if (!spice) return false;
-    auto* uart = spice->uart();
-    return uart != nullptr;
+    return spice->uart() != nullptr || spice->uart8x() != nullptr;
 }
 
 VioAvrError vioavr_uart_inject_rx(VioSpiceHandle handle, uint8_t byte) {
     auto* spice = to_spice(handle);
     if (!spice) return VIOAVR_ERR_NULL_HANDLE;
-    auto* uart = spice->uart();
-    if (!uart) {
-        spice->set_error("No UART on this device", VIOAVR_ERR_NOT_FOUND);
-        return VIOAVR_ERR_NOT_FOUND;
+    if (auto* uart = spice->uart()) {
+        bool ok = uart->inject_received_byte(byte);
+        if (!ok) {
+            spice->set_error("UART RX rejected: receiver disabled or busy", VIOAVR_ERR_INTERNAL);
+            return VIOAVR_ERR_INTERNAL;
+        }
+        return VIOAVR_OK;
     }
-    bool ok = uart->inject_received_byte(byte);
-    if (!ok) {
-        spice->set_error("UART RX rejected: receiver disabled or busy", VIOAVR_ERR_INTERNAL);
-        return VIOAVR_ERR_INTERNAL;
+    if (auto* uart8x = spice->uart8x()) {
+        uart8x->inject_received_byte(byte);
+        return VIOAVR_OK;
     }
-    return VIOAVR_OK;
+    spice->set_error("No UART on this device", VIOAVR_ERR_NOT_FOUND);
+    return VIOAVR_ERR_NOT_FOUND;
 }
 
 // =========================================================================
@@ -488,7 +496,12 @@ uint8_t vioavr_hc05_read_tx_byte(VioSpiceHandle handle) {
 
 void vioavr_hc05_inject_data(VioSpiceHandle handle, const uint8_t* data, uint16_t len) {
     auto* spice = to_spice(handle);
-    if (spice) spice->hc05().inject_external_data(data, len);
+    if (!spice) return;
+    if (len > 0 && data == nullptr) {
+        spice->set_error("Null data buffer in vioavr_hc05_inject_data", VIOAVR_ERR_INVALID_PARAM);
+        return;
+    }
+    spice->hc05().inject_external_data(data, len);
 }
 
 void vioavr_set_hc05_pty_fd(VioSpiceHandle handle, int fd) {

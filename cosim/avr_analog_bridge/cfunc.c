@@ -6,6 +6,7 @@ extern void cm_avr_dac_bridge(Mif_Private_t *);
 extern void cm_avr_vcc_bridge(Mif_Private_t *);
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -58,7 +59,7 @@ static const char* (*g_get_abi_tag)(void) = NULL;
 static int   g_abi_checked = 0;
 static int   g_abi_ok = 1;
 
-static void (*g_set_voltage)(void*, int, double) = NULL;
+static int  (*g_set_voltage)(void*, uint8_t, double) = NULL;
 static int  (*g_get_analog_outputs)(void*, double*, int) = NULL;
 static void (*g_set_operating_voltage)(void*, double) = NULL;
 
@@ -150,7 +151,7 @@ static int read_int_param(Mif_Private_t* mif_private, int index, int fallback)
 void cm_avr_adc_bridge(Mif_Private_t *mif_private)
 {
     if (!g_set_voltage) {
-        g_set_voltage = (void (*)(void*, int, double))cosim_lookup_symbol(
+        g_set_voltage = (int (*)(void*, uint8_t, double))cosim_lookup_symbol(
             "vioavr_set_external_voltage");
     }
 
@@ -163,12 +164,12 @@ void cm_avr_adc_bridge(Mif_Private_t *mif_private)
     if (g_set_voltage && isfinite(voltage)) {
         void* avr = lookup_chip_handle(chip);
         if (avr) {
-            g_set_voltage(avr, channel, voltage);
+            (void)g_set_voltage(avr, (uint8_t)channel, voltage);
         }
     }
 
     /* Output: unity gain (mirror input for Newton coupling) */
-    mif_private->conn[1]->port[0]->output.rvalue = voltage;
+    mif_private->conn[1]->port[0]->output.rvalue = isfinite(voltage) ? voltage : 0.0;
     mif_private->conn[1]->port[0]->partial[0].port[0] = 1.0;
 }
 

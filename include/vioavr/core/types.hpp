@@ -68,6 +68,7 @@ struct PinStateChange {
 struct InterruptRequest {
     u8 vector_index {};
     u8 source_id {};
+    u8 priority {}; // XMEGA PMIC level: 1=LO, 2=MED, 3=HI (0=unspecified)
 };
 
 struct BusTransaction {

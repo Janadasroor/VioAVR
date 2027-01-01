@@ -10,6 +10,7 @@ namespace vioavr::core {
 class MemoryBus;
 class EventSystem;
 class PortMux;
+class Wex;
 
 class Tce final : public IoPeripheral, public IRoutingObserver {
 public:
@@ -18,6 +19,8 @@ public:
     void set_memory_bus(MemoryBus* bus) noexcept override { bus_ = bus; }
     void set_event_system(EventSystem* evsys) noexcept override;
     void set_port_mux(PortMux* port_mux) noexcept { port_mux_ = port_mux; }
+    void set_wex(Wex* wex) noexcept { wex_companion_ = wex; }
+    [[nodiscard]] Wex* wex() const noexcept { return wex_companion_; }
 
     [[nodiscard]] std::string_view name() const noexcept override { return name_; }
     [[nodiscard]] std::span<const AddressRange> mapped_ranges() const noexcept override;
@@ -59,10 +62,11 @@ private:
 
     std::string name_;
     const TceDescriptor desc_;
-    std::array<AddressRange, 8> ranges_;
+    std::array<AddressRange, 24> ranges_{};
     MemoryBus* bus_ {};
     EventSystem* evsys_ {};
     PortMux* port_mux_ {};
+    Wex* wex_companion_ {};
 
     u8 ctrla_ {};
     u8 ctrlb_ {};

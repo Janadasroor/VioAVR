@@ -15,6 +15,8 @@ Hc05::Hc05()
     , ext_rx_tail_(0)
     , ext_rx_count_(0)
     , baud_(9600)
+    , uart_stop_bits_(0)
+    , uart_parity_(0)
     , role_(0)
     , cmode_(1)
     , state_(State::AT_MODE)
@@ -60,6 +62,10 @@ void Hc05::reset() {
     at_buffer_pos_ = 0;
     at_was_terminated_ = false;
     at_escape_count_ = 0;
+    silence_ms_ = ESCAPE_GUARD_MS;
+    escape_leading_guard_ok_ = false;
+    escape_armed_ = false;
+    escape_trailing_ms_ = 0;
     tx_fifo_head_ = 0;
     tx_fifo_tail_ = 0;
     tx_fifo_count_ = 0;
@@ -117,13 +123,32 @@ void Hc05::rx_byte(u8 byte) {
     }
 
     if (state_ == State::CONNECTED) {
+        if (escape_armed_) {
+            // Trailing guard broken by another byte: flush buffered "+++" and forward byte
+            escape_armed_ = false;
+            escape_trailing_ms_ = 0;
+            for (u8 i = 0; i < 3; i++)
+                forward_to_paired('+');
+            at_escape_count_ = 0;
+            escape_leading_guard_ok_ = false;
+            silence_ms_ = 0;
+            forward_to_paired(byte);
+            return;
+        }
         if (byte == '+') {
-            at_escape_count_++;
-            if (at_escape_count_ >= 3) {
-                at_escape_count_ = 0;
-                state_ = State::AT_MODE;
-                at_buffer_pos_ = 0;
-                send_response("OK");
+            if (at_escape_count_ == 0) {
+                escape_leading_guard_ok_ = (silence_ms_ >= ESCAPE_GUARD_MS);
+            }
+            silence_ms_ = 0;
+            if (escape_leading_guard_ok_) {
+                at_escape_count_++;
+                if (at_escape_count_ >= 3) {
+                    at_escape_count_ = 0;
+                    escape_armed_ = true;
+                    escape_trailing_ms_ = 0;
+                }
+            } else {
+                forward_to_paired('+');
             }
             return;
         }
@@ -132,6 +157,8 @@ void Hc05::rx_byte(u8 byte) {
                 forward_to_paired('+');
             at_escape_count_ = 0;
         }
+        escape_leading_guard_ok_ = false;
+        silence_ms_ = 0;
         forward_to_paired(byte);
         return;
     }
@@ -152,6 +179,28 @@ void Hc05::rx_byte(u8 byte) {
         return;
     }
     at_buffer_[at_buffer_pos_++] = static_cast<char>(byte);
+}
+
+void Hc05::tick_ms(u32 ms) {
+    if (ESCAPE_GUARD_MS > silence_ms_) {
+        const u32 rem = ESCAPE_GUARD_MS - silence_ms_;
+        silence_ms_ = (ms >= rem) ? ESCAPE_GUARD_MS : (silence_ms_ + ms);
+    }
+    if (state_ == State::CONNECTED && escape_armed_) {
+        if (ESCAPE_GUARD_MS > escape_trailing_ms_) {
+            const u32 rem = ESCAPE_GUARD_MS - escape_trailing_ms_;
+            escape_trailing_ms_ = (ms >= rem) ? ESCAPE_GUARD_MS : (escape_trailing_ms_ + ms);
+        }
+        if (escape_trailing_ms_ >= ESCAPE_GUARD_MS) {
+            escape_armed_ = false;
+            escape_trailing_ms_ = 0;
+            escape_leading_guard_ok_ = false;
+            at_escape_count_ = 0;
+            state_ = State::AT_MODE;
+            at_buffer_pos_ = 0;
+            send_response("OK");
+        }
+    }
 }
 
 void Hc05::process_at_command() {
@@ -175,7 +224,21 @@ void Hc05::process_at_command() {
         cmd++;
 
         if (std::strcmp(cmd, "RESET") == 0) {
-            reset();
+            // Preserve pairing and config across AT+RESET (hc05.reset() still unpairs for HC05-03).
+            at_buffer_pos_ = 0;
+            at_was_terminated_ = false;
+            at_escape_count_ = 0;
+            silence_ms_ = ESCAPE_GUARD_MS;
+            escape_leading_guard_ok_ = false;
+            escape_armed_ = false;
+            escape_trailing_ms_ = 0;
+            tx_fifo_head_ = 0;
+            tx_fifo_tail_ = 0;
+            tx_fifo_count_ = 0;
+            ext_rx_head_ = 0;
+            ext_rx_tail_ = 0;
+            ext_rx_count_ = 0;
+            state_ = State::AT_MODE;
             send_response("OK");
             return;
         }
@@ -226,7 +289,7 @@ void Hc05::process_at_command() {
             cmd += 4;
             if (*cmd == '?') {
                 char resp[64];
-                std::snprintf(resp, sizeof(resp), "+UART:%u,0,0", baud_);
+                std::snprintf(resp, sizeof(resp), "+UART:%u,%u,%u", baud_, uart_stop_bits_, uart_parity_);
                 send_response(resp);
                 return;
             }
@@ -235,6 +298,8 @@ void Hc05::process_at_command() {
                 int b = 0, s = 0, p = 0;
                 if (std::sscanf(cmd, "%d,%d,%d", &b, &s, &p) >= 1 && b > 0) {
                     baud_ = static_cast<u32>(b);
+                    uart_stop_bits_ = static_cast<u8>(s);
+                    uart_parity_ = static_cast<u8>(p);
                     send_response("OK");
                     return;
                 }
@@ -286,7 +351,12 @@ void Hc05::process_at_command() {
         }
 
         if (std::strcmp(cmd, "STATE?") == 0) {
-            const char* s = (state_ == State::CONNECTED) ? "CONNECTED" : "INITIALIZED";
+            const char* s = "AT_MODE";
+            switch (state_) {
+                case State::AT_MODE:   s = "AT_MODE"; break;
+                case State::INIT:      s = "INITIALIZED"; break;
+                case State::CONNECTED: s = "CONNECTED"; break;
+            }
             char resp[32];
             std::snprintf(resp, sizeof(resp), "+STATE:%s", s);
             send_response(resp);
@@ -406,6 +476,7 @@ u8 Hc05::read_injected_byte() {
 }
 
 void Hc05::inject_external_data(const u8* data, u16 len) {
+    if (!data || len == 0) return;
     for (u16 i = 0; i < len; i++) {
         if (ext_rx_count_ >= FIFO_SIZE) break;
         ext_rx_fifo_[ext_rx_head_] = data[i];

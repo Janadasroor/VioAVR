@@ -4,8 +4,9 @@
 
 namespace vioavr::core {
 
-XmegaDac::XmegaDac(std::string_view name, const XmegaDacDescriptor& desc) noexcept
-    : name_(name), desc_(desc)
+XmegaDac::XmegaDac(std::string_view name, const XmegaDacDescriptor& desc,
+                   u8 instance_index) noexcept
+    : name_(name), desc_(desc), instance_index_(instance_index)
 {
     u8 r = 0;
     if (desc_.ctrla_address) {
@@ -69,8 +70,7 @@ void XmegaDac::complete_conversion(u8 channel) {
     u16 data = get_channel_data(channel);
     double vout = compute_voltage(data);
     if (signal_bank_) {
-        u8 bank_ch = channel == 0 ? 0U : 1U;
-        signal_bank_->set_voltage(bank_ch, vout);
+        signal_bank_->set_voltage(signal_bank_channel(channel), vout);
     }
     if (channel == 0) status_ |= 0x01;
     else status_ |= 0x02;

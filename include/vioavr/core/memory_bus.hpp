@@ -363,14 +363,16 @@ inline u8 MemoryBus::read_data(const u16 address) noexcept
             // AVR-Dx/Ex have no EEPOM register: the bus keeps the array itself.
             if (offset < eeprom_storage_.size()) return eeprom_storage_[offset];
             return (offset < eeprom_page_buffer_.size()) ? eeprom_page_buffer_[offset] : 0xFFU;
-        } else if (device_.mapped_signatures.size > 0 &&
+        } else if (dispatch_table_[address] == nullptr &&
+            device_.mapped_signatures.size > 0 &&
             address >= device_.mapped_signatures.data_start &&
             address < device_.mapped_signatures.data_start + device_.mapped_signatures.size) {
             const u32 offset = address - device_.mapped_signatures.data_start;
             return (offset < device_.signature.size()) ? device_.signature[offset] : 0xFFU;
         } else if (!boot_row_.empty() && address >= 0x1100U && address < 0x1100U + boot_row_.size()) {
             return boot_row_[address - 0x1100U];
-        } else if (device_.mapped_user_signatures.size > 0 &&
+        } else if (dispatch_table_[address] == nullptr &&
+            device_.mapped_user_signatures.size > 0 &&
             address >= device_.mapped_user_signatures.data_start &&
             address < device_.mapped_user_signatures.data_start + device_.mapped_user_signatures.size) {
             const u32 offset = address - device_.mapped_user_signatures.data_start;
@@ -407,6 +409,9 @@ inline u8 MemoryBus::read_data(const u16 address) noexcept
                 value |= 0x40U; // RWWSB
             }
         }
+        if (__builtin_expect(trace_hook_ != nullptr && trace_hook_->is_active(), 0)) {
+            trace_hook_->on_memory_read(address, value);
+        }
         return value;
     }
 
@@ -428,6 +433,7 @@ inline void MemoryBus::write_data(const u16 address, const u8 value) noexcept
     // 1. Update Unified Memory Map aliases (Shadow Buffers for NVM commands)
     if (__builtin_expect(has_unified_map_, 0)) {
         if (device_.mapped_flash.size > 0 &&
+            device_.flash_page_size > 0U &&
             address >= device_.mapped_flash.data_start &&
             address < device_.mapped_flash.data_start + device_.mapped_flash.size) {
             const u32 offset = address - device_.mapped_flash.data_start;
@@ -466,7 +472,8 @@ inline void MemoryBus::write_data(const u16 address, const u8 value) noexcept
             return;
         }
 
-        if (device_.mapped_user_signatures.size > 0 &&
+        if (dispatch_table_[address] == nullptr &&
+            device_.mapped_user_signatures.size > 0 &&
             address >= device_.mapped_user_signatures.data_start &&
             address < device_.mapped_user_signatures.data_start + device_.mapped_user_signatures.size) {
             const u32 offset = address - device_.mapped_user_signatures.data_start;
@@ -535,6 +542,9 @@ inline void MemoryBus::write_data(const u16 address, const u8 value) noexcept
                 lpm_special_mode_timeout_ = 5U;
                 last_spmcsr_val_ = value;
             }
+        }
+        if (__builtin_expect(trace_hook_ != nullptr && trace_hook_->is_active(), 0)) {
+            trace_hook_->on_memory_write(address, value);
         }
         return;
     }

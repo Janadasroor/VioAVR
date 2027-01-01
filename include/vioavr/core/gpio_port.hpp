@@ -62,6 +62,7 @@ private:
     u8 pin_latched_ {};
     u8 external_levels_ {};
     u8 prev_external_levels_ {};
+    u8 external_driven_mask_ {0U};
     u8 pending_changes_mask_ {};
     u8 intflags_ {};
     std::array<u8, 8> pin_ctrl_ {};

@@ -2,45 +2,58 @@
 #include "vioavr/core/memory_bus.hpp"
 #include "vioavr/core/evsys.hpp"
 #include "vioavr/core/port_mux.hpp"
+#include "vioavr/core/wex.hpp"
+#include <algorithm>
 
 namespace vioavr::core {
 
 Tce::Tce(std::string name, const TceDescriptor& desc) noexcept
     : name_(std::move(name)), desc_(desc) {
-    u8 ri = 0;
-    auto add_range = [&](u16 addr) {
-        if (addr == 0) return;
-        for (u8 j = 0; j < ri; ++j) {
-            if (addr >= ranges_[j].begin && addr <= ranges_[j].end) return;
-        }
-        bool merged = false;
-        for (u8 j = 0; j < ri; ++j) {
-            if (addr == ranges_[j].end + 1) { ranges_[j].end = addr; merged = true; break; }
-            if (addr == ranges_[j].begin - 1) { ranges_[j].begin = addr; merged = true; break; }
-        }
-        if (!merged && ri < ranges_.size()) { ranges_[ri++] = {addr, addr}; }
+    std::array<u16, 36> addrs{};
+    size_t n = 0;
+    auto push_addr = [&](u16 addr) {
+        if (addr != 0 && n < addrs.size()) addrs[n++] = addr;
     };
-    add_range(desc_.ctrla_address);
-    add_range(desc_.ctrlb_address);
-    add_range(desc_.ctrlc_address);
-    add_range(desc_.ctrleclr_address);
-    add_range(desc_.ctrleset_address);
-    add_range(desc_.ctrlfclr_address);
-    add_range(desc_.ctrlfset_address);
-    add_range(desc_.evgenctrl_address);
-    add_range(desc_.evctrl_address);
-    add_range(desc_.intctrl_address);
-    add_range(desc_.intflags_address);
-    add_range(desc_.dbgctrl_address);
-    add_range(desc_.tcnt_address);
-    add_range(desc_.period_address);
-    add_range(desc_.cmp0_address);
-    add_range(desc_.cmp1_address);
-    add_range(desc_.cmp2_address);
-    add_range(desc_.perbuf_address);
-    add_range(desc_.cmp0buf_address);
-    add_range(desc_.cmp1buf_address);
-    add_range(desc_.cmp2buf_address);
+    auto push_reg16 = [&](u16 addr) {
+        if (addr != 0) {
+            push_addr(addr);
+            if (addr < 0xFFFFU) push_addr(static_cast<u16>(addr + 1U));
+        }
+    };
+    push_addr(desc_.ctrla_address);
+    push_addr(desc_.ctrlb_address);
+    push_addr(desc_.ctrlc_address);
+    push_addr(desc_.ctrleclr_address);
+    push_addr(desc_.ctrleset_address);
+    push_addr(desc_.ctrlfclr_address);
+    push_addr(desc_.ctrlfset_address);
+    push_addr(desc_.evgenctrl_address);
+    push_addr(desc_.evctrl_address);
+    push_addr(desc_.intctrl_address);
+    push_addr(desc_.intflags_address);
+    push_addr(desc_.dbgctrl_address);
+    push_addr(desc_.temp_address);
+    push_reg16(desc_.tcnt_address);
+    push_reg16(desc_.period_address);
+    push_reg16(desc_.cmp0_address);
+    push_reg16(desc_.cmp1_address);
+    push_reg16(desc_.cmp2_address);
+    push_reg16(desc_.perbuf_address);
+    push_reg16(desc_.cmp0buf_address);
+    push_reg16(desc_.cmp1buf_address);
+    push_reg16(desc_.cmp2buf_address);
+
+    std::sort(addrs.begin(), addrs.begin() + static_cast<std::ptrdiff_t>(n));
+    size_t ri = 0;
+    for (size_t i = 0; i < n; ++i) {
+        const u16 a = addrs[i];
+        if (ri > 0 && a <= ranges_[ri - 1].end) continue;
+        if (ri > 0 && a == static_cast<u16>(ranges_[ri - 1].end + 1U)) {
+            ranges_[ri - 1].end = a;
+        } else if (ri < ranges_.size()) {
+            ranges_[ri++] = {a, a};
+        }
+    }
     for (; ri < ranges_.size(); ++ri) ranges_[ri] = {0, 0};
 }
 
@@ -137,22 +150,30 @@ void Tce::tick(u64 elapsed_cycles) noexcept {
 void Tce::perform_tick() noexcept {
     u8 wg_mode = get_wg_mode();
     bool update_cond = false;
+    bool ovf_triggered = false;
 
     bool matches_handled = false;
-    if (wg_mode == 5) {
+    if (wg_mode == 5 || wg_mode == 6 || wg_mode == 7) {
         if (counting_up_) {
             ++tcnt_;
             if (tcnt_ >= per_) {
                 tcnt_ = per_;
                 counting_up_ = false;
                 update_cond = true;
+                if (wg_mode == 5 || wg_mode == 6) {
+                    intflags_ |= 0x01; // DSTOP and DSBOTH set OVF at TOP
+                    ovf_triggered = true;
+                }
             }
         } else {
             if (tcnt_ > 0) --tcnt_;
             if (tcnt_ == 0) {
                 counting_up_ = true;
                 update_cond = true;
-                intflags_ |= 0x01;
+                if (wg_mode == 6 || wg_mode == 7) {
+                    intflags_ |= 0x01; // DSBOTH and DSBOTTOM set OVF at BOTTOM
+                    ovf_triggered = true;
+                }
             }
         }
     } else if (wg_mode == 1) {
@@ -163,6 +184,7 @@ void Tce::perform_tick() noexcept {
             tcnt_ = 0;
             update_cond = true;
             intflags_ |= 0x01;
+            ovf_triggered = true;
         }
     } else {
         ++tcnt_;
@@ -172,6 +194,7 @@ void Tce::perform_tick() noexcept {
             tcnt_ = 0;
             update_cond = true;
             intflags_ |= 0x01;
+            ovf_triggered = true;
         }
     }
 
@@ -180,8 +203,8 @@ void Tce::perform_tick() noexcept {
     }
 
     if (update_cond) {
-        const bool at_bottom = (wg_mode != 5) || counting_up_;
-        if ((intflags_ & 0x01) && evsys_ && desc_.ovf_generator_id != 0) {
+        const bool at_bottom = counting_up_;
+        if (ovf_triggered && evsys_ && desc_.ovf_generator_id != 0) {
             evsys_->trigger_event(desc_.ovf_generator_id);
         }
         if (at_bottom && !(ctrle_ & 0x02)) {
@@ -189,6 +212,7 @@ void Tce::perform_tick() noexcept {
             if (cmp0_buf_valid_) { cmp0_ = cmp0_buf_; cmp0_buf_valid_ = false; ctrlf_ &= ~0x02; }
             if (cmp1_buf_valid_) { cmp1_ = cmp1_buf_; cmp1_buf_valid_ = false; ctrlf_ &= ~0x04; }
             if (cmp2_buf_valid_) { cmp2_ = cmp2_buf_; cmp2_buf_valid_ = false; ctrlf_ &= ~0x08; }
+            if (wex_companion_) wex_companion_->on_update();
         }
     }
 
@@ -228,6 +252,7 @@ void Tce::handle_cmd(u8 cmd) noexcept {
                 if (cmp0_buf_valid_) { cmp0_ = cmp0_buf_; cmp0_buf_valid_ = false; ctrlf_ &= ~0x02; }
                 if (cmp1_buf_valid_) { cmp1_ = cmp1_buf_; cmp1_buf_valid_ = false; ctrlf_ &= ~0x04; }
                 if (cmp2_buf_valid_) { cmp2_ = cmp2_buf_; cmp2_buf_valid_ = false; ctrlf_ &= ~0x08; }
+                if (wex_companion_) wex_companion_->on_update();
             }
             break;
         }
@@ -240,6 +265,7 @@ void Tce::handle_cmd(u8 cmd) noexcept {
                 if (cmp0_buf_valid_) { cmp0_ = cmp0_buf_; cmp0_buf_valid_ = false; ctrlf_ &= ~0x02; }
                 if (cmp1_buf_valid_) { cmp1_ = cmp1_buf_; cmp1_buf_valid_ = false; ctrlf_ &= ~0x04; }
                 if (cmp2_buf_valid_) { cmp2_ = cmp2_buf_; cmp2_buf_valid_ = false; ctrlf_ &= ~0x08; }
+                if (wex_companion_) wex_companion_->on_update();
             }
             update_outputs();
             break;
@@ -259,6 +285,16 @@ void Tce::update_outputs() noexcept {
     if (!port_mux_) return;
     // We drive via PortMux similar to TCA WO outputs
     // TCE has 3 WO channels (WO0 = CMP0, WO1 = CMP1, WO2 = CMP2)
+    if (wex_companion_) {
+        for (u8 i = 0; i < 3; ++i) {
+            const bool en = (ctrlb_ & static_cast<u8>(0x10U << i)) != 0U;
+            const bool raw_wo = get_wo_level(i);
+            wex_companion_->set_wo_level(i, raw_wo);
+            const bool out = wex_companion_->get_output_level(i, raw_wo);
+            port_mux_->drive_tce0_wo(i, out, en);
+        }
+        return;
+    }
     bool wo0_en = (ctrlb_ & 0x10) != 0;
     bool wo1_en = (ctrlb_ & 0x20) != 0;
     bool wo2_en = (ctrlb_ & 0x40) != 0;
@@ -310,6 +346,7 @@ bool Tce::consume_interrupt_request(InterruptRequest& request) noexcept {
 }
 
 void Tce::on_event(bool level) noexcept {
+    if ((evctrl_ & 0x01U) == 0U) return;
     if (level == last_event_level_) return;
     last_event_level_ = level;
     if (!level) return;
@@ -399,8 +436,14 @@ void Tce::write(u16 address, u8 value) noexcept {
         update_active_state();
         update_interrupt_state();
     }
-    else if (address == desc_.ctrlb_address) ctrlb_ = value & 0x7F;
-    else if (address == desc_.ctrlc_address) ctrlc_ = value & 0x77;
+    else if (address == desc_.ctrlb_address) {
+        ctrlb_ = value & 0x7F;
+        update_outputs();
+    }
+    else if (address == desc_.ctrlc_address) {
+        ctrlc_ = value & 0x77;
+        update_outputs();
+    }
     else if (address == desc_.ctrleclr_address) {
         if (value & 0x01) ctrle_ &= ~0x01;
         if (value & 0x02) ctrle_ &= ~0x02;

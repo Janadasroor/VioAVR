@@ -56,6 +56,11 @@ void CpuControl::reset() noexcept
     // This is the initial reset - subsequent resets (via AvrCpu::reset()) should preserve existing flags
     mcusr_ = MCUSR_PORF;
     mcucr_ = 0U;
+    prr_ = 0U;
+    prr0_ = 0U;
+    prr1_ = 0U;
+    pllcsr_ = 0U;
+    pll_lock_counter_ = 0U;
     sleep_mode_ = SleepMode::idle;
     sleep_enabled_ = false;
     sleeping_ = false;

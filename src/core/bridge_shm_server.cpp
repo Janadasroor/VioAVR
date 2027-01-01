@@ -63,8 +63,9 @@ BridgeShmServer::BridgeShmServer(const DeviceDescriptor& device, std::string ins
         shm_->digital_inputs.fill(0);
         shm_->digital_outputs.fill(0);
         shm_->analog_inputs.fill(std::numeric_limits<float>::quiet_NaN());
-        shm_->vih_threshold.fill(3.0f); // Default 3.0V for 5V systems
-        shm_->vil_threshold.fill(1.5f); // Default 1.5V for 5V systems
+        const double vdd = (device.operating_voltage_v > 0.0) ? device.operating_voltage_v : 5.0;
+        shm_->vih_threshold.fill(static_cast<float>(0.6 * vdd));
+        shm_->vil_threshold.fill(static_cast<float>(0.3 * vdd));
         shm_->analog_outputs.fill(0.0f);
         
         // Initialize semaphores
@@ -111,6 +112,10 @@ BridgeShmServer::BridgeShmServer(const DeviceDescriptor& device, std::string ins
 
 BridgeShmServer::~BridgeShmServer() {
     stop();
+    {
+        std::unique_lock<std::mutex> lock(loop_mutex_);
+        loop_cv_.wait(lock, [this] { return active_loops_ == 0; });
+    }
     if (shm_) {
         sem_destroy(&shm_->sem_req);
         sem_destroy(&shm_->sem_ack);
@@ -141,6 +146,21 @@ void BridgeShmServer::stop() {
 }
 
 void BridgeShmServer::run_loop() {
+    struct LoopGuard {
+        BridgeShmServer& self;
+        explicit LoopGuard(BridgeShmServer& s) : self(s) {
+            std::lock_guard<std::mutex> lock(self.loop_mutex_);
+            ++self.active_loops_;
+        }
+        ~LoopGuard() {
+            std::lock_guard<std::mutex> lock(self.loop_mutex_);
+            --self.active_loops_;
+            if (self.active_loops_ == 0) {
+                self.loop_cv_.notify_all();
+            }
+        }
+    } guard(*this);
+
     running_ = true;
     shm_->status.store(BridgeStatus::Running);
 
@@ -202,6 +222,7 @@ void BridgeShmServer::handle_step() {
         avr_.set_frequency(shm_->clock_frequency);
     }
 
+    last_pc_ = avr_.cpu().program_counter();
     // Use request_duration if provided, else request_cycles
     if (shm_->request_duration > 0) {
         avr_.step_duration(shm_->request_duration);
@@ -248,6 +269,7 @@ void BridgeShmServer::handle_command(uint32_t cmd) {
     if (cmd & 0x01) { // RESET
         std::cout << "[DEBUG] Received command: RESET" << std::endl;
         avr_.reset();
+        last_pc_ = 0;
     }
     if (cmd & 0x02) { // LOAD_HEX
         const size_t path_len = strnlen(shm_->command_arg, sizeof(shm_->command_arg));
@@ -258,6 +280,7 @@ void BridgeShmServer::handle_command(uint32_t cmd) {
             std::cout << "[DEBUG] Load HEX success status: " << (ok ? "SUCCESS" : "FAILED") << std::endl;
             if (ok) {
                 avr_.reset();
+                last_pc_ = 0;
             }
         }
     }
@@ -286,7 +309,7 @@ void BridgeShmServer::handle_command(uint32_t cmd) {
 void BridgeShmServer::update_state_to_shm() {
     auto& cp = avr_.cpu();
     shm_->cpu_state.pc = cp.program_counter();
-    shm_->cpu_state.last_pc = 0; // Not tracked yet
+    shm_->cpu_state.last_pc = last_pc_;
     shm_->cpu_state.sp = cp.stack_pointer();
     shm_->cpu_state.sreg = cp.sreg();
     shm_->cpu_state.rampz = cp.rampz();
@@ -297,8 +320,9 @@ void BridgeShmServer::update_state_to_shm() {
         shm_->cpu_state.gprs[i] = regs[i];
     }
 
+    const double freq = avr_.frequency() > 0.0 ? avr_.frequency() : 16000000.0;
     shm_->telemetry.total_cycles = cp.cycles();
-    shm_->telemetry.total_time_ns = 0; // Needs clock conversion
+    shm_->telemetry.total_time_ns = static_cast<uint64_t>(static_cast<double>(cp.cycles()) * (1000000000.0 / freq));
     shm_->telemetry.core_state = static_cast<uint8_t>(cp.state());
     shm_->telemetry.current_instruction_word = avr_.bus().read_program_word(cp.program_counter());
     

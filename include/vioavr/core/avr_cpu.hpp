@@ -534,18 +534,20 @@ inline u8 AvrCpu::read_data_bus(const u16 address) noexcept
 {
     if (bus_ == nullptr) return 0U;
     
-    // Fast-path 1: GPR (register_file_range) — only classic AVRs map r0..r31 into data space.
-    if (bus_->device().io_range.begin != 0U) {
-        auto reg_range = bus_->device().register_file_range;
-        if (address >= reg_range.begin && address <= reg_range.end) {
-            return gpr_[address - reg_range.begin];
+    if (trace_hook_ == nullptr || !trace_hook_->is_active()) {
+        // Fast-path 1: GPR (register_file_range) — only classic AVRs map r0..r31 into data space.
+        if (bus_->device().io_range.begin != 0U) {
+            auto reg_range = bus_->device().register_file_range;
+            if (address >= reg_range.begin && address <= reg_range.end) {
+                return gpr_[address - reg_range.begin];
+            }
         }
-    }
-    
-    // Fast-path 2: Standard SRAM (within sram_range)
-    const auto sram = bus_->device().sram_range();
-    if (address >= sram.begin && address <= sram.end) {
-        return bus_->data_space()[address];
+        
+        // Fast-path 2: Standard SRAM (within sram_range)
+        const auto sram = bus_->device().sram_range();
+        if (address >= sram.begin && address <= sram.end) {
+            return bus_->data_space()[address];
+        }
     }
     
     // Inline wait state check for speed
@@ -561,23 +563,25 @@ inline void AvrCpu::write_data_bus(const u16 address, const u8 value) noexcept
 {
     if (bus_ == nullptr) return;
 
-    // Fast-path 1: GPR (register_file_range) — only classic AVRs map r0..r31 into data space.
-    if (bus_->device().io_range.begin != 0U) {
-        auto reg_range = bus_->device().register_file_range;
-        if (address >= reg_range.begin && address <= reg_range.end) {
-            const u8 reg_idx = static_cast<u8>(address - reg_range.begin);
-            if (!bus_->device().is_avr8l || reg_idx >= 16U) {
-                gpr_[reg_idx] = value;
+    if (trace_hook_ == nullptr || !trace_hook_->is_active()) {
+        // Fast-path 1: GPR (register_file_range) — only classic AVRs map r0..r31 into data space.
+        if (bus_->device().io_range.begin != 0U) {
+            auto reg_range = bus_->device().register_file_range;
+            if (address >= reg_range.begin && address <= reg_range.end) {
+                const u8 reg_idx = static_cast<u8>(address - reg_range.begin);
+                if (!bus_->device().is_avr8l || reg_idx >= 16U) {
+                    gpr_[reg_idx] = value;
+                }
+                return;
             }
+        }
+
+        // Fast-path 2: Standard SRAM (within sram_range)
+        const auto sram = bus_->device().sram_range();
+        if (address >= sram.begin && address <= sram.end) {
+            bus_->data_space()[address] = value;
             return;
         }
-    }
-
-    // Fast-path 2: Standard SRAM (within sram_range)
-    const auto sram = bus_->device().sram_range();
-    if (address >= sram.begin && address <= sram.end) {
-        bus_->data_space()[address] = value;
-        return;
     }
 
     const u8 ws = bus_->get_wait_states(address);

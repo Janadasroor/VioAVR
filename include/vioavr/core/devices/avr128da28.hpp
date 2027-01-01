@@ -195,6 +195,20 @@ inline constexpr DeviceDescriptor avr128da28 {
         }
     }},
 
+    .sigrow = {
+        .base_address = 0x1100U,
+        .size = 0x40U,
+        .device_id = { 0x1EU, 0x97U, 0x0AU },
+        .tempsense0 = 0x20U,
+        .tempsense1 = 0xB0U,
+        .tempsense0_offset = 0x04U,
+        .tempsense1_offset = 0x06U,
+    },
+    .userrow = {
+        .base_address = 0x1080U,
+        .size = 0x20U,
+    },
+
     .rtc_count = 1U,
     .timers_rtc = {{
         {
@@ -284,6 +298,11 @@ inline constexpr DeviceDescriptor avr128da28 {
         .usart = {},
         .spi = {},
         .twi = {},
+        .cclroutea_address = 0x5E1U,
+        .acroutea_address = 0x5E9U,
+        .tcdroutea_address = 0x5E8U,
+        .spiroutea_address = 0x5E4U,
+        .twiroutea_address = 0x5E5U,
     },
 
     .vref = {
@@ -295,11 +314,14 @@ inline constexpr DeviceDescriptor avr128da28 {
         .ctrlb_address = 0x61U,
         .mclklock_address = 0x62U,
         .mclkstatus_address = 0x63U,
-        .osc20mctrla_address = 0x68U,
-        .osc20mcalib_address = 0x69U,
+        .osc20mctrla_address = 0U,
+        .osc20mcalib_address = 0U,
         .osc32kctrla_address = 0x78U,
         .xosc32kctrla_address = 0x7CU,
         .pllctrla_address = 0x70U,
+        .oschfctrla_address = 0x68U,
+        .oschftune_address = 0x69U,
+        .is_dx_ex = true,
     },
 
     .slpctrl = {

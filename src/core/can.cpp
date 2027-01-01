@@ -83,6 +83,8 @@ void CanBus::reset() noexcept {
     
     tx_wait_cycles_ = 0;
     current_tx_mob_ = -1;
+    boff_recovery_bits_ = 0U;
+    boff_bit_cycles_ = 0U;
     
     for (auto& mob : mobs_) {
         mob.canstmob = 0;
@@ -95,14 +97,34 @@ void CanBus::reset() noexcept {
 void CanBus::tick(u64 elapsed_cycles) noexcept {
     if (power_reduction_enabled()) return;
 
+    if (cangsta_ & 0x02U) { // BOFF: recover after 128 * 11 recessive bit times
+        const u64 cycles_per_bit = std::max<u64>(1U, compute_cycles_per_bit());
+        boff_bit_cycles_ += elapsed_cycles;
+        while (boff_bit_cycles_ >= cycles_per_bit) {
+            boff_bit_cycles_ -= cycles_per_bit;
+            if (++boff_recovery_bits_ >= 128U * 11U) {
+                boff_recovery_bits_ = 0U;
+                boff_bit_cycles_ = 0U;
+                cantec_ = 0U;
+                canrec_ = 0U;
+                cangcon_ |= 0x02U; // Re-enable ENASTB after 128x11 recessive bits
+                cangsta_ &= ~0x03U; // Clear BOFF & ERRP
+                evaluate_error_state();
+                evaluate_interrupts();
+                break;
+            }
+        }
+        return;
+    }
+
     // Basic timer logic
     if (cangcon_ & 0x02U) { // ENA
-        u32 brp = (canbt1_ & 0x3FU);
-        u32 cycles_per_tq = brp + 1;
-        
+        // AT90CAN128 datasheet Section 19.10.2: t_CANTIM = 8 * (CANTCON + 1) * T_clkio
+        const u32 cycles_per_tim = 8U * (static_cast<u32>(cantcon_) + 1U);
+
         timer_prescaler_cycles_ += static_cast<u32>(elapsed_cycles);
-        while (timer_prescaler_cycles_ >= cycles_per_tq) {
-            timer_prescaler_cycles_ -= cycles_per_tq;
+        while (timer_prescaler_cycles_ >= cycles_per_tim) {
+            timer_prescaler_cycles_ -= cycles_per_tim;
             cantim_++;
             if (cantim_ == 0) {
                 cangit_ |= 0x20U; // OVRTIM (bit 5)
@@ -339,10 +361,14 @@ bool CanBus::consume_interrupt_request(InterruptRequest& request) noexcept {
 }
 
 void CanBus::evaluate_error_state() noexcept {
+    const bool was_boff = (cangsta_ & 0x02U) != 0U;
     cangsta_ &= ~0x07U; // Clear ENFG (bit 2), BOFF (bit 1), ERRP (bit 0)
     if (cantec_ >= 255U) {
         cangsta_ |= 0x02U; // BOFF (bit 1)
         cangcon_ &= ~0x02U; // Disable CAN (bus off)
+        if (!was_boff) {
+            cangit_ |= 0x40U; // BOFFIT (bit 6)
+        }
     } else {
         if (cangcon_ & 0x02U) {
             cangsta_ |= 0x04U; // ENFG (bit 2)
@@ -404,9 +430,15 @@ void CanBus::receive_message(const CanMessage& msg) noexcept {
         // Mode must be Receiver (10) or Frame Listen (11)
         if (conmob != 0x02U && conmob != 0x03U) continue;
 
-        // Check IDE consistency
-        bool mob_ide = (mob.cancdmob & 0x10U); // IDE
-        if (mob_ide != msg.ide) continue;
+        // Check IDE consistency only when IDEMSK (CANIDM4 bit 0) is set
+        const bool idemsk = (mob.canidmasks[0] & 0x01U) != 0U;
+        const bool mob_ide = (mob.cancdmob & 0x10U) != 0U; // IDE
+        if (idemsk && mob_ide != msg.ide) continue;
+
+        // Check RTR consistency when RTRMSK (CANIDM4 bit 2) is set
+        const bool rtrmsk = (mob.canidmasks[0] & 0x04U) != 0U;
+        const bool mob_rtr = (mob.canidtags[0] & 0x04U) != 0U; // RTRTAG
+        if (rtrmsk && mob_rtr != msg.rtr) continue;
 
         // ID Comparison
         bool match = true;
@@ -473,12 +505,12 @@ void CanBus::simulate_bus_error() noexcept {
 }
 
 u32 CanBus::compute_cycles_per_bit() const noexcept {
-    u32 brp = (canbt1_ & 0x3FU);
-    u32 prop_seg = (canbt3_ & 0x0FU) + 1;
-    u32 phase_seg1 = ((canbt3_ >> 4U) & 0x07U) + 1;
-    u32 phase_seg2 = (canbt2_ & 0x0FU) + 1;
-    u32 total_tqs = 1 + prop_seg + phase_seg1 + phase_seg2;
-    return (brp + 1) * total_tqs;
+    u32 brp = (canbt1_ >> 1U) & 0x3FU;
+    u32 prop_seg = ((canbt2_ >> 1U) & 0x07U) + 1U;
+    u32 phase_seg1 = ((canbt3_ >> 1U) & 0x07U) + 1U;
+    u32 phase_seg2 = ((canbt3_ >> 4U) & 0x07U) + 1U;
+    u32 total_tqs = 1U + prop_seg + phase_seg1 + phase_seg2;
+    return (brp + 1U) * total_tqs;
 }
 
 u32 CanBus::compute_frame_bits(u8 dlc, bool ext_id) const noexcept {

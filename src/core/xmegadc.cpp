@@ -2,6 +2,7 @@
 #include "vioavr/core/memory_bus.hpp"
 #include "vioavr/core/analog_signal_bank.hpp"
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace vioavr::core {
@@ -116,6 +117,9 @@ void XmegaAdc::complete_conversion() noexcept {
             const u8 muxneg = static_cast<u8>(muxctrl_ & 0x07U);
             vin -= signal_bank_->voltage(muxneg);
         }
+    }
+    if (!std::isfinite(vin)) {
+        vin = 0.0;
     }
 
     const u8 res_mode = (ctrlb_ >> 1U) & 0x03U;

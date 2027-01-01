@@ -127,7 +127,6 @@ void Ac8x::evaluate() noexcept {
 }
 
 void Ac8x::tick(u64 elapsed_cycles) noexcept {
-    (void)elapsed_cycles;
     if (!is_enabled()) {
         status_ &= ~0x10U;
         settle_counter_ = 0;
@@ -146,10 +145,10 @@ void Ac8x::tick(u64 elapsed_cycles) noexcept {
     if (ctrla_ & 0x08U) delay = PROPAGATION_DELAY * 4; // LPMODE: slower response
 
     if (settle_counter_ > 0) {
-        settle_counter_--;
+        settle_counter_ = (elapsed_cycles >= settle_counter_) ? 0 : (settle_counter_ - elapsed_cycles);
         if (settle_counter_ > 0) return;
-    } else {
-        settle_counter_ = delay;
+    } else if (delay > 0) {
+        settle_counter_ = (elapsed_cycles >= delay) ? 0 : (delay - elapsed_cycles);
         if (settle_counter_ > 0) return;
     }
 

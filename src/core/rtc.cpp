@@ -207,8 +207,8 @@ void Rtc::handle_rtc_tick() {
     u8 error = calib_ & 0x7FU;
     if (error > 0) {
         calib_accum_ += error;
-        if (calib_accum_ >= 32768) {
-            calib_accum_ -= 32768;
+        if (calib_accum_ >= (1U << 20)) {
+            calib_accum_ -= (1U << 20);
             if (calib_ & 0x80U) {
                 // Negative correction: skip this tick
                 return;

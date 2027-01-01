@@ -38,6 +38,7 @@ public:
     // Flags travel in RXDATAH with the received byte.
     void inject_received_byte(u8 data, bool bit9 = false, bool frame_error = false,
                               bool parity_error = false) noexcept;
+    [[nodiscard]] bool has_tx_byte() const noexcept { return !tx_output_queue_.empty(); }
     bool consume_transmitted_byte(u16& data) noexcept;
 
 private:

@@ -8,6 +8,10 @@ static void watchdog_callback(u64 cycle, void* param) {
     static_cast<WatchdogTimer*>(param)->on_event(cycle);
 }
 
+static void wdce_expiry_callback(u64 /*cycle*/, void* param) {
+    static_cast<WatchdogTimer*>(param)->tick(4U);
+}
+
 namespace {
 constexpr u8 kWdif = 0x80U;
 constexpr u8 kWdie = 0x40U;
@@ -39,6 +43,12 @@ WatchdogTimer::WatchdogTimer(std::string_view name, const WdtDescriptor& desc, A
 {
 }
 
+WatchdogTimer::~WatchdogTimer()
+{
+    cpu_.bus().scheduler().cancel(watchdog_callback, this);
+    cpu_.bus().scheduler().cancel(wdce_expiry_callback, this);
+}
+
 std::string_view WatchdogTimer::name() const noexcept
 {
     return name_;
@@ -51,6 +61,8 @@ std::span<const AddressRange> WatchdogTimer::mapped_ranges() const noexcept
 
 void WatchdogTimer::reset() noexcept
 {
+    cpu_.bus().scheduler().cancel(watchdog_callback, this);
+    cpu_.bus().scheduler().cancel(wdce_expiry_callback, this);
     wdtcsr_ = 0U;
     cycles_left_ = 0U;
     timed_sequence_active_ = false;
@@ -67,6 +79,7 @@ void WatchdogTimer::tick(const u64 elapsed_cycles) noexcept
             timed_sequence_active_ = false;
             timed_sequence_cycles_left_ = 0;
             wdtcsr_ &= static_cast<u8>(~kWdce);
+            cpu_.bus().scheduler().cancel(wdce_expiry_callback, this);
         } else {
             timed_sequence_cycles_left_ -= static_cast<u8>(elapsed_cycles);
         }
@@ -98,6 +111,8 @@ void WatchdogTimer::write(const u16 address, const u8 value) noexcept
             timed_sequence_active_ = true;
             timed_sequence_cycles_left_ = 4; // 4-cycle timed change window per AVR datasheet
             wdtcsr_ |= kWdce;
+            cpu_.bus().scheduler().cancel(wdce_expiry_callback, this);
+            cpu_.bus().scheduler().schedule(4U, wdce_expiry_callback, this);
             return;
         }
 
@@ -116,6 +131,7 @@ void WatchdogTimer::write(const u16 address, const u8 value) noexcept
             wdtcsr_ = new_wdtcsr;
             timed_sequence_active_ = false;
             timed_sequence_cycles_left_ = 0;
+            cpu_.bus().scheduler().cancel(wdce_expiry_callback, this);
             reset_watchdog();
         } else {
             // Safety level 1/2 quirks:

@@ -87,6 +87,15 @@ void MemoryBus::reset() noexcept
     fuses_ = device_.fuses;
     lockbit_ = device_.lockbit_reset;
     spm_busy_cycles_left_ = 0U;
+    io_stall_cycles_ = 0U;
+    spm_command_ = 0U;
+    spm_address_ = 0U;
+    spm_data_ = 0U;
+    lpm_special_mode_timeout_ = 0U;
+    pending_interrupt_mask_ = 0U;
+    std::fill(flash_page_buffer_.begin(), flash_page_buffer_.end(), 0xFFFFU);
+    std::fill(eeprom_page_buffer_.begin(), eeprom_page_buffer_.end(), 0xFFU);
+    std::fill(eeprom_buffer_dirty_.begin(), eeprom_buffer_dirty_.end(), 0U);
     flash_rww_busy_ = false;
     spm_blocks_cpu_ = true;
     scheduler_.reset();
@@ -385,52 +394,91 @@ bool MemoryBus::pending_interrupt_request(InterruptRequest& request, const u8 ac
 
         InterruptRequest candidate {};
         if (peripheral->pending_interrupt_request(candidate)) {
-            if (cpu_int_ != nullptr && !cpu_int_->is_pmic()) {
-                // AVR8X CPUINT level masking: LVL1EX blocks all maskable interrupts;
-                // LVL0EX blocks all Level 0 interrupts while allowing Level 1 preemption.
-                if (cpu_int_->is_executing_lvl1()) {
-                    continue;
-                }
-                if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
-                    continue;
+            if (cpu_int_ != nullptr) {
+                if (cpu_int_->is_pmic()) {
+                    const u8 cand_lvl = (candidate.priority >= 1U && candidate.priority <= 3U) ? candidate.priority : 1U;
+                    const u8 status = cpu_int_->status();
+                    if ((status & 0x04U) != 0U) continue; // HILVLEX blocks all maskable interrupts
+                    if ((status & 0x02U) != 0U && cand_lvl <= 2U) continue; // MEDLVLEX blocks MED/LO
+                    if ((status & 0x01U) != 0U && cand_lvl <= 1U) continue; // LOLVLEX blocks LO
+                } else {
+                    // AVR8X CPUINT level masking: LVL1EX blocks all maskable interrupts;
+                    // LVL0EX blocks all Level 0 interrupts while allowing Level 1 preemption.
+                    if (cpu_int_->is_executing_lvl1()) {
+                        continue;
+                    }
+                    if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
+                        continue;
+                    }
                 }
             }
             bool replace = false;
             if (!found) {
                 replace = true;
             } else if (cpu_int_) {
-                // CPUINT Priority (AVR8X)
-                bool candidate_is_lvl1 = cpu_int_->is_lvl1_vector(candidate.vector_index);
-                bool best_is_lvl1 = cpu_int_->is_lvl1_vector(best_request.vector_index);
-
-                if (candidate_is_lvl1 && !best_is_lvl1) {
-                    replace = true;
-                } else if (!candidate_is_lvl1 && best_is_lvl1) {
-                    replace = false;
+                if (cpu_int_->is_pmic()) {
+                    const u8 cand_lvl = (candidate.priority >= 1U && candidate.priority <= 3U) ? candidate.priority : 1U;
+                    const u8 best_lvl = (best_request.priority >= 1U && best_request.priority <= 3U) ? best_request.priority : 1U;
+                    if (cand_lvl > best_lvl) {
+                        replace = true;
+                    } else if (cand_lvl < best_lvl) {
+                        replace = false;
+                    } else if (cand_lvl == 1U) {
+                        // Round-robin within LOLVL
+                        u8 base = cpu_int_->highest_priority_vector();
+                        u32 n = static_cast<u32>(device_.interrupt_vector_count);
+                        if (n > 1U) {
+                            const u32 num_vecs = n - 1U;
+                            u32 b = static_cast<u32>(base);
+                            if (b == 0U || b >= n) b = 1U;
+                            const u32 b_idx = b - 1U;
+                            const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                            const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                            const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                            const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
+                            if (p_candidate < p_best) {
+                                replace = true;
+                            }
+                        } else if (candidate.vector_index < best_request.vector_index) {
+                            replace = true;
+                        }
+                    } else if (candidate.vector_index < best_request.vector_index) {
+                        replace = true;
+                    }
                 } else {
-                    // Same level (either both Level 1 or both Level 0)
-                    u8 base = cpu_int_->highest_priority_vector();
-                    u32 n = static_cast<u32>(device_.interrupt_vector_count);
+                    // CPUINT Priority (AVR8X)
+                    bool candidate_is_lvl1 = cpu_int_->is_lvl1_vector(candidate.vector_index);
+                    bool best_is_lvl1 = cpu_int_->is_lvl1_vector(best_request.vector_index);
 
-                    if (n > 1U) {
-                        const u32 num_vecs = n - 1U; // interrupt vectors are 1..(n-1), vector 0 is RESET
-                        u32 b = static_cast<u32>(base);
-                        if (b == 0U || b >= n) {
-                            b = 1U;
-                        }
-                        const u32 b_idx = b - 1U;
-                        const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
-                        const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
-                        const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
-                        const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
-
-                        if (p_candidate < p_best) {
-                            replace = true;
-                        }
+                    if (candidate_is_lvl1 && !best_is_lvl1) {
+                        replace = true;
+                    } else if (!candidate_is_lvl1 && best_is_lvl1) {
+                        replace = false;
                     } else {
-                        // Fallback to legacy
-                        if (candidate.vector_index < best_request.vector_index) {
-                            replace = true;
+                        // Same level (either both Level 1 or both Level 0)
+                        u8 base = cpu_int_->highest_priority_vector();
+                        u32 n = static_cast<u32>(device_.interrupt_vector_count);
+
+                        if (n > 1U) {
+                            const u32 num_vecs = n - 1U; // interrupt vectors are 1..(n-1), vector 0 is RESET
+                            u32 b = static_cast<u32>(base);
+                            if (b == 0U || b >= n) {
+                                b = 1U;
+                            }
+                            const u32 b_idx = b - 1U;
+                            const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                            const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                            const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                            const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
+
+                            if (p_candidate < p_best) {
+                                replace = true;
+                            }
+                        } else {
+                            // Fallback to legacy
+                            if (candidate.vector_index < best_request.vector_index) {
+                                replace = true;
+                            }
                         }
                     }
                 }
@@ -493,47 +541,85 @@ bool MemoryBus::consume_interrupt_request(InterruptRequest& request, const u8 ac
 
         InterruptRequest candidate {};
         if (peripheral->pending_interrupt_request(candidate)) {
-            if (cpu_int_ != nullptr && !cpu_int_->is_pmic()) {
-                if (cpu_int_->is_executing_lvl1()) {
-                    continue;
-                }
-                if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
-                    continue;
+            if (cpu_int_ != nullptr) {
+                if (cpu_int_->is_pmic()) {
+                    const u8 cand_lvl = (candidate.priority >= 1U && candidate.priority <= 3U) ? candidate.priority : 1U;
+                    const u8 status = cpu_int_->status();
+                    if ((status & 0x04U) != 0U) continue;
+                    if ((status & 0x02U) != 0U && cand_lvl <= 2U) continue;
+                    if ((status & 0x01U) != 0U && cand_lvl <= 1U) continue;
+                } else {
+                    if (cpu_int_->is_executing_lvl1()) {
+                        continue;
+                    }
+                    if (cpu_int_->is_executing_lvl0() && !cpu_int_->is_lvl1_vector(candidate.vector_index)) {
+                        continue;
+                    }
                 }
             }
             bool replace = false;
             if (!found) {
                 replace = true;
             } else if (cpu_int_) {
-                bool candidate_is_lvl1 = cpu_int_->is_lvl1_vector(candidate.vector_index);
-                bool best_is_lvl1 = cpu_int_->is_lvl1_vector(best_request.vector_index);
-
-                if (candidate_is_lvl1 && !best_is_lvl1) {
-                    replace = true;
-                } else if (!candidate_is_lvl1 && best_is_lvl1) {
-                    replace = false;
+                if (cpu_int_->is_pmic()) {
+                    const u8 cand_lvl = (candidate.priority >= 1U && candidate.priority <= 3U) ? candidate.priority : 1U;
+                    const u8 best_lvl = (best_request.priority >= 1U && best_request.priority <= 3U) ? best_request.priority : 1U;
+                    if (cand_lvl > best_lvl) {
+                        replace = true;
+                    } else if (cand_lvl < best_lvl) {
+                        replace = false;
+                    } else if (cand_lvl == 1U) {
+                        u8 base = cpu_int_->highest_priority_vector();
+                        u32 n = static_cast<u32>(device_.interrupt_vector_count);
+                        if (n > 1U) {
+                            const u32 num_vecs = n - 1U;
+                            u32 b = static_cast<u32>(base);
+                            if (b == 0U || b >= n) b = 1U;
+                            const u32 b_idx = b - 1U;
+                            const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                            const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                            const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                            const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
+                            if (p_candidate < p_best) {
+                                replace = true;
+                            }
+                        } else if (candidate.vector_index < best_request.vector_index) {
+                            replace = true;
+                        }
+                    } else if (candidate.vector_index < best_request.vector_index) {
+                        replace = true;
+                    }
                 } else {
-                    u8 base = cpu_int_->highest_priority_vector();
-                    u32 n = static_cast<u32>(device_.interrupt_vector_count);
+                    bool candidate_is_lvl1 = cpu_int_->is_lvl1_vector(candidate.vector_index);
+                    bool best_is_lvl1 = cpu_int_->is_lvl1_vector(best_request.vector_index);
 
-                    if (n > 1U) {
-                        const u32 num_vecs = n - 1U;
-                        u32 b = static_cast<u32>(base);
-                        if (b == 0U || b >= n) {
-                            b = 1U;
-                        }
-                        const u32 b_idx = b - 1U;
-                        const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
-                        const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
-                        const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
-                        const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
-
-                        if (p_candidate < p_best) {
-                            replace = true;
-                        }
+                    if (candidate_is_lvl1 && !best_is_lvl1) {
+                        replace = true;
+                    } else if (!candidate_is_lvl1 && best_is_lvl1) {
+                        replace = false;
                     } else {
-                        if (candidate.vector_index < best_request.vector_index) {
-                            replace = true;
+                        u8 base = cpu_int_->highest_priority_vector();
+                        u32 n = static_cast<u32>(device_.interrupt_vector_count);
+
+                        if (n > 1U) {
+                            const u32 num_vecs = n - 1U;
+                            u32 b = static_cast<u32>(base);
+                            if (b == 0U || b >= n) {
+                                b = 1U;
+                            }
+                            const u32 b_idx = b - 1U;
+                            const u32 c_idx = (candidate.vector_index >= 1U) ? (static_cast<u32>(candidate.vector_index) - 1U) : 0U;
+                            const u32 best_idx = (best_request.vector_index >= 1U) ? (static_cast<u32>(best_request.vector_index) - 1U) : 0U;
+                            const u32 p_candidate = (c_idx + num_vecs - b_idx) % num_vecs;
+                            const u32 p_best = (best_idx + num_vecs - b_idx) % num_vecs;
+
+                            if (p_candidate < p_best) {
+                                replace = true;
+                            }
+                        } else {
+                            if (candidate.vector_index < best_request.vector_index) {
+                                replace = true;
+                            }
                         }
                     }
                 }
@@ -597,15 +683,17 @@ void MemoryBus::execute_spm(const u8 command, const u32 address, const u16 data,
             Logger::warning("MemoryBus: SPM inhibited by lockbits! Lock=0x" + std::to_string(lockbit_));
             return;
         }
-        if (address < boot_start_bytes) {
-            if ((lb & 0x04U) == 0U) { // BLB01 inhibits SPM writes to Application Section
-                Logger::warning("MemoryBus: SPM to Application Section inhibited by BLB01!");
-                return;
-            }
-        } else {
-            if ((lb & 0x10U) == 0U) { // BLB11 inhibits SPM writes to Bootloader Section
-                Logger::warning("MemoryBus: SPM to Bootloader Section inhibited by BLB11!");
-                return;
+        if ((command & 0x10U) == 0U) {
+            if (address < boot_start_bytes) {
+                if ((lb & 0x04U) == 0U) { // BLB01 inhibits SPM writes to Application Section
+                    Logger::warning("MemoryBus: SPM to Application Section inhibited by BLB01!");
+                    return;
+                }
+            } else {
+                if ((lb & 0x10U) == 0U) { // BLB11 inhibits SPM writes to Bootloader Section
+                    Logger::warning("MemoryBus: SPM to Bootloader Section inhibited by BLB11!");
+                    return;
+                }
             }
         }
     }
@@ -639,6 +727,9 @@ void MemoryBus::execute_spm(const u8 command, const u32 address, const u16 data,
     }
 
     if ((command & 0x01U) != 0U) { // Fill Page Buffer
+        if (device_.flash_page_size == 0U) {
+            return;
+        }
         const u32 word_addr = address >> 1;
         const u32 offset = word_addr % device_.flash_page_size;
         if (offset < flash_page_buffer_.size()) {
@@ -681,6 +772,7 @@ void MemoryBus::execute_nvm_command(u8 command, u32 address, u16 data) noexcept 
     auto clear_ee_buf = [&] {
         Logger::debug("MemoryBus: Clearing EEPROM page buffer (EEPBC)");
         std::ranges::fill(eeprom_page_buffer_, 0xFFU);
+        std::ranges::fill(eeprom_buffer_dirty_, 0U);
     };
 
     if (family == NvmFamily::Dx) {
@@ -828,7 +920,8 @@ bool MemoryBus::is_flash_byte_write_protected(u32 byte_addr) const noexcept {
         return false;
     }
     // AVR-Dx/Ex: BOOTSIZE (offset 8) and CODESIZE (offset 7) in 512B blocks.
-    const u32 boot_end = fuses_[8] == 0U ? flash_bytes : static_cast<u32>(fuses_[8]) * 512U;
+    // On Dx/Ex, BOOTSIZE == 0 means there is no boot section (boot_end = 0).
+    const u32 boot_end = static_cast<u32>(fuses_[8]) * 512U;
     const u32 code_end = fuses_[7] == 0U
         ? flash_bytes
         : std::min(flash_bytes, boot_end + static_cast<u32>(fuses_[7]) * 512U);
@@ -983,6 +1076,7 @@ void MemoryBus::perform_deferred_nvm_dx_ex(u8 command) noexcept {
             break;
         case 0x1F: // Ex EEPBCLR
             std::ranges::fill(eeprom_page_buffer_, 0xFFU);
+            std::ranges::fill(eeprom_buffer_dirty_, 0U);
             break;
         case 0x20: // CHER: erase flash + EEPROM (unless EESAVE preserves EEPROM)
             erase_flash_pages(0U, static_cast<u32>(flash_.size()) / device_.flash_page_size + 1U, false);
@@ -997,8 +1091,12 @@ void MemoryBus::perform_deferred_nvm_dx_ex(u8 command) noexcept {
 
 void MemoryBus::perform_deferred_nvm_operation() noexcept {
     const u32 word_addr = spm_address_ >> 1;
-    const u32 page_mask = ~(static_cast<u32>(device_.flash_page_size) - 1U);
-    const u32 page_start = word_addr & page_mask;
+    const u32 page_words = std::min<u32>(device_.flash_page_size,
+                                         static_cast<u32>(flash_page_buffer_.size()));
+    const u32 page_mask = device_.flash_page_size > 0U
+        ? ~(static_cast<u32>(device_.flash_page_size) - 1U)
+        : 0U;
+    const u32 page_start = device_.flash_page_size > 0U ? (word_addr & page_mask) : 0U;
 
     if (nvm_ctrl_ != nullptr) {
         // AVR8X. Command numbers are family-specific (see NvmFamily);
@@ -1010,15 +1108,17 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
         switch (spm_command_) {
             case 0x01: // PAGEWRITE
             case 0x03: // PAGEERASEWRITE
-                if (page_start < flash_.size() && !is_flash_byte_write_protected(page_start * 2U)) {
-                    for (u32 i = 0; i < device_.flash_page_size && (page_start + i) < flash_.size(); ++i) {
+                if (device_.flash_page_size > 0U && page_start < flash_.size() &&
+                    !is_flash_byte_write_protected(page_start * 2U)) {
+                    for (u32 i = 0; i < page_words && (page_start + i) < flash_.size(); ++i) {
                         flash_[page_start + i] = flash_page_buffer_[i];
                     }
                 }
                 break;
             case 0x02: // PAGEERASE
-                if (page_start < flash_.size() && !is_flash_byte_write_protected(page_start * 2U)) {
-                    for (u32 i = 0; i < device_.flash_page_size && (page_start + i) < flash_.size(); ++i) {
+                if (device_.flash_page_size > 0U && page_start < flash_.size() &&
+                    !is_flash_byte_write_protected(page_start * 2U)) {
+                    for (u32 i = 0; i < page_words && (page_start + i) < flash_.size(); ++i) {
                         flash_[page_start + i] = 0xFFFFU;
                     }
                 }
@@ -1038,12 +1138,34 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
             case 0x06: // EEER (EEPROM Erase)
             case 0x07: // EEWP (EEPROM Write)
             case 0x08: // EEERWP (EEPROM Erase-Write)
-                if (eeprom_) {
-                    u32 ee_offset = spm_address_;
-                    if (ee_offset >= device_.mapped_eeprom.data_start) {
-                        ee_offset -= device_.mapped_eeprom.data_start;
+                {
+                    bool any_dirty = false;
+                    const u32 n = static_cast<u32>(
+                        std::min(eeprom_page_buffer_.size(), eeprom_buffer_dirty_.size()));
+                    for (u32 i = 0U; i < n; ++i) {
+                        if (eeprom_buffer_dirty_[i]) {
+                            any_dirty = true;
+                            const u8 val = (spm_command_ == 0x06U) ? 0xFFU : eeprom_page_buffer_[i];
+                            if (eeprom_) {
+                                eeprom_->commit_page(i, std::span<const u8>(&val, 1U));
+                            } else if (i < eeprom_storage_.size()) {
+                                eeprom_storage_[i] = val;
+                            }
+                            eeprom_buffer_dirty_[i] = 0U;
+                        }
                     }
-                    eeprom_->commit_page(ee_offset, eeprom_page_buffer_);
+                    if (!any_dirty && spm_command_ == 0x06U) {
+                        u32 ee_offset = spm_address_;
+                        if (ee_offset >= device_.mapped_eeprom.data_start) {
+                            ee_offset -= device_.mapped_eeprom.data_start;
+                        }
+                        const u8 ff = 0xFFU;
+                        if (eeprom_) {
+                            eeprom_->commit_page(ee_offset, std::span<const u8>(&ff, 1U));
+                        } else if (ee_offset < eeprom_storage_.size()) {
+                            eeprom_storage_[ee_offset] = ff;
+                        }
+                    }
                 }
                 break;
             case 0x10: // URWP (User Row Write)
@@ -1052,6 +1174,7 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
                 break;
             case 0x09: // EEPBC
                 std::ranges::fill(eeprom_page_buffer_, 0xFFU);
+                std::ranges::fill(eeprom_buffer_dirty_, 0U);
                 break;
             default:
                 break;
@@ -1069,19 +1192,25 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
             }
         }
         if ((spm_command_ & 0x02U) != 0U) { // PGERS
-            if (page_start < flash_.size()) {
-                for (u32 i = 0; i < device_.flash_page_size && (page_start + i) < flash_.size(); ++i) {
+            if (device_.flash_page_size > 0U && page_start < flash_.size()) {
+                for (u32 i = 0; i < page_words && (page_start + i) < flash_.size(); ++i) {
                     flash_[page_start + i] = 0xFFFFU;
                 }
             }
-            flash_rww_busy_ = true;
+            if (device_.flash_rww_end_word != 0U &&
+                (spm_address_ >> 1U) < device_.flash_rww_end_word) {
+                flash_rww_busy_ = true;
+            }
         } else if ((spm_command_ & 0x04U) != 0U) { // PGWRT
-            if (page_start < flash_.size()) {
-                for (u32 i = 0; i < device_.flash_page_size && (page_start + i) < flash_.size(); ++i) {
+            if (device_.flash_page_size > 0U && page_start < flash_.size()) {
+                for (u32 i = 0; i < page_words && (page_start + i) < flash_.size(); ++i) {
                     flash_[page_start + i] = flash_page_buffer_[i];
                 }
             }
-            flash_rww_busy_ = true;
+            if (device_.flash_rww_end_word != 0U &&
+                (spm_address_ >> 1U) < device_.flash_rww_end_word) {
+                flash_rww_busy_ = true;
+            }
         }
     }
 

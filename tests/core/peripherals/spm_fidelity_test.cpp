@@ -87,18 +87,52 @@ TEST_CASE("SPM: Fidelity Timing and RWW Busy") {
     CHECK(bus.flash_words()[target_word_addr] == 0xFFFF);
     CHECK((bus.read_data(0x57) & 0x01) == 0); // SPMEN cleared
     
-    // RWWSB should be set!
-    CHECK((bus.read_data(0x57) & 0x40) != 0);
-    
-    // Read from RWW section should return 0xFFFF now because it's busy
+    // 0x3E00 is in the NRWW section (>= flash_rww_end_word 0x3800), so RWWSB must NOT be set.
+    CHECK((bus.read_data(0x57) & 0x40) == 0);
     CHECK(bus.read_program_word(target_word_addr) == 0xFFFF);
-    
-    // Clearing RWWSB: Write RWWSRE (0x10) | SPMEN (0x01)? No, datasheet says just RWWSRE.
-    // Wait! SPM instruction with RWWSRE set clears RWWSB.
-    // For simplicity, we implemented writing to SPMCSR with RWWSRE bit clears it in our MemoryBus.
+}
+
+TEST_CASE("SPM: RWW section erase sets RWWSB until RWWSRE") {
+    MemoryBus bus {devices::atmega32u4};
+    AvrCpu cpu {bus};
+
+    // address 0x6000 in bytes (0x3000 in words < flash_rww_end_word 0x3800)
+    const u32 target_word_addr = 0x3000;
+
+    std::vector<u16> prog = {
+        0xE0E0, // LDI R30, 0x00
+        0xE6F0, // LDI R31, 0x60 (Z = 0x6000)
+        0xE003, // LDI R16, 0x03 (SPMEN | PGERS)
+        0xBF07, // OUT 0x37, R16 (SPMCSR)
+        0x95E8, // SPM
+        0x0000, 0x0000, 0x0000
+    };
+
+    std::vector<u16> full_flash(bus.flash_size_words(), 0xFFFF);
+    const u32 code_start = 0x3F00; // Execute from NRWW bootloader section
+    for (size_t i = 0; i < prog.size(); ++i) {
+        full_flash[code_start + i] = prog[i];
+    }
+
+    bus.load_flash(full_flash);
+    bus.write_program_word(target_word_addr, 0x1234);
+    cpu.reset();
+    cpu.set_program_counter(code_start);
+
+    for (int i = 0; i < 5; ++i) cpu.step();
+    CHECK((bus.read_data(0x57) & 0x01) != 0);
+
+    // Executing from NRWW during an RWW erase does not stall the CPU, so tick
+    // peripherals directly until the deferred NVM erase finishes.
+    for (u32 i = 0; i < 70000U && (bus.read_data(0x57) & 0x01U); ++i) {
+        bus.tick_peripherals(1);
+    }
+    CHECK((bus.read_data(0x57) & 0x01) == 0);
+
+    CHECK(bus.flash_words()[target_word_addr] == 0xFFFF);
+    CHECK((bus.read_data(0x57) & 0x40) != 0); // RWWSB set for RWW section
+    CHECK(bus.read_program_word(target_word_addr) == 0xFFFF);
+
     bus.write_data(0x57, 0x11); // RWWSRE | SPMEN
     CHECK((bus.read_data(0x57) & 0x40) == 0);
-    
-    // Now read works
-    CHECK(bus.read_program_word(target_word_addr) == 0xFFFF);
 }

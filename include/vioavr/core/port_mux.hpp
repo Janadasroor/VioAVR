@@ -19,11 +19,22 @@ public:
 class PortMux : public IoPeripheral {
 public:
     explicit PortMux(const PortMuxDescriptor& desc) : desc_(desc) {
-        if (desc_.tcaroutea_address != 0) ranges_[0] = {desc_.tcaroutea_address, desc_.tcaroutea_address};
-        if (desc_.tcbroutea_address != 0) ranges_[1] = {desc_.tcbroutea_address, desc_.tcbroutea_address};
-        if (desc_.usartroutea_address != 0) ranges_[2] = {desc_.usartroutea_address, desc_.usartroutea_address};
-        if (desc_.twispiroutea_address != 0) ranges_[3] = {desc_.twispiroutea_address, desc_.twispiroutea_address};
-        if (desc_.evoutroutea_address != 0) ranges_[4] = {desc_.evoutroutea_address, desc_.evoutroutea_address};
+        size_t ri = 0;
+        auto add_range = [&](u16 addr) {
+            if (addr != 0 && ri < ranges_.size()) ranges_[ri++] = {addr, addr};
+        };
+        add_range(desc_.tcaroutea_address);
+        add_range(desc_.tcbroutea_address);
+        add_range(desc_.usartroutea_address);
+        add_range(desc_.twispiroutea_address);
+        add_range(desc_.evoutroutea_address);
+        add_range(desc_.cclroutea_address);
+        add_range(desc_.acroutea_address);
+        add_range(desc_.tcdroutea_address);
+        add_range(desc_.tceroutea_address);
+        add_range(desc_.spiroutea_address);
+        add_range(desc_.twiroutea_address);
+        add_range(desc_.usartrouteb_address);
     }
 
     void set_pin_mux(PinMux* pm) noexcept { 
@@ -39,28 +50,44 @@ public:
     }
 
     u8 read(u16 address) noexcept override {
-        if (address == desc_.twispiroutea_address) return twispiroutea_;
-        if (address == desc_.usartroutea_address) return usartroutea_;
-        if (address == desc_.evoutroutea_address) return evoutroutea_;
-        if (address == desc_.tcaroutea_address) return tcaroutea_;
-        if (address == desc_.tcbroutea_address) return tcbroutea_;
+        if (desc_.twispiroutea_address != 0 && address == desc_.twispiroutea_address) return twispiroutea_;
+        if (desc_.usartroutea_address != 0 && address == desc_.usartroutea_address) return usartroutea_;
+        if (desc_.evoutroutea_address != 0 && address == desc_.evoutroutea_address) return evoutroutea_;
+        if (desc_.tcaroutea_address != 0 && address == desc_.tcaroutea_address) return tcaroutea_;
+        if (desc_.tcbroutea_address != 0 && address == desc_.tcbroutea_address) return tcbroutea_;
+        if (desc_.cclroutea_address != 0 && address == desc_.cclroutea_address) return cclroutea_;
+        if (desc_.acroutea_address != 0 && address == desc_.acroutea_address) return acroutea_;
+        if (desc_.tcdroutea_address != 0 && address == desc_.tcdroutea_address) return tcdroutea_;
+        if (desc_.tceroutea_address != 0 && address == desc_.tceroutea_address) return tceroutea_;
+        if (desc_.spiroutea_address != 0 && address == desc_.spiroutea_address) return spiroutea_;
+        if (desc_.twiroutea_address != 0 && address == desc_.twiroutea_address) return twiroutea_;
+        if (desc_.usartrouteb_address != 0 && address == desc_.usartrouteb_address) return usartrouteb_;
         return 0;
     }
 
     void write(u16 address, u8 value) noexcept override {
         u8 old_tca = tcaroutea_;
+        u8 old_tce = tceroutea_;
         u8 old_tcb = tcbroutea_;
         u8 old_usart = usartroutea_;
         u8 old_twispi = twispiroutea_;
         u8 old_evout = evoutroutea_;
+        bool ext_changed = false;
 
-        if (address == desc_.twispiroutea_address) twispiroutea_ = value;
-        else if (address == desc_.usartroutea_address) usartroutea_ = value;
-        else if (address == desc_.evoutroutea_address) evoutroutea_ = value;
-        else if (address == desc_.tcaroutea_address) tcaroutea_ = value;
-        else if (address == desc_.tcbroutea_address) tcbroutea_ = value;
+        if (desc_.twispiroutea_address != 0 && address == desc_.twispiroutea_address) twispiroutea_ = value;
+        else if (desc_.usartroutea_address != 0 && address == desc_.usartroutea_address) usartroutea_ = value;
+        else if (desc_.evoutroutea_address != 0 && address == desc_.evoutroutea_address) evoutroutea_ = value;
+        else if (desc_.tcaroutea_address != 0 && address == desc_.tcaroutea_address) tcaroutea_ = value;
+        else if (desc_.tcbroutea_address != 0 && address == desc_.tcbroutea_address) tcbroutea_ = value;
+        else if (desc_.cclroutea_address != 0 && address == desc_.cclroutea_address) { ext_changed = (cclroutea_ != value); cclroutea_ = value; }
+        else if (desc_.acroutea_address != 0 && address == desc_.acroutea_address) { ext_changed = (acroutea_ != value); acroutea_ = value; }
+        else if (desc_.tcdroutea_address != 0 && address == desc_.tcdroutea_address) { ext_changed = (tcdroutea_ != value); tcdroutea_ = value; }
+        else if (desc_.tceroutea_address != 0 && address == desc_.tceroutea_address) { ext_changed = (tceroutea_ != value); tceroutea_ = value; }
+        else if (desc_.spiroutea_address != 0 && address == desc_.spiroutea_address) { ext_changed = (spiroutea_ != value); spiroutea_ = value; }
+        else if (desc_.twiroutea_address != 0 && address == desc_.twiroutea_address) { ext_changed = (twiroutea_ != value); twiroutea_ = value; }
+        else if (desc_.usartrouteb_address != 0 && address == desc_.usartrouteb_address) { ext_changed = (usartrouteb_ != value); usartrouteb_ = value; }
 
-        if (tcaroutea_ != old_tca || tcbroutea_ != old_tcb || usartroutea_ != old_usart || twispiroutea_ != old_twispi || evoutroutea_ != old_evout) {
+        if (ext_changed || tcaroutea_ != old_tca || tceroutea_ != old_tce || tcbroutea_ != old_tcb || usartroutea_ != old_usart || twispiroutea_ != old_twispi || evoutroutea_ != old_evout) {
              if (pin_mux_) {
                  // Release TCA0 old pins
                  if (tcaroutea_ != old_tca) {
@@ -68,6 +95,21 @@ public:
                      if (old_tca_port < 6) {
                          for (u8 i = 0; i < 6; ++i) {
                              pin_mux_->release_pin(old_tca_port, desc_.tca_wo_pin_bit[i], PinOwner::timer);
+                         }
+                     }
+                 }
+                 // Release TCE0 old pins when tceroutea_ changes (do not release pins still owned by TCA0)
+                 if (tceroutea_ != old_tce) {
+                     u8 old_tce_port = old_tce & 0x07;
+                     if (old_tce_port < 6) {
+                         const u8 tca_port = tcaroutea_ & 0x07;
+                         for (u8 i = 0; i < 6; ++i) {
+                             const bool tce_enabled = (tce0_wo_enabled_mask_ & static_cast<u8>(1U << i)) != 0U;
+                             const bool tca_owns_pin = (tca_port == old_tce_port) &&
+                                 ((tca0_wo_enabled_mask_ & static_cast<u8>(1U << i)) != 0U);
+                             if (tce_enabled && !tca_owns_pin) {
+                                 pin_mux_->release_pin(old_tce_port, desc_.tca_wo_pin_bit[i], PinOwner::timer);
+                             }
                          }
                      }
                  }
@@ -139,6 +181,13 @@ public:
         tce0_wo_enabled_mask_ = 0;
         tcaroutea_ = 0;
         tcbroutea_ = 0;
+        cclroutea_ = 0;
+        acroutea_ = 0;
+        tcdroutea_ = 0;
+        tceroutea_ = 0;
+        spiroutea_ = 0;
+        twiroutea_ = 0;
+        usartrouteb_ = 0;
     }
 
     void register_port(u16 port_addr, u8 port_index) {
@@ -164,7 +213,8 @@ public:
 
     void drive_tce0_wo(u8 wo_index, bool level, bool enabled, u8 port_override = 0xFF) noexcept {
         if (!pin_mux_ || wo_index >= 6) return;
-        u8 port_idx = (port_override != 0xFF) ? port_override : (tcaroutea_ & 0x07);
+        const u8 route_reg = (desc_.tceroutea_address != 0U) ? tceroutea_ : tcaroutea_;
+        u8 port_idx = (port_override != 0xFF) ? port_override : (route_reg & 0x07);
         if (port_idx >= 6) return;
         u8 pin_bit = (wo_index < 6) ? desc_.tca_wo_pin_bit[wo_index] : wo_index;
 
@@ -486,7 +536,7 @@ private:
     }
 
     const PortMuxDescriptor desc_;
-    std::array<AddressRange, 6> ranges_ {};
+    std::array<AddressRange, 13> ranges_ {};
     u8 twispiroutea_{0};
     u8 usartroutea_{0};
     u8 evoutroutea_{0};
@@ -495,6 +545,13 @@ private:
     u8 tce0_wo_enabled_mask_{0};
     u8 tcaroutea_{0};
     u8 tcbroutea_{0};
+    u8 cclroutea_{0};
+    u8 acroutea_{0};
+    u8 tcdroutea_{0};
+    u8 tceroutea_{0};
+    u8 spiroutea_{0};
+    u8 twiroutea_{0};
+    u8 usartrouteb_{0};
     PinMux* pin_mux_{nullptr};
     std::map<u8, u16> port_addrs_;
     std::map<u16, u8> port_indices_;

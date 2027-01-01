@@ -116,14 +116,26 @@ TEST_CASE("CAN Protocol Fidelity - Timer Timing")
     can.reset();
     can.write(desc.cangcon_address, 0x02);
     
-    // Set BRP = 0 -> TQ = 1 cycle
-    can.write(desc.canbt1_address, 0x00);
+    // AT90CAN128 Section 19.10.2: t_CANTIM = 8 * (CANTCON + 1) * T_clkio
+    // With CANTCON = 0: 8 cycles per CANTIM increment
+    can.write(desc.cantcon_address, 0x00);
+    can.tick(7);
+    CHECK(can.read(desc.cantim_address) == 0);
+    can.tick(1);
+    CHECK(can.read(desc.cantim_address) == 1);
+
+    // Advance remaining 65534 ticks (65534 * 8 cycles) to reach 0xFFFF
+    can.tick(65534ULL * 8ULL);
+    CHECK(can.read(desc.cantim_address) == 0xFF);
     
-    // Quick tick reach
-    for(int i=0; i<65535; ++i) { can.tick(1); }
-    CHECK(can.read(desc.cantim_address) == (0xFFFF & 0xFF));
-    
-    can.tick(1); // Overflow!
+    can.tick(8); // Overflow!
     CHECK(can.read(desc.cantim_address) == 0); // Overflow
     CHECK((can.read(desc.cangit_address) & 0x20) != 0); // OVRTIM (bit 5)
+
+    // With CANTCON = 3: 8 * (3 + 1) = 32 cycles per CANTIM increment
+    can.write(desc.cantcon_address, 0x03);
+    can.tick(31);
+    CHECK(can.read(desc.cantim_address) == 0);
+    can.tick(1);
+    CHECK(can.read(desc.cantim_address) == 1);
 }

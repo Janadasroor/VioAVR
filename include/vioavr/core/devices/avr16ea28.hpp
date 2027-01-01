@@ -287,8 +287,8 @@ inline constexpr DeviceDescriptor avr16ea28 {
         .ctrla_address = 0x60U,
         .ctrlb_address = 0x61U,
         .mclkstatus_address = 0x65U,
-        .osc20mctrla_address = 0x68U,
-        .osc20mcalib_address = 0x69U,
+        .osc20mctrla_address = 0U,
+        .osc20mcalib_address = 0U,
         .osc32kctrla_address = 0x78U,
         .xosc32kctrla_address = 0x7CU,
         .xoschfctrla_address = 0x80U,
@@ -296,6 +296,9 @@ inline constexpr DeviceDescriptor avr16ea28 {
         .mclkintctrl_address = 0x63U,
         .mclkintflags_address = 0x64U,
         .mclktimebase_address = 0x66U,
+        .oschfctrla_address = 0x68U,
+        .oschftune_address = 0x69U,
+        .is_dx_ex = true,
     },
 
     .slpctrl = {

@@ -312,6 +312,7 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
             fault_active_ = true;
             pifr_ |= desc_.capt_flag_mask; // Fault interrupt
             if (bus_) bus_->request_analysis_freeze();
+            update_outputs();
         } else if (!fault_occured && fault_active_) {
             if (prfm_a == 0x06 || prfm_b == 0x06) { // Auto-restart mode
                 fault_active_ = false;
@@ -352,11 +353,11 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
             
             if (counter_ >= top) {
                 if (is_four_ramp) {
+                    counter_ = 0;
                     ramp_number_ = (ramp_number_ + 1) % 4;
                     // Update PRN bits in PIFR (bits 1-2)
                     pifr_ = (pifr_ & ~0x06) | (ramp_number_ << 1);
                     if (ramp_number_ == 0) {
-                        counter_ = 0;
                         handle_end_of_cycle();
                     }
                 } else if (is_two_ramp || is_centered) {
@@ -493,16 +494,20 @@ void Psc::update_outputs() noexcept {
                 u16 top = ocrrb_;
                 u16 width_a = (ocrra_ > ocrsa_) ? (ocrra_ - ocrsa_) : 0;
                 u16 center = top / 2;
-                u16 start_a = (width_a < center) ? (center - width_a / 2) : 0;
+                u16 start_a = (width_a < top && (width_a / 2) <= center) ? (center - width_a / 2) : 0;
                 u16 end_a = start_a + width_a;
                 pulse_a = (counter_ >= start_a && counter_ < end_a);
                 
                 // Similarly for pulse_b:
                 u16 width_b = (ocrrb_ > ocrsb_) ? (ocrrb_ - ocrsb_) : 0;
-                u16 start_b = (width_b < center) ? (center - width_b / 2) : 0;
+                u16 start_b = (width_b < top && (width_b / 2) <= center) ? (center - width_b / 2) : 0;
                 u16 end_b = start_b + width_b;
                 pulse_b = (counter_ >= start_b && counter_ < end_b);
             }
+        } else if (((pconf_ & desc_.mode_mask) >> 3) == 2U) {
+            // Four-ramp mode: ramp 0=[0..OCRSA), ramp 1=[0..OCRRA), ramp 2=[0..OCRSB), ramp 3=[0..OCRRB)
+            pulse_a = (ramp_number_ == 1U);
+            pulse_b = (ramp_number_ == 3U);
         } else {
             if (ocrsa_ > ocrra_) {
                 pulse_a = (counter_ >= ocrsa_ || counter_ < ocrra_);
@@ -577,20 +582,30 @@ void Psc::update_outputs() noexcept {
         const u8 pom_a = pom_ & 0x0FU;
         const u8 pom_b = static_cast<u8>((pom_ >> 4U) & 0x0FU);
         if (pom_a != 0U) {
-            const bool a_mix = ((pom_a & 0x01U) && output_a_) ||
-                               ((pom_a & 0x02U) && output_b_) ||
-                               ((pom_a & 0x04U) && output_c_) ||
-                               ((pom_a & 0x08U) && output_d_);
-            phys_a = a_mix;
-            phys_b = !a_mix;
+            if (fault_active_) {
+                phys_a = false;
+                phys_b = false;
+            } else {
+                const bool a_mix = ((pom_a & 0x01U) && output_a_) ||
+                                   ((pom_a & 0x02U) && output_b_) ||
+                                   ((pom_a & 0x04U) && output_c_) ||
+                                   ((pom_a & 0x08U) && output_d_);
+                phys_a = a_mix;
+                phys_b = !a_mix;
+            }
         }
         if (pom_b != 0U) {
-            const bool c_mix = ((pom_b & 0x01U) && output_a_) ||
-                               ((pom_b & 0x02U) && output_b_) ||
-                               ((pom_b & 0x04U) && output_c_) ||
-                               ((pom_b & 0x08U) && output_d_);
-            phys_c = c_mix;
-            phys_d = !c_mix;
+            if (fault_active_) {
+                phys_c = false;
+                phys_d = false;
+            } else {
+                const bool c_mix = ((pom_b & 0x01U) && output_a_) ||
+                                   ((pom_b & 0x02U) && output_b_) ||
+                                   ((pom_b & 0x04U) && output_c_) ||
+                                   ((pom_b & 0x08U) && output_d_);
+                phys_c = c_mix;
+                phys_d = !c_mix;
+            }
         }
     }
 

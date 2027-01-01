@@ -14,6 +14,7 @@
 
 #include <chrono>
 #include <csignal>
+#include <thread>
 #include <exception>
 #include <iomanip>
 #include <iostream>
@@ -554,7 +555,7 @@ int cmd_benchmark(const Args& args) {
         opt("--color <mode>",    "Color mode: auto, always, never");
         opt("--no-jit",          "Disable JIT, use interpreter");
         opt("--help",            "Show this help");
-        return args.positional.empty() ? 1 : 0;
+        return 0;
     }
 
     std::string mcu = args.get("mcu", "ATmega328P");
@@ -622,7 +623,7 @@ int cmd_benchmark(const Args& args) {
 
     auto duration = std::chrono::duration_cast<std::chrono::microseconds>(end - start);
     double seconds = duration.count() / 1'000'000.0;
-    double mhz = (cpu.cycles() / seconds) / 1'000'000.0;
+    double mhz = (seconds > 0.0) ? ((cpu.cycles() / seconds) / 1'000'000.0) : 0.0;
 
     std::cout << Terminal::fg(Terminal::Color::cyan) << Terminal::style(Terminal::Style::bold)
               << "═══ Benchmark Results ═══" << Terminal::reset_all() << "\n";
@@ -839,7 +840,15 @@ int cmd_gdb(const Args& args) {
 
     std::string mcu = args.get("mcu", "ATmega328P");
     std::string hex = args.positional[0];
-    uint16_t port = static_cast<uint16_t>(args.get_as<int>("port", 1234));
+    int port_i = args.get_as<int>("port", -1);
+    if (!args.has("port")) {
+        port_i = 1234;
+    } else if (port_i < 1 || port_i > 65535) {
+        std::cerr << Terminal::fg(Terminal::Color::red) << "Error: "
+                  << Terminal::reset_all() << "Invalid --port '" << args.get("port") << "' (expected 1..65535).\n";
+        return 1;
+    }
+    uint16_t port = static_cast<uint16_t>(port_i);
 
     auto machine = Machine::create_for_device(mcu);
     if (!machine) {
@@ -866,7 +875,13 @@ int cmd_gdb(const Args& args) {
               << Terminal::fg(Terminal::Color::cyan) << port << Terminal::reset_all() << "'\n";
 
     machine->enable_gdb(port);
-    machine->cpu().run(UINT64_MAX);
+    while (machine->is_gdb_enabled()) {
+        if (machine->cpu().state() == CpuState::running) {
+            machine->run_gdb(10000);
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+    }
 
     return 0;
 }

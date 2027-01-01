@@ -41,7 +41,10 @@
 #include "vioavr/core/crc8x.hpp"
 #include "vioavr/core/ccl.hpp"
 #include "vioavr/core/tcd.hpp"
+#include "vioavr/core/hires.hpp"
+#include "vioavr/core/sigrow.hpp"
 #include "vioavr/core/tce.hpp"
+#include "vioavr/core/wex.hpp"
 #include "vioavr/core/adcea.hpp"
 #include "vioavr/core/xmegadc.hpp"
 #include "vioavr/core/xmegaac.hpp"
@@ -615,7 +618,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
 
         for (auto& p : owned_peripherals_) {
             if (auto* t16 = dynamic_cast<Timer16*>(p.get())) {
-                if (t16->name() == "TIMER1") t16->connect_analog_comparator(*ac);
+                if (t16->descriptor().timer_index == 1) t16->connect_analog_comparator(*ac);
             }
         }
         bus_.attach_peripheral(*ac);
@@ -688,7 +691,9 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         owned_peripherals_.push_back(std::move(tcd));
     }
 
-    // 14b. TCE (LA family)
+    // 14b. TCE (LA/EB family) — collect raw pointers for WEX pairing
+    std::vector<Tce*> tce_ptrs;
+    tce_ptrs.reserve(device.tce_count);
     for (u8 i = 0; i < device.tce_count; ++i) {
         auto tce = std::make_unique<Tce>("TCE" + std::to_string(i), device.timers_tce[i]);
         tce->set_memory_bus(&bus_);
@@ -697,11 +702,22 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
             tce->set_port_mux(port_mux_);
             port_mux_->add_observer(tce.get());
         }
+        tce_ptrs.push_back(tce.get());
         bus_.attach_peripheral(*tce);
         owned_peripherals_.push_back(std::move(tce));
     }
 
-    // 14c. TC (XMEGA 16-bit Timer/Counter) — collect raw pointers for AWEX pairing
+    // 14b2. WEX (AVR-Ex Waveform Extension) — pair with companion TCE
+    for (u8 i = 0; i < device.wex_count; ++i) {
+        auto wex = std::make_unique<Wex>("WEX" + std::to_string(i), device.wexs[i]);
+        if (i < tce_ptrs.size()) {
+            tce_ptrs[i]->set_wex(wex.get());
+        }
+        bus_.attach_peripheral(*wex);
+        owned_peripherals_.push_back(std::move(wex));
+    }
+
+    // 14c. TC (XMEGA 16-bit Timer/Counter) — collect raw pointers for AWEX/HIRES pairing
     std::vector<Tc*> tc_ptrs;
     tc_ptrs.reserve(device.tc_count);
     for (u8 i = 0; i < device.tc_count; ++i) {
@@ -754,6 +770,47 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         owned_peripherals_.push_back(std::move(awex));
     }
 
+    // 14d2. HIRES (XMEGA High-Resolution Extension) — pair with TC0/TC1 on the same port
+    for (u8 i = 0; i < device.hires_count; ++i) {
+        const u16 base = device.hires[i].ctrla_address;
+        if (base == 0U) continue;
+        char port_letter = 0;
+        if (base >= 0x0800U && base < 0x0900U) port_letter = 'C';
+        else if (base >= 0x0900U && base < 0x0A00U) port_letter = 'D';
+        else if (base >= 0x0A00U && base < 0x0B00U) port_letter = 'E';
+        else if (base >= 0x0B00U && base < 0x0C00U) port_letter = 'F';
+        const std::string hires_name = port_letter ? (std::string("HIRES") + port_letter) : ("HIRES" + std::to_string(i));
+        auto hires = std::make_unique<Hires>(hires_name, device.hires[i]);
+        for (std::size_t t = 0; t < tc_ptrs.size(); ++t) {
+            const u16 tc_base = device.timers_tc[t].ctrla_address;
+            char tc_port = static_cast<char>(device.timers_tc[t].port_letter);
+            if (!tc_port) {
+                if (tc_base >= 0x0800U && tc_base < 0x0900U) tc_port = 'C';
+                else if (tc_base >= 0x0900U && tc_base < 0x0A00U) tc_port = 'D';
+                else if (tc_base >= 0x0A00U && tc_base < 0x0B00U) tc_port = 'E';
+                else if (tc_base >= 0x0B00U && tc_base < 0x0C00U) tc_port = 'F';
+            }
+            if (port_letter != 0 && tc_port == port_letter) {
+                const u8 tc_idx = ((tc_base & 0x00F0U) >= 0x0040U) ? 1U : 0U;
+                tc_ptrs[t]->set_hires(hires.get(), tc_idx);
+            }
+        }
+        bus_.attach_peripheral(*hires);
+        owned_peripherals_.push_back(std::move(hires));
+    }
+
+    // 14d3. SIGROW / USERROW (AVR8X/Dx/Ex)
+    if (device.sigrow.base_address != 0U && device.sigrow.size > 0U) {
+        auto sr = std::make_unique<SigRow>(device.sigrow);
+        bus_.attach_peripheral(*sr);
+        owned_peripherals_.push_back(std::move(sr));
+    }
+    if (device.userrow.base_address != 0U && device.userrow.size > 0U) {
+        auto ur = std::make_unique<UserRow>(device.userrow);
+        bus_.attach_peripheral(*ur);
+        owned_peripherals_.push_back(std::move(ur));
+    }
+
     // 14e. AdcEa (EA 12-bit diff ADC)
     for (u8 i = 0; i < device.adcea_count; ++i) {
         auto adc = std::make_unique<AdcEa>(device.adceas[i]);
@@ -798,7 +855,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
 
     // XMEGA DAC
     for (u8 i = 0; i < device.xmega_dac_count; ++i) {
-        auto dac = std::make_unique<XmegaDac>("XDAC" + std::to_string(i), device.xmega_dacs[i]);
+        auto dac = std::make_unique<XmegaDac>("XDAC" + std::to_string(i), device.xmega_dacs[i], i);
         dac->set_memory_bus(&bus_);
         dac->set_analog_signal_bank(&analog_signal_bank_);
         dac->set_vref(bus_.device().operating_voltage_v);
@@ -1159,6 +1216,18 @@ void VioSpice::step_duration(double seconds) {
     } else {
         cpu_.run_duration(seconds);
     }
+    if (hc05_enabled_) {
+        hc05_ms_accumulator_ += seconds * 1000.0;
+        if (!std::isfinite(hc05_ms_accumulator_)) {
+            hc05_ms_accumulator_ = 0.0;
+        } else if (hc05_ms_accumulator_ >= 1.0) {
+            const u32 whole_ms = (hc05_ms_accumulator_ >= static_cast<double>(std::numeric_limits<u32>::max()))
+                ? std::numeric_limits<u32>::max()
+                : static_cast<u32>(hc05_ms_accumulator_);
+            hc05_.tick_ms(whole_ms);
+            hc05_ms_accumulator_ -= static_cast<double>(whole_ms);
+        }
+    }
     bridge_hc05();
 }
 
@@ -1200,6 +1269,7 @@ void VioSpice::tick_timer2_async(u64 ticks) {
 
 void VioSpice::reset() {
     cycle_accumulator_ = 0.0;
+    hc05_ms_accumulator_ = 0.0;
     pending_pin_changes_.clear();
     pcint_shared_state_.pcicr = 0U;
     pcint_shared_state_.pcifr = 0U;

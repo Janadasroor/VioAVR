@@ -125,10 +125,11 @@ TEST_CASE("WaveA MACH-04/05: Machine reset and clean destruction") {
 
 TEST_CASE("WaveA SHM-06: DefaultSyncEngine destructor unblocks waiting thread") {
     auto sync = create_fixed_quantum_sync_engine(10);
-    sync->on_reset();
+    SyncEngine* raw = sync.get();
+    raw->on_reset();
     std::atomic<bool> done {false};
-    std::thread t([&]() {
-        sync->wait_until_resumed();
+    std::thread t([raw, &done]() {
+        raw->wait_until_resumed();
         done = true;
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(15));

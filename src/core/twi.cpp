@@ -81,6 +81,7 @@ void Twi::reset() noexcept
     general_call_matched_ = false;
     sla_acked_ = true;
     master_target_self_ = false;
+    holding_scl_ = false;
     rx_idx_ = 0;
     rx_buffer_.clear();
     tx_buffer_.clear();
@@ -429,6 +430,7 @@ bool Twi::pins_mapped() const noexcept
 void Twi::hold_scl() noexcept
 {
     if (!pins_mapped()) return;
+    holding_scl_ = true;
     // Open-drain hold: claim the pin and drive low (wired-AND with the
     // master's clock and any other stretcher). Released on TWINT clear.
     pin_mux_->claim_pin_by_address(desc_.scl_pin_address, desc_.scl_pin_bit, PinOwner::twi);
@@ -439,12 +441,14 @@ void Twi::hold_scl() noexcept
 void Twi::release_scl() noexcept
 {
     if (!pins_mapped()) return;
+    holding_scl_ = false;
     pin_mux_->release_pin_by_address(desc_.scl_pin_address, desc_.scl_pin_bit, PinOwner::twi);
 }
 
 bool Twi::scl_held_by_other() noexcept
 {
     if (!pins_mapped()) return false;
+    if (holding_scl_) return false; // Self-loopback: never deadlock on our own hold.
     const PinState state =
         pin_mux_->get_state_by_address(desc_.scl_pin_address, desc_.scl_pin_bit);
     return state.owner == PinOwner::twi && !state.drive_level;

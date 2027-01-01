@@ -3,7 +3,12 @@
 #include "vioavr/core/types.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <limits>
 #include <map>
 #include <string>
 #include <string_view>
@@ -36,7 +41,34 @@ public:
         if constexpr (std::is_same_v<T, bool>) {
             return it->second == "true" || it->second == "1";
         } else if constexpr (std::is_integral_v<T>) {
-            return static_cast<T>(std::stoull(it->second));
+            if (it->second.empty() || std::isspace(static_cast<unsigned char>(it->second[0]))) {
+                return fallback;
+            }
+            const bool is_hex = it->second.size() > 2 && it->second[0] == '0' &&
+                                (it->second[1] == 'x' || it->second[1] == 'X');
+            const int base = is_hex ? 16 : 10;
+            try {
+                size_t idx = 0;
+                if constexpr (std::is_signed_v<T>) {
+                    long long parsed = std::stoll(it->second, &idx, base);
+                    if (idx != it->second.size()) return fallback;
+                    if (parsed < static_cast<long long>(std::numeric_limits<T>::min()) ||
+                        parsed > static_cast<long long>(std::numeric_limits<T>::max())) {
+                        return fallback;
+                    }
+                    return static_cast<T>(parsed);
+                } else {
+                    if (it->second[0] == '-') return fallback;
+                    unsigned long long parsed = std::stoull(it->second, &idx, base);
+                    if (idx != it->second.size()) return fallback;
+                    if (parsed > static_cast<unsigned long long>(std::numeric_limits<T>::max())) {
+                        return fallback;
+                    }
+                    return static_cast<T>(parsed);
+                }
+            } catch (...) {
+                return fallback;
+            }
         }
         return val;
     }
@@ -48,15 +80,22 @@ public:
     }
 
     static u64 parse_cycles(const std::string& s) {
-        u64 val = 0;
-        char suffix = 0;
-        unsigned long long tmp = 0;
-        if (std::sscanf(s.c_str(), "%llu%c", &tmp, &suffix) >= 1) {
-            val = static_cast<u64>(tmp);
-            if (suffix == 'k' || suffix == 'K') val *= 1000ULL;
-            else if (suffix == 'm' || suffix == 'M') val *= 1'000'000ULL;
+        if (s.empty() || s[0] == '-' || std::isspace(static_cast<unsigned char>(s[0]))) return 0;
+        errno = 0;
+        char* end = nullptr;
+        unsigned long long tmp = std::strtoull(s.c_str(), &end, 10);
+        if (errno == ERANGE || end == s.c_str()) return 0;
+        u64 val = static_cast<u64>(tmp);
+        if (*end == '\0') return val;
+        if ((*end == 'k' || *end == 'K') && end[1] == '\0') {
+            if (val > UINT64_MAX / 1000ULL) return 0;
+            return val * 1000ULL;
         }
-        return val;
+        if ((*end == 'm' || *end == 'M') && end[1] == '\0') {
+            if (val > UINT64_MAX / 1'000'000ULL) return 0;
+            return val * 1'000'000ULL;
+        }
+        return 0;
     }
 };
 
@@ -77,6 +116,12 @@ inline Args parse_args(int argc, char** argv) {
         if (arg == "--help" || arg == "-h") {
             args.options["--help"] = "true";
             ++i;
+        } else if (arg == "--color" && i + 1 < argc) {
+            Terminal::set_color_mode(Terminal::parse_color_mode(argv[++i]));
+            ++i;
+        } else if (arg.substr(0, 8) == "--color=") {
+            Terminal::set_color_mode(Terminal::parse_color_mode(arg.substr(8).data()));
+            ++i;
         } else if (arg.substr(0, 2) == "--") {
             std::string key(arg.substr(2));
             if (!is_boolean_flag(key) && i + 1 < argc && argv[i + 1][0] != '-') {
@@ -84,12 +129,6 @@ inline Args parse_args(int argc, char** argv) {
             } else {
                 args.options[key] = "true";
             }
-            ++i;
-        } else if (arg == "--color" && i + 1 < argc) {
-            Terminal::set_color_mode(Terminal::parse_color_mode(argv[++i]));
-            ++i;
-        } else if (arg.substr(0, 8) == "--color=") {
-            Terminal::set_color_mode(Terminal::parse_color_mode(arg.substr(8).data()));
             ++i;
         } else if (arg.substr(0, 1) == "-") {
             std::string key(1, arg[1]);

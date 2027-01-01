@@ -67,9 +67,11 @@ void LinUART::tick(u64 elapsed_cycles) noexcept {
                 if (fifo_idx_ < fifo_.size()) {
                     ++fifo_idx_;
                 }
-                if (fifo_idx_ >= fifo_.size()) {
+                if (fifo_idx_ >= fifo_.size() &&
+                    (state_ == State::Checksum || fifo_idx_ >= expected_data_len_)) {
                     fifo_.clear();
                     fifo_idx_ = 0;
+                    state_ = State::Idle;
                     linsir_ &= ~desc_.linsir_lbusy_mask;
                     linsir_ |= desc_.linsir_ltxok_mask;
                     update_interrupt_pending();
@@ -164,14 +166,13 @@ void LinUART::write(u16 address, u8 value) noexcept {
         case 7: {
             lindat_ = value;
             if (state_ == State::Data || state_ == State::SyncBreak) {
+                if (state_ == State::SyncBreak) {
+                    state_ = State::Data;
+                }
                 fifo_.push_back(value);
                 calculate_checksum(value);
-                if (state_ == State::Data && fifo_.size() >= expected_data_len_) {
+                if (fifo_.size() >= expected_data_len_) {
                     state_ = State::Checksum;
-                    linsir_ &= ~desc_.linsir_lbusy_mask;
-                    linsir_ |= desc_.linsir_ltxok_mask;
-                    state_ = State::Idle;
-                    update_interrupt_pending();
                 }
             } else if (state_ == State::Idle) {
                 fifo_.push_back(value);

@@ -65,6 +65,9 @@
 #include "vioavr/core/mvio.hpp"
 #include "vioavr/core/eusart.hpp"
 #include "vioavr/core/pll.hpp"
+#include "vioavr/core/wex.hpp"
+#include "vioavr/core/hires.hpp"
+#include "vioavr/core/sigrow.hpp"
 
 namespace vioavr::core {
 
@@ -93,6 +96,7 @@ Machine::Machine(const DeviceDescriptor& device)
     bus_->set_pin_mux(pin_mux_.get());
     pin_mux_->set_memory_bus(bus_.get());
     cpu_->set_trace_hook(&trace_mux_);
+    bus_->set_trace_hook(&trace_mux_);
     initialize_peripherals();
     wire_peripherals();
 }
@@ -132,8 +136,12 @@ void Machine::reset(ResetCause cause) noexcept
     pcint_shared_state_.pcifr = 0U;
     cpu_->reset(cause);
     pin_mux_->reset();
+    const auto bus_periphs = bus_->peripherals();
     for (auto& p : owned_peripherals_) {
-        p->reset();
+        const bool on_bus = std::find(bus_periphs.begin(), bus_periphs.end(), p.get()) != bus_periphs.end();
+        if (!on_bus) {
+            p->reset();
+        }
     }
 }
 
@@ -152,6 +160,15 @@ void Machine::disable_gdb()
         gdb_stub_->stop();
         trace_mux_.remove_hook(gdb_stub_.get());
         gdb_stub_.reset();
+    }
+}
+
+void Machine::run_gdb(u64 cycles)
+{
+    if (gdb_stub_) {
+        gdb_stub_->run_locked(cycles);
+    } else {
+        cpu_->run(cycles);
     }
 }
 
@@ -189,6 +206,30 @@ EventSystem* Machine::event_system() noexcept
     return nullptr;
 }
 
+ClkCtrl* Machine::clk_ctrl() noexcept
+{
+    for (auto& p : owned_peripherals_) {
+        if (auto* clk = dynamic_cast<ClkCtrl*>(p.get())) return clk;
+    }
+    return nullptr;
+}
+
+SigRow* Machine::sig_row() noexcept
+{
+    for (auto& p : owned_peripherals_) {
+        if (auto* sr = dynamic_cast<SigRow*>(p.get())) return sr;
+    }
+    return nullptr;
+}
+
+UserRow* Machine::user_row() noexcept
+{
+    for (auto& p : owned_peripherals_) {
+        if (auto* ur = dynamic_cast<UserRow*>(p.get())) return ur;
+    }
+    return nullptr;
+}
+
 void Machine::add_peripheral(std::unique_ptr<IoPeripheral> peripheral) noexcept
 {
     owned_peripherals_.push_back(std::move(peripheral));
@@ -215,7 +256,11 @@ void Machine::initialize_peripherals()
 
     // 1.5 PortMux (AVR8X) — also created when TCA/TCB/UART8x/SPI8x/TWI8x exist
     // (ATtiny chips have fixed routing, no TCAROUTEA register)
-    if (device_.portmux.tcaroutea_address != 0 || device_.tca_count > 0 || device_.tcb_count > 0 ||
+    if (device_.portmux.tcaroutea_address != 0 || device_.portmux.cclroutea_address != 0 ||
+        device_.portmux.acroutea_address != 0 || device_.portmux.tcdroutea_address != 0 ||
+        device_.portmux.tceroutea_address != 0 || device_.portmux.spiroutea_address != 0 ||
+        device_.portmux.twiroutea_address != 0 || device_.portmux.usartrouteb_address != 0 ||
+        device_.tca_count > 0 || device_.tcb_count > 0 || device_.tce_count > 0 ||
         device_.uart8x_count > 0 || device_.spi8x_count > 0 || device_.twi8x_count > 0) {
         auto pm = std::make_unique<PortMux>(device_.portmux);
         port_mux_ = pm.get();
@@ -727,7 +772,9 @@ void Machine::initialize_peripherals()
         owned_peripherals_.push_back(std::move(tcd));
     }
 
-    // TCE (Timer/Counter Type E — LA family)
+    // TCE (Timer/Counter Type E — LA/EB family) — collect raw pointers for WEX pairing
+    std::vector<Tce*> tce_ptrs;
+    tce_ptrs.reserve(device_.tce_count);
     for (u8 i = 0; i < device_.tce_count; ++i) {
         auto tce = std::make_unique<Tce>("TCE" + std::to_string(i), device_.timers_tce[i]);
         tce->set_memory_bus(bus_.get());
@@ -736,11 +783,22 @@ void Machine::initialize_peripherals()
             tce->set_port_mux(port_mux_);
             port_mux_->add_observer(tce.get());
         }
+        tce_ptrs.push_back(tce.get());
         bus_->attach_peripheral(*tce);
         owned_peripherals_.push_back(std::move(tce));
     }
 
-    // TC (XMEGA 16-bit Timer/Counter) — collect raw pointers for AWEX pairing
+    // WEX (AVR-Ex Waveform Extension) — pair with companion TCE
+    for (u8 i = 0; i < device_.wex_count; ++i) {
+        auto wex = std::make_unique<Wex>("WEX" + std::to_string(i), device_.wexs[i]);
+        if (i < tce_ptrs.size()) {
+            tce_ptrs[i]->set_wex(wex.get());
+        }
+        bus_->attach_peripheral(*wex);
+        owned_peripherals_.push_back(std::move(wex));
+    }
+
+    // TC (XMEGA 16-bit Timer/Counter) — collect raw pointers for AWEX/HIRES pairing
     std::vector<Tc*> tc_ptrs;
     tc_ptrs.reserve(device_.tc_count);
     for (u8 i = 0; i < device_.tc_count; ++i) {
@@ -795,6 +853,47 @@ void Machine::initialize_peripherals()
         }
         bus_->attach_peripheral(*awex);
         owned_peripherals_.push_back(std::move(awex));
+    }
+
+    // HIRES (XMEGA High-Resolution Extension) — pair with TC0/TC1 on the same port
+    for (u8 i = 0; i < device_.hires_count; ++i) {
+        const u16 base = device_.hires[i].ctrla_address;
+        if (base == 0U) continue;
+        char port_letter = 0;
+        if (base >= 0x0800U && base < 0x0900U) port_letter = 'C';
+        else if (base >= 0x0900U && base < 0x0A00U) port_letter = 'D';
+        else if (base >= 0x0A00U && base < 0x0B00U) port_letter = 'E';
+        else if (base >= 0x0B00U && base < 0x0C00U) port_letter = 'F';
+        const std::string hires_name = port_letter ? (std::string("HIRES") + port_letter) : ("HIRES" + std::to_string(i));
+        auto hires = std::make_unique<Hires>(hires_name, device_.hires[i]);
+        for (std::size_t t = 0; t < tc_ptrs.size(); ++t) {
+            const u16 tc_base = device_.timers_tc[t].ctrla_address;
+            char tc_port = static_cast<char>(device_.timers_tc[t].port_letter);
+            if (!tc_port) {
+                if (tc_base >= 0x0800U && tc_base < 0x0900U) tc_port = 'C';
+                else if (tc_base >= 0x0900U && tc_base < 0x0A00U) tc_port = 'D';
+                else if (tc_base >= 0x0A00U && tc_base < 0x0B00U) tc_port = 'E';
+                else if (tc_base >= 0x0B00U && tc_base < 0x0C00U) tc_port = 'F';
+            }
+            if (port_letter != 0 && tc_port == port_letter) {
+                const u8 tc_idx = ((tc_base & 0x00F0U) >= 0x0040U) ? 1U : 0U;
+                tc_ptrs[t]->set_hires(hires.get(), tc_idx);
+            }
+        }
+        bus_->attach_peripheral(*hires);
+        owned_peripherals_.push_back(std::move(hires));
+    }
+
+    // SIGROW / USERROW (AVR8X/Dx/Ex)
+    if (device_.sigrow.base_address != 0U && device_.sigrow.size > 0U) {
+        auto sr = std::make_unique<SigRow>(device_.sigrow);
+        bus_->attach_peripheral(*sr);
+        owned_peripherals_.push_back(std::move(sr));
+    }
+    if (device_.userrow.base_address != 0U && device_.userrow.size > 0U) {
+        auto ur = std::make_unique<UserRow>(device_.userrow);
+        bus_->attach_peripheral(*ur);
+        owned_peripherals_.push_back(std::move(ur));
     }
 
     // AdcEa (EA 12-bit diff ADC)
@@ -858,7 +957,7 @@ void Machine::initialize_peripherals()
 
     // XMEGA DAC
     for (u8 i = 0; i < device_.xmega_dac_count; ++i) {
-        auto dac = std::make_unique<XmegaDac>("XDAC" + std::to_string(i), device_.xmega_dacs[i]);
+        auto dac = std::make_unique<XmegaDac>("XDAC" + std::to_string(i), device_.xmega_dacs[i], i);
         dac->set_memory_bus(bus_.get());
         dac->set_analog_signal_bank(&analog_signal_bank_);
         dac->set_vref(device_.operating_voltage_v);

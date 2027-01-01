@@ -4,6 +4,7 @@
 #include "vioavr/core/evsys.hpp"
 #include "vioavr/core/pin_mux.hpp"
 #include "vioavr/core/port_mux.hpp"
+#include "vioavr/core/hires.hpp"
 namespace vioavr::core {
 
 Tc::Tc(std::string name, const TcDescriptor& desc) noexcept
@@ -153,11 +154,16 @@ bool Tc::is_single_slope_pwm() const noexcept {
     return get_wg_mode() == 3U;
 }
 
+u8 Tc::resolution_multiplier() const noexcept {
+    return hires_companion_ ? hires_companion_->resolution_multiplier(hires_tc_index_) : 1U;
+}
+
 void Tc::tick(u64 elapsed_cycles) noexcept {
     if (elapsed_cycles == 0 || !is_enabled() || prescaler_limit_ == 0) return;
 
+    const u64 effective_cycles = elapsed_cycles * static_cast<u64>(resolution_multiplier());
     bool any_tick = false;
-    for (u64 i = 0; i < elapsed_cycles; ++i) {
+    for (u64 i = 0; i < effective_cycles; ++i) {
         ++prescaler_counter_;
         if (prescaler_counter_ >= prescaler_limit_) {
             prescaler_counter_ = 0;
@@ -178,10 +184,23 @@ void Tc::perform_tick() noexcept {
     if (wg_mode >= 4 && wg_mode <= 7) {
         if (counting_up_) {
             if (cnt_ < per_) ++cnt_;
-            if (cnt_ >= per_) { cnt_ = per_; just_hit_top_ = true; counting_up_ = false; }
+            if (cnt_ >= per_) {
+                cnt_ = per_;
+                just_hit_top_ = true;
+                counting_up_ = false;
+                if (wg_mode == 5 || wg_mode == 6) {
+                    intflags_ |= 0x01; // DS_T and DS_TB set OVF at TOP
+                }
+            }
         } else {
             if (cnt_ > 0) --cnt_;
-            if (cnt_ == 0) { just_hit_bottom_ = true; counting_up_ = true; intflags_ |= 0x01; }
+            if (cnt_ == 0) {
+                just_hit_bottom_ = true;
+                counting_up_ = true;
+                if (wg_mode != 5) {
+                    intflags_ |= 0x01;
+                }
+            }
         }
         // Dual-slope: check matches after updating count but before updating outputs
         handle_matches(prev_cnt);
@@ -244,6 +263,7 @@ void Tc::handle_cmd(u8 cmd) noexcept {
             if (ccb_buf_valid_) { ccb_ = ccb_buf_; ccb_buf_valid_ = false; ctrlg_ &= ~0x04; }
             if (ccc_buf_valid_) { ccc_ = ccc_buf_; ccc_buf_valid_ = false; ctrlg_ &= ~0x08; }
             if (ccd_buf_valid_) { ccd_ = ccd_buf_; ccd_buf_valid_ = false; ctrlg_ &= ~0x10; }
+            if (awex_companion_) awex_companion_->on_update();
             break;
         }
         case 2: // RESTART
@@ -367,6 +387,7 @@ bool Tc::pending_interrupt_request(InterruptRequest& request) const noexcept {
             if (s.vec != 0U && s.level == lvl && (intflags_ & s.flag) != 0U) {
                 request.vector_index = s.vec;
                 request.source_id = 0U;
+                request.priority = lvl;
                 return true;
             }
         }

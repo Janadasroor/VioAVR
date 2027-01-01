@@ -139,6 +139,39 @@ inline constexpr DeviceDescriptor avr16eb28 {
         }
     }},
 
+    .wex_count = 1U,
+    .wexs = {{
+        {
+            .ctrl_address      = 0x0C80U, // CTRLA
+            .dtboth_address    = 0x0C92U, // DTBOTH
+            .dtls_address      = 0x0C90U, // DTLS
+            .dths_address      = 0x0C91U, // DTHS
+            .dtbothbuf_address = 0x0C9AU, // DTBOTHBUF
+            .dtlsbuf_address   = 0x0C98U, // DTLSBUF
+            .dthsbuf_address   = 0x0C99U, // DTHSBUF
+            .outovdis_address  = 0x0C97U, // OUTOVEN
+            .pgm_address       = 0x0C94U, // PGMOVR
+            .pgv_address       = 0x0C95U, // PGMOUT
+            .pgvbuf_address    = 0x0C9DU, // PGMOUTBUF
+            .status_address    = 0x0C8FU, // STATUS
+            .faultctrl_address = 0x0C8AU, // FAULTCTRL
+        },
+    }},
+
+    .sigrow = {
+        .base_address = 0x1080U,
+        .size = 0x40U,
+        .device_id = { 0x1EU, 0x94U, 0x3FU },
+        .tempsense0 = 0x2AU,
+        .tempsense1 = 0xB3U,
+        .tempsense0_offset = 0x04U,
+        .tempsense1_offset = 0x06U,
+    },
+    .userrow = {
+        .base_address = 0x1200U,
+        .size = 0x40U,
+    },
+
     .rtc_count = 1U,
     .timers_rtc = {{
         {
@@ -220,6 +253,10 @@ inline constexpr DeviceDescriptor avr16eb28 {
         .usart = {},
         .spi = {},
         .twi = {},
+        .cclroutea_address = 0x5E1U,
+        .tceroutea_address = 0x5E7U,
+        .spiroutea_address = 0x5E5U,
+        .twiroutea_address = 0x5E6U,
     },
 
     .vref = {
@@ -230,12 +267,15 @@ inline constexpr DeviceDescriptor avr16eb28 {
         .ctrla_address = 0x60U,
         .ctrlb_address = 0x61U,
         .mclkstatus_address = 0x65U,
-        .osc20mctrla_address = 0x68U,
-        .osc20mcalib_address = 0x69U,
+        .osc20mctrla_address = 0U,
+        .osc20mcalib_address = 0U,
         .osc32kctrla_address = 0x78U,
         .xosc32kctrla_address = 0x7CU,
         .mclktimebase_address = 0x66U,
         .pllctrla_address = 0x70U,
+        .oschfctrla_address = 0x68U,
+        .oschftune_address = 0x69U,
+        .is_dx_ex = true,
     },
 
     .slpctrl = {

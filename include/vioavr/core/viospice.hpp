@@ -104,6 +104,7 @@ public:
 
     // UART access
     [[nodiscard]] Uart* uart() noexcept { return uart0_; }
+    [[nodiscard]] Uart8x* uart8x() noexcept { return uart8x0_; }
 
     // Introspection
     [[nodiscard]] PinLevel get_pin_level(u32 external_id) const noexcept;
@@ -141,6 +142,7 @@ private:
     Hc05 hc05_;
     bool hc05_enabled_ {false};
     int  hc05_pty_fd_ {-1};
+    double hc05_ms_accumulator_ {0.0};
     std::string last_error_;
     int last_error_code_ {0};
 

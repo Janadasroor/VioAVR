@@ -31,15 +31,15 @@ void QtSyncBridge::wait_until_resumed()
 {
     emit pausedChanged(true);
     
-    std::unique_lock lock(mutex_);
-    if (resumed_) {
-        resumed_ = false;
-        emit pausedChanged(false);
-        return;
+    {
+        std::unique_lock lock(mutex_);
+        if (resumed_) {
+            resumed_ = false;
+        } else {
+            cv_.wait(lock, [this] { return resumed_; });
+            resumed_ = false;
+        }
     }
-
-    cv_.wait(lock, [this] { return resumed_; });
-    resumed_ = false;
     
     emit pausedChanged(false);
 }

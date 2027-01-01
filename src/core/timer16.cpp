@@ -294,7 +294,7 @@ void Timer16::perform_tick() noexcept {
             }
         }
     } else {
-        if (tcnt_ >= top) {
+        if (tcnt_ == top) {
             tcnt_ = 0;
             // In CTC mode (WGM 4, 12), TOV1 is set only when TOP == 0xFFFF.
             const bool is_ctc = (wgm == 4 || wgm == 12);
@@ -308,6 +308,13 @@ void Timer16::perform_tick() noexcept {
             }
             if (update_ocr_at_top) { ocra_ = ocra_buffer_; ocrb_ = ocrb_buffer_; ocrc_ = ocrc_buffer_; ocrd_ = ocrd_buffer_; ocr_loaded_this_tick = true; }
             update_pwm_pins(false); // Set pin HIGH at BOTTOM for Fast PWM non-inverting (COM=2)
+        } else if (tcnt_ == 0xFFFFU) {
+            // When TCNT > TOP, counter counts up to 0xFFFF and wraps to 0, setting TOV1.
+            tcnt_ = 0;
+            tifr_ |= (desc_.overflow_enable_mask ? desc_.overflow_enable_mask : kTov1);
+            for (auto* adc : adc_auto_triggers_) adc->notify_auto_trigger(desc_.overflow_trigger_source);
+            if (update_ocr_at_top) { ocra_ = ocra_buffer_; ocrb_ = ocrb_buffer_; ocrc_ = ocrc_buffer_; ocrd_ = ocrd_buffer_; ocr_loaded_this_tick = true; }
+            update_pwm_pins(false);
         } else {
             tcnt_++;
         }
@@ -562,6 +569,7 @@ void Timer16::advance_icp_noise_canceler(u64 clk_io_cycles) noexcept {
             last_icp_state_ = edge_level ? 1U : 0U;
         }
         noise_canceler_counter_ = 0U;
+        icp_override_active_ = false;
     }
 }
 
@@ -586,6 +594,7 @@ void Timer16::notify_input_capture(bool high) noexcept {
         last_icp_state_ = high ? 1U : 0U;
         icp_initialized_ = true;
     }
+    icp_override_active_ = false;
 }
 
 void Timer16::handle_input_capture() noexcept {
@@ -706,9 +715,21 @@ void Timer16::update_pwm_pins(bool is_match, u8 channel_mask) noexcept {
         }
 
         if (is_phase_correct) {
-            new_level = (com == 2)
-                ? (tcnt_ < ocr) || (!counting_up_ && tcnt_ == ocr)
-                : (tcnt_ > ocr) || (counting_up_ && tcnt_ == ocr);
+            const u16 pc_top = (wgm == 1) ? 0x00FFU
+                : (wgm == 2) ? 0x01FFU
+                : (wgm == 3) ? 0x03FFU
+                : (wgm == 8 || wgm == 10) ? icr_
+                : (wgm == 9 || wgm == 11) ? ocra_
+                : 0xFFFFU;
+            if (ocr == 0U) {
+                new_level = (com == 3);
+            } else if (ocr >= pc_top) {
+                new_level = (com == 2);
+            } else {
+                new_level = (com == 2)
+                    ? (tcnt_ < ocr) || (!counting_up_ && tcnt_ == ocr)
+                    : (tcnt_ > ocr) || (counting_up_ && tcnt_ == ocr);
+            }
             drive_pin_dt(pin, new_level, dt_cnt);
         } else {
             new_level = (com == 2) ? (tcnt_ < ocr) : (tcnt_ >= ocr);

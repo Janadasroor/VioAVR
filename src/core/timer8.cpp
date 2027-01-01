@@ -151,6 +151,9 @@ void Timer8::tick(const u64 elapsed_cycles) noexcept
 
 void Timer8::tick_async(const u64 elapsed_ticks, const bool retire_busy) noexcept
 {
+    if (power_reduction_enabled()) {
+        return;
+    }
     if (retire_busy && elapsed_ticks > 0U) {
         retire_async_busy(elapsed_ticks * 512U);
     }
@@ -410,7 +413,7 @@ void Timer8::perform_tick() noexcept
             }
         }
     } else if (is_fast_pwm) {
-        if (tcnt_ == top) {
+        if (tcnt_ == top || tcnt_ == 0xFFU) {
             handle_overflow();
             ocra_ = ocra_buffer_;
             ocrb_ = ocrb_buffer_;
@@ -489,7 +492,13 @@ void Timer8::handle_compare_match_a(const bool counting_up_override) noexcept
     
     PinAction action = get_pin_action_a();
     if (mode_ == Mode::pc_pwm_ff || mode_ == Mode::pc_pwm_ocra) {
-        if (action == PinAction::clear) { // Non-inverting
+        const u8 top = get_top();
+        if (ocra_ == 0U) {
+            // Keep non-inverting clear / inverting set at bottom
+        } else if (mode_ == Mode::pc_pwm_ff && ocra_ >= top) {
+            if (action == PinAction::clear) action = PinAction::set;
+            else if (action == PinAction::set) action = PinAction::clear;
+        } else if (action == PinAction::clear) { // Non-inverting
             action = counting_up_override ? PinAction::clear : PinAction::set;
         } else if (action == PinAction::set) { // Inverting
             action = counting_up_override ? PinAction::set : PinAction::clear;
@@ -515,7 +524,13 @@ void Timer8::handle_compare_match_b(const bool counting_up_override) noexcept
     update_interrupt_state();
     PinAction action = get_pin_action_b();
     if (mode_ == Mode::pc_pwm_ff || mode_ == Mode::pc_pwm_ocra) {
-        if (action == PinAction::clear) { // Non-inverting
+        const u8 top = get_top();
+        if (ocrb_ == 0U) {
+            // Keep non-inverting clear / inverting set at bottom
+        } else if (ocrb_ >= top) {
+            if (action == PinAction::clear) action = PinAction::set;
+            else if (action == PinAction::set) action = PinAction::clear;
+        } else if (action == PinAction::clear) { // Non-inverting
             action = counting_up_override ? PinAction::clear : PinAction::set;
         } else if (action == PinAction::set) { // Inverting
             action = counting_up_override ? PinAction::set : PinAction::clear;

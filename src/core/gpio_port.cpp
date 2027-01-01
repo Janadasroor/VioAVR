@@ -96,6 +96,7 @@ void GpioPort::reset() noexcept
     pin_latched_ = 0U;
     external_levels_ = 0U;
     prev_external_levels_ = 0U;
+    external_driven_mask_ = 0U;
     pending_changes_mask_ = 0U;
     intflags_ = 0U;
     update_interrupt_state();
@@ -129,7 +130,10 @@ void GpioPort::tick(const u64 elapsed_cycles) noexcept
             mask = static_cast<u8>(mask & (mask - 1U));
             const u8 bit = static_cast<u8>(1U << i);
             const bool inven = (pin_ctrl_[i] & 0x80U) != 0U;
-            const bool raw_high = (external_levels_ & bit) != 0U;
+            const bool pullupen = (pin_ctrl_[i] & 0x08U) != 0U;
+            const bool ext_driven = (external_driven_mask_ & bit) != 0U;
+            const bool raw_high = ext_driven ? ((external_levels_ & bit) != 0U)
+                : (pullupen || ((port_ & bit) != 0U));
             const bool eff_high = inven ? !raw_high : raw_high;
             if (!eff_high && (intflags_ & bit) == 0U) {
                 intflags_ |= bit;
@@ -302,6 +306,7 @@ bool GpioPort::on_external_pin_change(u16 pin_address, u8 bit_index, PinLevel le
 
     const u8 mask = (1U << bit_index);
     const u8 old_levels = external_levels_;
+    external_driven_mask_ |= mask;
     
     if (level == PinLevel::high) {
         external_levels_ |= mask;
@@ -346,7 +351,39 @@ bool GpioPort::on_external_pin_change(u16 pin_address, u8 bit_index, PinLevel le
 
 void GpioPort::set_input_levels(const u8 levels) noexcept
 {
+    const u8 old_levels = external_levels_;
+    const u8 old_driven = external_driven_mask_;
     external_levels_ = levels;
+    external_driven_mask_ = 0xFFU;
+    bool intflags_changed = false;
+    for (u8 i = 0; i < 8; ++i) {
+        const u8 mask = static_cast<u8>(1U << i);
+        const u8 isc = pin_ctrl_[i] & 0x07U;
+        if (isc == 0x00U || isc == 0x04U) continue;
+        const bool inven = (pin_ctrl_[i] & 0x80U) != 0U;
+        const bool pullupen = (pin_ctrl_[i] & 0x08U) != 0U;
+        const bool ext_driven = (old_driven & mask) != 0U;
+        const bool raw_is_high = (levels & mask) != 0U;
+        const bool raw_was_high = ext_driven ? ((old_levels & mask) != 0U)
+                                             : (pullupen || ((port_ & mask) != 0U));
+        const bool is_high = inven ? !raw_is_high : raw_is_high;
+        const bool was_high = inven ? !raw_was_high : raw_was_high;
+        bool trigger = false;
+        if (isc == 0x01U) trigger = (is_high != was_high);
+        else if (isc == 0x02U) trigger = (is_high && !was_high);
+        else if (isc == 0x03U) trigger = (!is_high && was_high);
+        else if (isc == 0x05U) trigger = !is_high && ((ddr_ & mask) == 0U);
+        if (trigger && (intflags_ & mask) == 0U) {
+            intflags_ |= mask;
+            intflags_changed = true;
+        }
+    }
+    if (intflags_changed) {
+        update_interrupt_state();
+    }
+    if (old_levels != external_levels_) {
+        prev_external_levels_ = old_levels;
+    }
     update_pin_latched();
 }
 
@@ -388,9 +425,12 @@ void GpioPort::update_pin_latched() noexcept
             
             // Read back effective state
             auto state = pin_mux_->get_state(port_idx_, i);
-            bool pin_val = (external_levels_ & (1U << i)) != 0U;
+            const u8 bit = static_cast<u8>(1U << i);
+            bool pin_val = (external_levels_ & bit) != 0U;
             if (state.is_output) {
                 pin_val = state.drive_level;
+            } else if ((external_driven_mask_ & bit) == 0U && state.pullup_enabled) {
+                pin_val = true;
             }
 
             // Input inversion and disable
@@ -495,6 +535,7 @@ void GpioPort::apply_pin_voltage(const u8 bit_index, const double voltage, const
 {
     if (bit_index >= 8) return;
     const u8 bit = static_cast<u8>(1U << bit_index);
+    external_driven_mask_ |= bit;
     const double clamped = (!std::isfinite(voltage) || voltage < 0.0) ? 0.0 : (voltage > 1.0) ? 1.0 : voltage;
     const bool current_level = (external_levels_ & bit) != 0U;
     const bool next_level = apply_schmitt_threshold(current_level, clamped, threshold);

@@ -46,6 +46,9 @@ void Spi8x::reset() noexcept {
     shift_register_ = 0x00U;
     rx_byte_ = 0x00U;
     tx_buffer_full_ = false;
+    rx_fifo_[0] = 0x00U;
+    rx_fifo_[1] = 0x00U;
+    rx_fifo_count_ = 0U;
     transfer_in_progress_ = false;
     transfer_cycles_elapsed_ = 0;
     transfer_duration_ = 32U;
@@ -140,13 +143,16 @@ void Spi8x::service_slave_and_ss() noexcept {
         }
         ++slave_bits_;
         if (slave_bits_ >= 8U) {
-            data_ = slave_rx_;
+            const u8 received = slave_rx_;
             slave_bits_ = 0U;
             slave_rx_ = 0U;
             if (is_buffer_mode()) {
-                if (intflags_ & INTFLAGS_RXCIF) {
+                if (rx_fifo_count_ >= 2U) {
                     intflags_ |= INTFLAGS_BUFOVF;
+                } else {
+                    rx_fifo_[rx_fifo_count_++] = received;
                 }
+                data_ = rx_fifo_[0];
                 intflags_ |= INTFLAGS_RXCIF | INTFLAGS_TXCIF;
                 if (tx_buffer_full_) {
                     shift_register_ = tx_buffer_;
@@ -154,6 +160,7 @@ void Spi8x::service_slave_and_ss() noexcept {
                     intflags_ |= INTFLAGS_DREIF;
                 }
             } else {
+                data_ = received;
                 intflags_ |= INTFLAGS_IF;
             }
             update_interrupt_state();
@@ -205,8 +212,10 @@ void Spi8x::tick(u64 elapsed_cycles) noexcept {
             if (transfer_cycles_elapsed_ >= transfer_duration_) {
                 transfer_in_progress_ = false;
                 if (is_buffer_mode()) {
-                    if (intflags_ & INTFLAGS_RXCIF) {
+                    if (rx_fifo_count_ >= 2U) {
                         intflags_ |= INTFLAGS_BUFOVF;
+                    } else {
+                        rx_fifo_[rx_fifo_count_++] = rx_byte_;
                     }
                     intflags_ |= INTFLAGS_RXCIF | INTFLAGS_TXCIF;
                 } else {
@@ -219,7 +228,7 @@ void Spi8x::tick(u64 elapsed_cycles) noexcept {
                     port_mux_->drive_spi_ss(desc_.index, PinLevel::high);
                 }
 
-                data_ = rx_byte_;
+                data_ = is_buffer_mode() ? rx_fifo_[0] : rx_byte_;
 
                 // Auto-load next byte if available
                 if (tx_buffer_full_) {
@@ -261,8 +270,19 @@ u8 Spi8x::read(u16 address) noexcept {
         return intflags_;
     }
     if (address == desc_.data_address) {
+        u8 val = data_;
         if (is_buffer_mode()) {
-            intflags_ &= static_cast<u8>(~(INTFLAGS_RXCIF | INTFLAGS_BUFOVF));
+            if (rx_fifo_count_ > 0U) {
+                val = rx_fifo_[0];
+                rx_fifo_[0] = rx_fifo_[1];
+                rx_fifo_[1] = 0U;
+                --rx_fifo_count_;
+                data_ = rx_fifo_[0];
+            }
+            if (rx_fifo_count_ == 0U) {
+                intflags_ &= static_cast<u8>(~INTFLAGS_RXCIF);
+            }
+            intflags_ &= static_cast<u8>(~INTFLAGS_BUFOVF);
         } else {
             if ((intflags_ & INTFLAGS_IF) && intflags_read_since_if_) {
                 intflags_ &= static_cast<u8>(~INTFLAGS_IF);
@@ -274,7 +294,7 @@ u8 Spi8x::read(u16 address) noexcept {
             intflags_read_since_wrcol_ = false;
         }
         update_interrupt_state();
-        return data_;
+        return val;
     }
     return 0U;
 }

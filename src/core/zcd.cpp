@@ -93,7 +93,7 @@ u8 Zcd::read(u16 address) noexcept {
 
 void Zcd::write(u16 address, u8 value) noexcept {
     if (address == desc_.ctrla_address) {
-        ctrla_ = value & 0x7FU;
+        ctrla_ = value & 0xFFU;
         return;
     }
     if ((desc_.intctrl_address != 0 && address == desc_.intctrl_address) ||

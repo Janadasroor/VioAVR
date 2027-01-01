@@ -121,6 +121,8 @@ void Usb8x::tick(u64 elapsed_cycles) noexcept {
 }
 
 void Usb8x::update_interrupt_state() noexcept {
+    const bool pending = ((intflagsa_ & intctrla_) != 0U) || ((intflagsb_ & intctrlb_) != 0U);
+    set_interrupt_pending(pending);
 }
 
 u8 Usb8x::read(u16 address) noexcept {

@@ -750,11 +750,11 @@ TEST_CASE("AT90PWM316 - PSC Four-Ramp Mode Fidelity") {
     // 1. Configure Four-Ramp Mode (PMODE=2)
     bus.write_data(pcnf0, 0x10); // PMODE=2 (0b10 << 3 = 0x10)
     
-    // Set Ramp segments: 10, 20, 30, 40 cycles
+    // Set per-ramp durations: 10, 20, 30, 40 cycles (counter resets to 0 on each transition)
     bus.write_data(ocrsa0 + 1, 0); bus.write_data(ocrsa0, 10);
-    bus.write_data(ocrra0 + 1, 0); bus.write_data(ocrra0, 30);
-    bus.write_data(ocrsb0 + 1, 0); bus.write_data(ocrsb0, 60);
-    bus.write_data(ocrrb0 + 1, 0); bus.write_data(ocrrb0, 100);
+    bus.write_data(ocrra0 + 1, 0); bus.write_data(ocrra0, 20);
+    bus.write_data(ocrsb0 + 1, 0); bus.write_data(ocrsb0, 30);
+    bus.write_data(ocrrb0 + 1, 0); bus.write_data(ocrrb0, 40);
 
     // Start PSC
     bus.write_data(pctl0, 0x01); // PRUN=1
@@ -764,31 +764,31 @@ TEST_CASE("AT90PWM316 - PSC Four-Ramp Mode Fidelity") {
     u8 pifr = bus.read_data(pifr0);
     CHECK(((pifr >> 1) & 0x03) == 0); // Ramp 0
     
-    bus.tick_peripherals(5); // Total 10. Just finished Ramp 0, transitioned to Ramp 1
+    bus.tick_peripherals(5); // Total 10. Just finished Ramp 0, reset counter to 0, transitioned to Ramp 1
     pifr = bus.read_data(pifr0);
     CHECK(((pifr >> 1) & 0x03) == 1); // Ramp 1
     
-    // 3. Verify Ramp 1 (10 -> 30)
+    // 3. Verify Ramp 1 (0 -> 20)
     bus.tick_peripherals(19); // Total 29
     pifr = bus.read_data(pifr0);
     CHECK(((pifr >> 1) & 0x03) == 1); 
     
-    bus.tick_peripherals(1); // Total 30. Transition to Ramp 2
+    bus.tick_peripherals(1); // Total 30. Reset counter to 0, transition to Ramp 2
     pifr = bus.read_data(pifr0);
     CHECK(((pifr >> 1) & 0x03) == 2); // Ramp 2
     
-    // 4. Verify Ramp 2 (30 -> 60)
-    bus.tick_peripherals(30); // Total 60. Transition to Ramp 3
+    // 4. Verify Ramp 2 (0 -> 30)
+    bus.tick_peripherals(30); // Total 60. Reset counter to 0, transition to Ramp 3
     pifr = bus.read_data(pifr0);
     CHECK(((pifr >> 1) & 0x03) == 3); // Ramp 3
     
-    // 5. Verify Ramp 3 (60 -> 100)
+    // 5. Verify Ramp 3 (0 -> 40)
     bus.tick_peripherals(39); // Total 99
     pifr = bus.read_data(pifr0);
     CHECK(((pifr >> 1) & 0x03) == 3); 
     CHECK((pifr & 0x01) == 0); // PEOP (End of Cycle) not yet set
     
-    bus.tick_peripherals(1); // Total 100. End of Cycle
+    bus.tick_peripherals(1); // Total 100. End of Cycle, back to Ramp 0
     pifr = bus.read_data(pifr0);
     CHECK(((pifr >> 1) & 0x03) == 0); // Back to Ramp 0
     CHECK((pifr & 0x01) != 0); // PEOP set

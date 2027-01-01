@@ -220,6 +220,7 @@ u8 Adc8x::read(u16 address) noexcept {
         res_latch_valid_ = true;
         intflags_ &= ~0x01U;
         sync_bus_data();
+        update_interrupt_state();
     }
     else if (address == desc_.res_address + 1) val = static_cast<u8>((desc_.is_tiny2 ? (res_latch_valid_ ? result32_latch_ : result32_) : static_cast<u32>(res_latch_valid_ ? res_latch_ : res_)) >> 8);
     else if (desc_.is_tiny2 && address == desc_.res_address + 2) val = static_cast<u8>((res_latch_valid_ ? result32_latch_ : result32_) >> 16);
@@ -285,9 +286,11 @@ void Adc8x::write(u16 address, u8 value) noexcept {
         evctrl_ = value;
     } else if (address == desc_.intctrl_address) {
         intctrl_ = value;
+        update_interrupt_state();
     } else if (address == desc_.intflags_address) {
         intflags_ &= ~value; // Clear on write 1
         sync_bus_data();
+        update_interrupt_state();
     } else if (address == desc_.dbgctrl_address) {
         dbgctrl_ = value;
     } else if (address == desc_.winlt_address) {
@@ -449,6 +452,8 @@ void Adc8x::complete_conversion() noexcept {
             sample_ = static_cast<u16>(raw_result);
         }
         intflags_ |= 0x02U; // SAMPRDY
+        sync_bus_data();
+        update_interrupt_state();
     } else if (desc_.is_12bit_default) {
         if (dx_diff) {
             const double ratio = std::clamp(input_voltage / vref, -1.0, 1.0);
