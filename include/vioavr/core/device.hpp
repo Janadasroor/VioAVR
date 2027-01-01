@@ -1,6 +1,9 @@
 #pragma once
 
 #include "vioavr/core/types.hpp"
+#include "vioavr/core/wex.hpp"
+#include "vioavr/core/hires.hpp"
+#include "vioavr/core/sigrow.hpp"
 
 #include <array>
 #include <string_view>
@@ -1573,6 +1576,15 @@ struct DeviceDescriptor {
 
     u8 awex_count {0U};
     std::array<AwexDescriptor, 4> awexs {};
+
+    u8 wex_count {0U};
+    std::array<WexDescriptor, 1> wexs {};
+
+    u8 hires_count {0U};
+    std::array<HiresDescriptor, 4> hires {};
+
+    SigRowDescriptor sigrow { .base_address = 0U, .size = 0U };
+    UserRowDescriptor userrow { .base_address = 0U, .size = 0U };
 
     u8 rtc_count {0U};
     std::array<RtcDescriptor, 1> timers_rtc {};

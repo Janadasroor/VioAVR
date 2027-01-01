@@ -358,6 +358,12 @@ inline constexpr DeviceDescriptor atxmega128a1u {
         }
     }},
 
+    .hires_count = 2U,
+    .hires = {{
+        { .ctrla_address = 0x0890U },
+        { .ctrla_address = 0x0990U },
+    }},
+
     .rtc_count = 1U,
     .timers_rtc = {{
         {

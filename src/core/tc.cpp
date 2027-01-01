@@ -4,6 +4,7 @@
 #include "vioavr/core/evsys.hpp"
 #include "vioavr/core/pin_mux.hpp"
 #include "vioavr/core/port_mux.hpp"
+#include "vioavr/core/hires.hpp"
 namespace vioavr::core {
 
 Tc::Tc(std::string name, const TcDescriptor& desc) noexcept
@@ -153,11 +154,16 @@ bool Tc::is_single_slope_pwm() const noexcept {
     return get_wg_mode() == 3U;
 }
 
+u8 Tc::resolution_multiplier() const noexcept {
+    return hires_companion_ ? hires_companion_->resolution_multiplier(hires_tc_index_) : 1U;
+}
+
 void Tc::tick(u64 elapsed_cycles) noexcept {
     if (elapsed_cycles == 0 || !is_enabled() || prescaler_limit_ == 0) return;
 
+    const u64 effective_cycles = elapsed_cycles * static_cast<u64>(resolution_multiplier());
     bool any_tick = false;
-    for (u64 i = 0; i < elapsed_cycles; ++i) {
+    for (u64 i = 0; i < effective_cycles; ++i) {
         ++prescaler_counter_;
         if (prescaler_counter_ >= prescaler_limit_) {
             prescaler_counter_ = 0;

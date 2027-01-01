@@ -2,6 +2,7 @@
 #include "vioavr/core/memory_bus.hpp"
 #include "vioavr/core/evsys.hpp"
 #include "vioavr/core/port_mux.hpp"
+#include "vioavr/core/wex.hpp"
 #include <algorithm>
 
 namespace vioavr::core {
@@ -206,6 +207,7 @@ void Tce::perform_tick() noexcept {
             if (cmp0_buf_valid_) { cmp0_ = cmp0_buf_; cmp0_buf_valid_ = false; ctrlf_ &= ~0x02; }
             if (cmp1_buf_valid_) { cmp1_ = cmp1_buf_; cmp1_buf_valid_ = false; ctrlf_ &= ~0x04; }
             if (cmp2_buf_valid_) { cmp2_ = cmp2_buf_; cmp2_buf_valid_ = false; ctrlf_ &= ~0x08; }
+            if (wex_companion_) wex_companion_->on_update();
         }
     }
 
@@ -245,6 +247,7 @@ void Tce::handle_cmd(u8 cmd) noexcept {
                 if (cmp0_buf_valid_) { cmp0_ = cmp0_buf_; cmp0_buf_valid_ = false; ctrlf_ &= ~0x02; }
                 if (cmp1_buf_valid_) { cmp1_ = cmp1_buf_; cmp1_buf_valid_ = false; ctrlf_ &= ~0x04; }
                 if (cmp2_buf_valid_) { cmp2_ = cmp2_buf_; cmp2_buf_valid_ = false; ctrlf_ &= ~0x08; }
+                if (wex_companion_) wex_companion_->on_update();
             }
             break;
         }
@@ -257,6 +260,7 @@ void Tce::handle_cmd(u8 cmd) noexcept {
                 if (cmp0_buf_valid_) { cmp0_ = cmp0_buf_; cmp0_buf_valid_ = false; ctrlf_ &= ~0x02; }
                 if (cmp1_buf_valid_) { cmp1_ = cmp1_buf_; cmp1_buf_valid_ = false; ctrlf_ &= ~0x04; }
                 if (cmp2_buf_valid_) { cmp2_ = cmp2_buf_; cmp2_buf_valid_ = false; ctrlf_ &= ~0x08; }
+                if (wex_companion_) wex_companion_->on_update();
             }
             update_outputs();
             break;
@@ -276,6 +280,16 @@ void Tce::update_outputs() noexcept {
     if (!port_mux_) return;
     // We drive via PortMux similar to TCA WO outputs
     // TCE has 3 WO channels (WO0 = CMP0, WO1 = CMP1, WO2 = CMP2)
+    if (wex_companion_) {
+        for (u8 i = 0; i < 3; ++i) {
+            const bool en = (ctrlb_ & static_cast<u8>(0x10U << i)) != 0U;
+            const bool raw_wo = get_wo_level(i);
+            wex_companion_->set_wo_level(i, raw_wo);
+            const bool out = wex_companion_->get_output_level(i, raw_wo);
+            port_mux_->drive_tce0_wo(i, out, en);
+        }
+        return;
+    }
     bool wo0_en = (ctrlb_ & 0x10) != 0;
     bool wo1_en = (ctrlb_ & 0x20) != 0;
     bool wo2_en = (ctrlb_ & 0x40) != 0;
@@ -417,8 +431,14 @@ void Tce::write(u16 address, u8 value) noexcept {
         update_active_state();
         update_interrupt_state();
     }
-    else if (address == desc_.ctrlb_address) ctrlb_ = value & 0x7F;
-    else if (address == desc_.ctrlc_address) ctrlc_ = value & 0x77;
+    else if (address == desc_.ctrlb_address) {
+        ctrlb_ = value & 0x7F;
+        update_outputs();
+    }
+    else if (address == desc_.ctrlc_address) {
+        ctrlc_ = value & 0x77;
+        update_outputs();
+    }
     else if (address == desc_.ctrleclr_address) {
         if (value & 0x01) ctrle_ &= ~0x01;
         if (value & 0x02) ctrle_ &= ~0x02;

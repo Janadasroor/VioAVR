@@ -19,6 +19,10 @@
 
 namespace vioavr::core {
 
+class ClkCtrl;
+class SigRow;
+class UserRow;
+
 /**
  * @brief Represents a complete AVR microcontroller instance with its peripherals.
  */
@@ -57,6 +61,26 @@ public:
      * @brief Get the event system.
      */
     [[nodiscard]] EventSystem* event_system() noexcept;
+
+    /**
+     * @brief Get the clock controller (AVR8X/Dx/Ex).
+     */
+    [[nodiscard]] ClkCtrl* clk_ctrl() noexcept;
+
+    /**
+     * @brief Get the port multiplexer (AVR8X/Dx/Ex).
+     */
+    [[nodiscard]] PortMux* port_mux() noexcept { return port_mux_; }
+
+    /**
+     * @brief Get the signature row peripheral (if mapped).
+     */
+    [[nodiscard]] SigRow* sig_row() noexcept;
+
+    /**
+     * @brief Get the user row peripheral (if mapped).
+     */
+    [[nodiscard]] UserRow* user_row() noexcept;
 
     /**
      * @brief Manually add a peripheral (useful for testing custom/mock devices).

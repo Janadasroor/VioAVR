@@ -73,8 +73,23 @@ public:
             // MCLKCTRLA..MCLKSTATUS are at base+0..base+3
             add_range(desc_.ctrla_address, static_cast<u16>(desc_.ctrla_address + 3U));
         }
-        // OSC20M registers at base+0x10..base+0x12
-        if (desc_.osc20mctrla_address != 0U) {
+        // Ensure MCLKSTATUS is mapped on AVR-Dx/Ex where it sits at base+5 (0x65)
+        if (desc_.mclkstatus_address != 0U &&
+            (desc_.ctrla_address == 0U ||
+             desc_.mclkstatus_address < desc_.ctrla_address ||
+             desc_.mclkstatus_address > static_cast<u16>(desc_.ctrla_address + 3U))) {
+            add_range(desc_.mclkstatus_address, desc_.mclkstatus_address);
+        }
+        // AVR-Dx/Ex extended oscillator & PLL registers (mapped first when present
+        // so they take precedence over megaAVR-0 OSC20M aliases at 0x68/0x69)
+        const bool oschf_aliases_osc20m =
+            desc_.osc20mctrla_address != 0U &&
+            ((desc_.oschfctrla_address >= desc_.osc20mctrla_address &&
+              desc_.oschfctrla_address <= static_cast<u16>(desc_.osc20mctrla_address + 2U)) ||
+             (desc_.oschftune_address >= desc_.osc20mctrla_address &&
+              desc_.oschftune_address <= static_cast<u16>(desc_.osc20mctrla_address + 2U)));
+        if (desc_.osc20mctrla_address != 0U && !oschf_aliases_osc20m) {
+            // OSC20M registers at base+0x10..base+0x12
             add_range(desc_.osc20mctrla_address, static_cast<u16>(desc_.osc20mctrla_address + 2U));
         }
         // OSC32K at base+0x18
@@ -87,6 +102,7 @@ public:
         add_range(desc_.pllctrla_address, desc_.pllctrla_address);
         add_range(desc_.xoschfctrla_address, desc_.xoschfctrla_address);
         if (dx_ex_mode()) {
+            mclkctrlb_ = 0x00U;
             oschfctrla_ = 0x0CU; // FRQSEL = 0x03 (4 MHz default on AVR-Dx/Ex)
         }
         update_status();
@@ -125,16 +141,16 @@ public:
         if (address == desc_.ctrlb_address)         return mclkctrlb_;
         if (address == desc_.mclklock_address)      return mclklock_;
         if (address == desc_.mclkstatus_address)    return mclkstatus_;
+        if (desc_.oschfctrla_address != 0U && address == desc_.oschfctrla_address)   return oschfctrla_;
+        if (desc_.oschftune_address != 0U && address == desc_.oschftune_address)     return oschftune_;
+        if (desc_.pllctrla_address != 0U && address == desc_.pllctrla_address)       return pllctrla_;
+        if (desc_.xoschfctrla_address != 0U && address == desc_.xoschfctrla_address) return xoschfctrla_;
         if (address == desc_.osc20mctrla_address)   return osc20mctrla_;
         if (address == desc_.osc20mcalib_address)   return osc20mcaliba_;
         if (desc_.osc20mcalib_address != 0U &&
             address == static_cast<u16>(desc_.osc20mcalib_address + 1U)) return osc20mcalibb_;
         if (address == desc_.osc32kctrla_address)   return osc32kctrla_;
         if (address == desc_.xosc32kctrla_address)  return xosc32kctrla_;
-        if (desc_.oschfctrla_address != 0U && address == desc_.oschfctrla_address)   return oschfctrla_;
-        if (desc_.oschftune_address != 0U && address == desc_.oschftune_address)     return oschftune_;
-        if (desc_.pllctrla_address != 0U && address == desc_.pllctrla_address)       return pllctrla_;
-        if (desc_.xoschfctrla_address != 0U && address == desc_.xoschfctrla_address) return xoschfctrla_;
         return 0U;
     }
 
@@ -154,18 +170,7 @@ public:
             mclklock_ = value & 0x01U;
         }
         // mclkstatus_ is read-only
-        else if (address == desc_.osc20mctrla_address) {
-            osc20mctrla_ = value;
-        } else if (address == desc_.osc20mcalib_address) {
-            osc20mcaliba_ = value & 0x7FU;
-        } else if (desc_.osc20mcalib_address != 0U &&
-                   address == static_cast<u16>(desc_.osc20mcalib_address + 1U)) {
-            osc20mcalibb_ = value;
-        } else if (address == desc_.osc32kctrla_address) {
-            osc32kctrla_ = value;
-        } else if (address == desc_.xosc32kctrla_address) {
-            xosc32kctrla_ = value;
-        } else if (desc_.oschfctrla_address != 0U && address == desc_.oschfctrla_address && ccp_ok) {
+        else if (desc_.oschfctrla_address != 0U && address == desc_.oschfctrla_address && ccp_ok) {
             oschfctrla_ = value;
             update_status();
             recompute_freq();
@@ -179,6 +184,17 @@ public:
             xoschfctrla_ = value;
             update_status();
             recompute_freq();
+        } else if (address == desc_.osc20mctrla_address) {
+            osc20mctrla_ = value;
+        } else if (address == desc_.osc20mcalib_address) {
+            osc20mcaliba_ = value & 0x7FU;
+        } else if (desc_.osc20mcalib_address != 0U &&
+                   address == static_cast<u16>(desc_.osc20mcalib_address + 1U)) {
+            osc20mcalibb_ = value;
+        } else if (address == desc_.osc32kctrla_address) {
+            osc32kctrla_ = value;
+        } else if (address == desc_.xosc32kctrla_address) {
+            xosc32kctrla_ = value;
         }
     }
 
