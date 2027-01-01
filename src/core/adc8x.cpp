@@ -286,9 +286,11 @@ void Adc8x::write(u16 address, u8 value) noexcept {
         evctrl_ = value;
     } else if (address == desc_.intctrl_address) {
         intctrl_ = value;
+        update_interrupt_state();
     } else if (address == desc_.intflags_address) {
         intflags_ &= ~value; // Clear on write 1
         sync_bus_data();
+        update_interrupt_state();
     } else if (address == desc_.dbgctrl_address) {
         dbgctrl_ = value;
     } else if (address == desc_.winlt_address) {
@@ -450,6 +452,8 @@ void Adc8x::complete_conversion() noexcept {
             sample_ = static_cast<u16>(raw_result);
         }
         intflags_ |= 0x02U; // SAMPRDY
+        sync_bus_data();
+        update_interrupt_state();
     } else if (desc_.is_12bit_default) {
         if (dx_diff) {
             const double ratio = std::clamp(input_voltage / vref, -1.0, 1.0);

@@ -715,9 +715,21 @@ void Timer16::update_pwm_pins(bool is_match, u8 channel_mask) noexcept {
         }
 
         if (is_phase_correct) {
-            new_level = (com == 2)
-                ? (tcnt_ < ocr) || (!counting_up_ && tcnt_ == ocr)
-                : (tcnt_ > ocr) || (counting_up_ && tcnt_ == ocr);
+            const u16 pc_top = (wgm == 1) ? 0x00FFU
+                : (wgm == 2) ? 0x01FFU
+                : (wgm == 3) ? 0x03FFU
+                : (wgm == 8 || wgm == 10) ? icr_
+                : (wgm == 9 || wgm == 11) ? ocra_
+                : 0xFFFFU;
+            if (ocr == 0U) {
+                new_level = (com == 3);
+            } else if (ocr >= pc_top) {
+                new_level = (com == 2);
+            } else {
+                new_level = (com == 2)
+                    ? (tcnt_ < ocr) || (!counting_up_ && tcnt_ == ocr)
+                    : (tcnt_ > ocr) || (counting_up_ && tcnt_ == ocr);
+            }
             drive_pin_dt(pin, new_level, dt_cnt);
         } else {
             new_level = (com == 2) ? (tcnt_ < ocr) : (tcnt_ >= ocr);

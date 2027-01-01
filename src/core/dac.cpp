@@ -132,14 +132,15 @@ bool Dac::power_reduction_enabled() const noexcept {
 }
 
 void Dac::update_voltage() noexcept {
+    constexpr u8 kDacSignalBankChannel = 64U;
     if (power_reduction_enabled() || !(dacon_ & desc_.daen_mask)) {
         voltage_ = 0.0;
-        if (signal_bank_) signal_bank_->set_voltage(0, 0.0);
+        if (signal_bank_) signal_bank_->set_voltage(kDacSignalBankChannel, 0.0);
         return;
     }
     // Convert 10-bit data to 0.0-1.0 normalized range
     voltage_ = static_cast<double>(data_) / 1024.0;
-    if (signal_bank_) signal_bank_->set_voltage(0, voltage_ * vref_);
+    if (signal_bank_) signal_bank_->set_voltage(kDacSignalBankChannel, voltage_ * vref_);
 }
 
 } // namespace vioavr::core

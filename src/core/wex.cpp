@@ -11,8 +11,14 @@ Wex::Wex(std::string name, const WexDescriptor& desc) noexcept
             if (addr >= ranges_[j].begin && addr <= ranges_[j].end) return;
         }
         for (size_t j = 0; j < ri; ++j) {
-            if (addr == static_cast<u16>(ranges_[j].end + 1U)) { ranges_[j].end = addr; return; }
-            if (addr == static_cast<u16>(ranges_[j].begin - 1U)) { ranges_[j].begin = addr; return; }
+            if (ranges_[j].end < 0xFFFFU && addr == static_cast<u16>(ranges_[j].end + 1U)) {
+                ranges_[j].end = addr;
+                return;
+            }
+            if (ranges_[j].begin > 0U && addr == static_cast<u16>(ranges_[j].begin - 1U)) {
+                ranges_[j].begin = addr;
+                return;
+            }
         }
         if (ri < ranges_.size()) {
             ranges_[ri++] = {addr, addr};
@@ -163,7 +169,7 @@ void Wex::set_wo_level(u8 channel, bool raw_wo) noexcept {
         last_wo_levels_ &= static_cast<u8>(~mask);
     }
 
-    const u8 dt_cycles = raw_wo ? (dths_ != 0U ? dths_ : dtboth_) : (dtls_ != 0U ? dtls_ : dtboth_);
+    const u8 dt_cycles = raw_wo ? dths_ : dtls_;
     if (dt_enabled_for_channel(channel) && dt_cycles > 0U) {
         dt_pending_[channel] = true;
         dt_counters_[channel] = dt_cycles;

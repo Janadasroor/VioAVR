@@ -135,7 +135,8 @@ void Adc10b::complete_conversion() noexcept {
     u8 mode = (command_ >> 4) & 0x07;
     u8 resolution = (mode == 0x00) ? 8 : 10;
     if (resolution == 8) {
-        result_ = static_cast<u16>(((raw >> 2) & 0xFFU) * sample_count);
+        const u32 acc = static_cast<u32>((raw >> 2) & 0xFFU) * sample_count;
+        result_ = static_cast<u16>(acc > 0xFFFFU ? 0xFFFFU : acc);
     } else {
         const u32 acc = static_cast<u32>(raw & 0x3FFU) * sample_count;
         result_ = static_cast<u16>(acc > 0xFFFFU ? 0xFFFFU : acc);

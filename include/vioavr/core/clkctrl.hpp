@@ -290,6 +290,10 @@ private:
                 mclkstatus_ |= XOSCHFS_MASK;
             } else if (static_cast<ClockSource>(sel) == ClockSource::osculp32k) {
                 mclkstatus_ |= OSC32KS_MASK;
+            } else if (static_cast<ClockSource>(sel) == ClockSource::xosc32k) {
+                mclkstatus_ |= 0x40U;
+            } else if (static_cast<ClockSource>(sel) == ClockSource::extclk) {
+                mclkstatus_ |= 0x80U;
             }
             return;
         }

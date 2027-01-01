@@ -431,6 +431,7 @@ inline void MemoryBus::write_data(const u16 address, const u8 value) noexcept
     // 1. Update Unified Memory Map aliases (Shadow Buffers for NVM commands)
     if (__builtin_expect(has_unified_map_, 0)) {
         if (device_.mapped_flash.size > 0 &&
+            device_.flash_page_size > 0U &&
             address >= device_.mapped_flash.data_start &&
             address < device_.mapped_flash.data_start + device_.mapped_flash.size) {
             const u32 offset = address - device_.mapped_flash.data_start;

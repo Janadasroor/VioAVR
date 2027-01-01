@@ -494,13 +494,13 @@ void Psc::update_outputs() noexcept {
                 u16 top = ocrrb_;
                 u16 width_a = (ocrra_ > ocrsa_) ? (ocrra_ - ocrsa_) : 0;
                 u16 center = top / 2;
-                u16 start_a = (width_a < center) ? (center - width_a / 2) : 0;
+                u16 start_a = (width_a < top && (width_a / 2) <= center) ? (center - width_a / 2) : 0;
                 u16 end_a = start_a + width_a;
                 pulse_a = (counter_ >= start_a && counter_ < end_a);
                 
                 // Similarly for pulse_b:
                 u16 width_b = (ocrrb_ > ocrsb_) ? (ocrrb_ - ocrsb_) : 0;
-                u16 start_b = (width_b < center) ? (center - width_b / 2) : 0;
+                u16 start_b = (width_b < top && (width_b / 2) <= center) ? (center - width_b / 2) : 0;
                 u16 end_b = start_b + width_b;
                 pulse_b = (counter_ >= start_b && counter_ < end_b);
             }

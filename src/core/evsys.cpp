@@ -278,6 +278,18 @@ void EventSystem::unregister_user_callback(u8 user_index) {
     }
 }
 
+void EventSystem::register_sync_user_callback(u8 user_index, EventCallback callback) {
+    if (user_index < sync_callbacks_.size()) {
+        sync_callbacks_[user_index] = std::move(callback);
+    }
+}
+
+void EventSystem::unregister_sync_user_callback(u8 user_index) {
+    if (user_index < sync_callbacks_.size()) {
+        sync_callbacks_[user_index] = nullptr;
+    }
+}
+
 void EventSystem::register_generator_callback(u8 generator_id, EventCallback callback) {
     if (generator_id != 0) {
         generator_callbacks_[generator_id].push_back(std::move(callback));

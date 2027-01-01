@@ -14,10 +14,13 @@ Crc8x::Crc8x(const Crc8xDescriptor& descriptor, std::span<const u16> flash) noex
         if (cs_end > end) end = cs_end;
     }
     
-    ranges_[0] = AddressRange{desc_.ctrla_address, end};
+    if (desc_.ctrla_address != 0U) {
+        ranges_[0] = AddressRange{desc_.ctrla_address, end};
+    }
 }
 
 std::span<const AddressRange> Crc8x::mapped_ranges() const noexcept {
+    if (desc_.ctrla_address == 0U) return {};
     return ranges_;
 }
 
@@ -84,7 +87,11 @@ void Crc8x::write(u16 address, u8 value) noexcept {
             start_scan();
         }
     } else if (desc_.ctrlb_address != 0 && address == desc_.ctrlb_address) {
+        const u8 old_mode = static_cast<u8>((ctrlb_ >> 4U) & 0x03U);
         ctrlb_ = value & 0x33U; // SRC(0-1), MODE(4-5)
+        if (((ctrlb_ >> 4U) & 0x03U) != old_mode) {
+            reset_checksum_seed();
+        }
     } else if (desc_.data_address != 0 && address == desc_.data_address) {
         data_ = value;
         feed_byte(value); // Streaming DATA feed into accumulator (CRC-01).

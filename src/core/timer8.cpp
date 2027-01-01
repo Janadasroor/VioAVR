@@ -492,7 +492,14 @@ void Timer8::handle_compare_match_a(const bool counting_up_override) noexcept
     
     PinAction action = get_pin_action_a();
     if (mode_ == Mode::pc_pwm_ff || mode_ == Mode::pc_pwm_ocra) {
-        if (action == PinAction::clear) { // Non-inverting
+        const u8 top = get_top();
+        if (ocra_ == 0U) {
+            if (action == PinAction::clear) action = PinAction::clear;
+            else if (action == PinAction::set) action = PinAction::set;
+        } else if (ocra_ >= top) {
+            if (action == PinAction::clear) action = PinAction::set;
+            else if (action == PinAction::set) action = PinAction::clear;
+        } else if (action == PinAction::clear) { // Non-inverting
             action = counting_up_override ? PinAction::clear : PinAction::set;
         } else if (action == PinAction::set) { // Inverting
             action = counting_up_override ? PinAction::set : PinAction::clear;
@@ -518,7 +525,14 @@ void Timer8::handle_compare_match_b(const bool counting_up_override) noexcept
     update_interrupt_state();
     PinAction action = get_pin_action_b();
     if (mode_ == Mode::pc_pwm_ff || mode_ == Mode::pc_pwm_ocra) {
-        if (action == PinAction::clear) { // Non-inverting
+        const u8 top = get_top();
+        if (ocrb_ == 0U) {
+            if (action == PinAction::clear) action = PinAction::clear;
+            else if (action == PinAction::set) action = PinAction::set;
+        } else if (ocrb_ >= top) {
+            if (action == PinAction::clear) action = PinAction::set;
+            else if (action == PinAction::set) action = PinAction::clear;
+        } else if (action == PinAction::clear) { // Non-inverting
             action = counting_up_override ? PinAction::clear : PinAction::set;
         } else if (action == PinAction::set) { // Inverting
             action = counting_up_override ? PinAction::set : PinAction::clear;

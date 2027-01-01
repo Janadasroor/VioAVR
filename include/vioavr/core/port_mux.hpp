@@ -67,6 +67,7 @@ public:
 
     void write(u16 address, u8 value) noexcept override {
         u8 old_tca = tcaroutea_;
+        u8 old_tce = tceroutea_;
         u8 old_tcb = tcbroutea_;
         u8 old_usart = usartroutea_;
         u8 old_twispi = twispiroutea_;
@@ -86,7 +87,7 @@ public:
         else if (desc_.twiroutea_address != 0 && address == desc_.twiroutea_address) { ext_changed = (twiroutea_ != value); twiroutea_ = value; }
         else if (desc_.usartrouteb_address != 0 && address == desc_.usartrouteb_address) { ext_changed = (usartrouteb_ != value); usartrouteb_ = value; }
 
-        if (ext_changed || tcaroutea_ != old_tca || tcbroutea_ != old_tcb || usartroutea_ != old_usart || twispiroutea_ != old_twispi || evoutroutea_ != old_evout) {
+        if (ext_changed || tcaroutea_ != old_tca || tceroutea_ != old_tce || tcbroutea_ != old_tcb || usartroutea_ != old_usart || twispiroutea_ != old_twispi || evoutroutea_ != old_evout) {
              if (pin_mux_) {
                  // Release TCA0 old pins
                  if (tcaroutea_ != old_tca) {
@@ -94,6 +95,15 @@ public:
                      if (old_tca_port < 6) {
                          for (u8 i = 0; i < 6; ++i) {
                              pin_mux_->release_pin(old_tca_port, desc_.tca_wo_pin_bit[i], PinOwner::timer);
+                         }
+                     }
+                 }
+                 // Release TCE0 old pins when tceroutea_ changes
+                 if (tceroutea_ != old_tce) {
+                     u8 old_tce_port = old_tce & 0x07;
+                     if (old_tce_port < 6) {
+                         for (u8 i = 0; i < 6; ++i) {
+                             pin_mux_->release_pin(old_tce_port, desc_.tca_wo_pin_bit[i], PinOwner::timer);
                          }
                      }
                  }

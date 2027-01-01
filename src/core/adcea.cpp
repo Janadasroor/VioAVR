@@ -112,7 +112,7 @@ void AdcEa::tick(u64 elapsed_cycles) noexcept {
 }
 
 void AdcEa::start_conversion() noexcept {
-    if (!is_enabled()) return;
+    if (!is_enabled() || converting_) return;
 
     u8 prescaler = get_prescaler();
     static const u16 presc_table[] = {2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 40, 48, 56, 64};

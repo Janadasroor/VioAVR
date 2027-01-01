@@ -130,7 +130,10 @@ void GpioPort::tick(const u64 elapsed_cycles) noexcept
             mask = static_cast<u8>(mask & (mask - 1U));
             const u8 bit = static_cast<u8>(1U << i);
             const bool inven = (pin_ctrl_[i] & 0x80U) != 0U;
-            const bool raw_high = (external_levels_ & bit) != 0U;
+            const bool pullupen = (pin_ctrl_[i] & 0x08U) != 0U;
+            const bool ext_driven = (external_driven_mask_ & bit) != 0U;
+            const bool raw_high = ext_driven ? ((external_levels_ & bit) != 0U)
+                : (pullupen || ((port_ & bit) != 0U));
             const bool eff_high = inven ? !raw_high : raw_high;
             if (!eff_high && (intflags_ & bit) == 0U) {
                 intflags_ |= bit;
@@ -348,8 +351,31 @@ bool GpioPort::on_external_pin_change(u16 pin_address, u8 bit_index, PinLevel le
 
 void GpioPort::set_input_levels(const u8 levels) noexcept
 {
+    const u8 old_levels = external_levels_;
     external_levels_ = levels;
     external_driven_mask_ = 0xFFU;
+    for (u8 i = 0; i < 8; ++i) {
+        const u8 mask = static_cast<u8>(1U << i);
+        const u8 isc = pin_ctrl_[i] & 0x07U;
+        if (isc == 0x00U || isc == 0x04U) continue;
+        const bool inven = (pin_ctrl_[i] & 0x80U) != 0U;
+        const bool raw_is_high = (levels & mask) != 0U;
+        const bool raw_was_high = (old_levels & mask) != 0U;
+        const bool is_high = inven ? !raw_is_high : raw_is_high;
+        const bool was_high = inven ? !raw_was_high : raw_was_high;
+        bool trigger = false;
+        if (isc == 0x01U) trigger = (is_high != was_high);
+        else if (isc == 0x02U) trigger = (is_high && !was_high);
+        else if (isc == 0x03U) trigger = (!is_high && was_high);
+        else if (isc == 0x05U) trigger = !is_high;
+        if (trigger) {
+            intflags_ |= mask;
+            update_interrupt_state();
+        }
+    }
+    if (old_levels != external_levels_) {
+        prev_external_levels_ = old_levels;
+    }
     update_pin_latched();
 }
 

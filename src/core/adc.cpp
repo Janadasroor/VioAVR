@@ -416,6 +416,7 @@ bool Adc::free_running_enabled() const noexcept {
 }
 
 Adc::AutoTriggerSource Adc::resolve_auto_trigger_source(u8 selector) const noexcept {
+    if (desc_.adts_mask == 0U) return AutoTriggerSource::none;
     // Normalize to zero-based index: shift right by the position of the lowest set bit.
     // This handles ADTS at any bit offset (e.g., bits [5:3] → shift by 3).
     u8 shift = std::countr_zero(static_cast<unsigned>(desc_.adts_mask));

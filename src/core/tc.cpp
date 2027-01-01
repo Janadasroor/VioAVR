@@ -178,10 +178,23 @@ void Tc::perform_tick() noexcept {
     if (wg_mode >= 4 && wg_mode <= 7) {
         if (counting_up_) {
             if (cnt_ < per_) ++cnt_;
-            if (cnt_ >= per_) { cnt_ = per_; just_hit_top_ = true; counting_up_ = false; }
+            if (cnt_ >= per_) {
+                cnt_ = per_;
+                just_hit_top_ = true;
+                counting_up_ = false;
+                if (wg_mode == 5 || wg_mode == 6) {
+                    intflags_ |= 0x01; // DS_T and DS_TB set OVF at TOP
+                }
+            }
         } else {
             if (cnt_ > 0) --cnt_;
-            if (cnt_ == 0) { just_hit_bottom_ = true; counting_up_ = true; intflags_ |= 0x01; }
+            if (cnt_ == 0) {
+                just_hit_bottom_ = true;
+                counting_up_ = true;
+                if (wg_mode != 5) {
+                    intflags_ |= 0x01;
+                }
+            }
         }
         // Dual-slope: check matches after updating count but before updating outputs
         handle_matches(prev_cnt);
