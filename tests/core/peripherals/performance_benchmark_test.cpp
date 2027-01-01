@@ -140,7 +140,10 @@ TEST_CASE("Performance: integration stress with peripherals (20M cycles)") {
     CHECK(duty >= 0.45);
     CHECK(duty <= 0.55);
 
-#ifndef NDEBUG
+#if defined(__SANITIZE_THREAD__)
+    // ThreadSanitizer instrumentation slows execution ~5-10x
+    CHECK(mhz >= 0.2);
+#elif !defined(NDEBUG)
     // Debug/coverage builds are too slow for meaningful throughput checks
     CHECK(mhz >= 0.5);
 #else
