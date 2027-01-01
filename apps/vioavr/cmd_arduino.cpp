@@ -714,7 +714,21 @@ int cmd_arduino_run(const std::vector<std::string>& positional,
     int gdb_port = -1;
     auto gdb_it = options.find("gdb");
     if (gdb_it != options.end()) {
-        gdb_port = std::stoi(gdb_it->second);
+        const std::string& pstr = gdb_it->second;
+        try {
+            size_t idx = 0;
+            int parsed = std::stoi(pstr, &idx, 10);
+            if (idx != pstr.size() || parsed < 1 || parsed > 65535) {
+                std::cerr << Terminal::fg(Terminal::Color::red) << "Error: "
+                          << Terminal::reset_all() << "Invalid --gdb port '" << pstr << "' (expected 1..65535).\n";
+                return 1;
+            }
+            gdb_port = parsed;
+        } catch (...) {
+            std::cerr << Terminal::fg(Terminal::Color::red) << "Error: "
+                      << Terminal::reset_all() << "Invalid --gdb port '" << pstr << "' (expected 1..65535).\n";
+            return 1;
+        }
     }
 
     fs::path sketch_path(positional[0]);
@@ -826,7 +840,7 @@ int cmd_arduino_run(const std::vector<std::string>& positional,
                 // The user sketch will be overlaid on top at address 0.
                 auto boot_image = HexImageLoader::load_file(bootloader_path.string(), dev);
                 for (u32 wi = 0; wi < boot_image.flash_words.size(); ++wi) {
-                    if (boot_image.flash_words[wi] != 0) {
+                    if (boot_image.flash_words[wi] != 0xFFFFU) {
                         bus.write_program_word(wi, boot_image.flash_words[wi]);
                     }
                 }
@@ -1027,7 +1041,8 @@ int cmd_arduino_run(const std::vector<std::string>& positional,
         if (!use_bootloader && cpu.state() != CpuState::running)
             break;
         u64 chunk = kSerialPollInterval;
-        if (!serial_uart && serial_uarts8x.empty() && !usb_host) chunk = max_cycles;
+        if (!serial_uart && serial_uarts8x.empty() && !usb_host) chunk = max_cycles - cpu.cycles();
+        else chunk = std::min(chunk, max_cycles - cpu.cycles());
         cpu.run(chunk);
 
         // Simulate USB connect after bootloader initializes USB

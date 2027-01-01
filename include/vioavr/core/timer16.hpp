@@ -52,6 +52,7 @@ public:
     void connect_adc(Adc& adc) noexcept { adc_auto_triggers_.push_back(&adc); }
     void connect_dac(Dac& dac) noexcept { dac_triggers_.push_back(&dac); }
     void connect_analog_comparator(AnalogComparator& ac) noexcept;
+    [[nodiscard]] const Timer16Descriptor& descriptor() const noexcept { return desc_; }
 
 private:
     [[nodiscard]] bool power_reduction_enabled() const noexcept;

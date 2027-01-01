@@ -89,7 +89,10 @@ static std::optional<std::pair<std::string, u8>> parse_pin_spec(const std::strin
     if (dot == std::string::npos || dot == 0 || dot + 1 >= spec.size()) return std::nullopt;
     std::string port_name = spec.substr(0, dot);
     if (port_name.size() == 1) port_name = "PORT" + port_name;
-    else if (port_name.size() > 4 && port_name.substr(0, 4) != "PORT") return std::nullopt;
+    else if (port_name.size() == 2 && port_name[0] == 'P' &&
+             port_name[1] >= 'A' && port_name[1] <= 'Z') {
+        port_name = std::string("PORT") + port_name[1];
+    } else if (port_name.size() > 4 && port_name.substr(0, 4) != "PORT") return std::nullopt;
     else if (port_name.size() <= 4 && port_name.substr(0, 1) != "P") port_name = "PORT" + port_name;
     std::string bit_str = spec.substr(dot + 1);
     u64 bit = 0;

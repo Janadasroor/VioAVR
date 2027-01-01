@@ -715,7 +715,7 @@ static constexpr bool is_avr8l_unsupported_opcode(const u16 op) noexcept {
     if ((op & 0xFE0CU) == 0x9004U) return true; // LPM/ELPM Rd,Z(+)
     if ((op & 0xFF0FU) == 0x940BU) return true; // DES
     if ((op & 0xFF00U) == 0x0100U) return true; // MOVW
-    if ((op & 0xD000U) == 0x8000U && (op & 0x2C07U) != 0U) return true; // LDD/STD q!=0
+    if ((op & 0xF000U) == 0x8000U && (op & 0x0C07U) != 0U) return true; // LDD/STD q!=0 (0xA000..0xAFFF is valid AVR8L 1-word LDS/STS)
     if ((op & 0xFE0CU) == 0x9204U) return true; // XCH/LAS/LAC/LAT
     if ((op & 0xFE0FU) == 0x9000U || (op & 0xFE0FU) == 0x9200U) return true; // 2-word LDS/STS
     return false;
@@ -1020,6 +1020,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 #endif
             buf.add_membase_imm32(Reg64::r14, 80, 1);
             emit_set_pc(buf, pc + 1);
+            // If dynamic STD triggered reset/interrupt exit (cycle_budget_limit == 0), exit block immediately
+            buf.mov_load_reg(Reg64::rax, Reg64::r14, 96);
+            buf.test(Reg64::rax, Reg64::rax);
+            early_exits.push_back({buf.jz_forward(), insn_count + 1});
             // If dynamic STD targeted SREG (I=1) or SPMCSR (SPMEN=1), exit block immediately
             buf.movzx_membase(Reg64::rax, Reg64::r14, 65);
             buf.movzx_membase(Reg64::rcx, Reg64::r14, 66);
@@ -1056,6 +1060,9 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 #endif
             buf.add_membase_imm32(Reg64::r14, 80, 1);
             emit_set_pc(buf, pc + 1);
+            buf.mov_load_reg(Reg64::rax, Reg64::r14, 96);
+            buf.test(Reg64::rax, Reg64::rax);
+            early_exits.push_back({buf.jz_forward(), insn_count + 1});
             buf.movzx_membase(Reg64::rax, Reg64::r14, 65);
             buf.movzx_membase(Reg64::rcx, Reg64::r14, 66);
             buf.or8(Reg8::al, Reg8::cl);
@@ -1105,6 +1112,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             if (data_addr == sreg_address_ ||
                 (spmcsr_address_ != 0U && data_addr == spmcsr_address_)) {
                 block_ended = true;
+            } else {
+                buf.mov_load_reg(Reg64::rax, Reg64::r14, 96);
+                buf.test(Reg64::rax, Reg64::rax);
+                early_exits.push_back({buf.jz_forward(), insn_count + 1});
             }
             return 1;
         }
@@ -1207,6 +1218,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
                 if (addr == sreg_address_ ||
                     (spmcsr_address_ != 0U && addr == spmcsr_address_)) {
                     block_ended = true;
+                } else {
+                    buf.mov_load_reg(Reg64::rax, Reg64::r14, 96);
+                    buf.test(Reg64::rax, Reg64::rax);
+                    early_exits.push_back({buf.jz_forward(), insn_count + 1});
                 }
                 return 2;
             }
@@ -1338,10 +1353,11 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 
         // SBIS (0x9B00-0x9BFF): Skip if Bit in I/O Register Set
         if ((opcode & 0xFF00) == 0x9B00) {
+            if (pc + 1 >= flash_size_) return 0;
             uint8_t io_offset = static_cast<uint8_t>((opcode >> 3) & 0x1F);
             uint8_t bit_index = static_cast<uint8_t>(opcode & 0x07);
             uint16_t data_addr = static_cast<uint16_t>(io_base_ + io_offset);
-            bool next_2word = (pc + 1 < flash_size_) && is_2word_instruction(flash_[pc + 1], is_avr8l_);
+            bool next_2word = is_2word_instruction(flash_[pc + 1], is_avr8l_);
             emit_flush_cycles(buf, block_cycles);
             JIT_CALL_2ARG(&jit_read_data, static_cast<int32_t>(data_addr));
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1u << bit_index));
@@ -1361,10 +1377,11 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 
         // SBIC (0x9900-0x99FF): Skip if Bit in I/O Register Clear
         if ((opcode & 0xFF00) == 0x9900) {
+            if (pc + 1 >= flash_size_) return 0;
             uint8_t io_offset = static_cast<uint8_t>((opcode >> 3) & 0x1F);
             uint8_t bit_index = static_cast<uint8_t>(opcode & 0x07);
             uint16_t data_addr = static_cast<uint16_t>(io_base_ + io_offset);
-            bool next_2word = (pc + 1 < flash_size_) && is_2word_instruction(flash_[pc + 1], is_avr8l_);
+            bool next_2word = is_2word_instruction(flash_[pc + 1], is_avr8l_);
             emit_flush_cycles(buf, block_cycles);
             JIT_CALL_2ARG(&jit_read_data, static_cast<int32_t>(data_addr));
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1u << bit_index));
@@ -1493,9 +1510,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         }
         // SBRC: (opcode & 0xFE08) == 0xFC00 — skip if bit CLEAR in register
         if ((opcode & 0xFE08) == 0xFC00) {
+            if (pc + 1 >= flash_size_) return 0;
             uint8_t rd = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t bit = static_cast<uint8_t>(opcode & 0x07);
-            bool next_2word = (pc + 1 < flash_size_) && is_2word_instruction(flash_[pc + 1], is_avr8l_);
+            bool next_2word = is_2word_instruction(flash_[pc + 1], is_avr8l_);
             emit_flush_cycles(buf, block_cycles);
             buf.movzx_membase(Reg64::rax, Reg64::r14, rd);
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1 << bit));
@@ -1514,9 +1532,10 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
         }
         // SBRS: (opcode & 0xFE08) == 0xFE00 — skip if bit SET in register
         if ((opcode & 0xFE08) == 0xFE00) {
+            if (pc + 1 >= flash_size_) return 0;
             uint8_t rd = static_cast<uint8_t>((opcode >> 4) & 0x1F);
             uint8_t bit = static_cast<uint8_t>(opcode & 0x07);
-            bool next_2word = (pc + 1 < flash_size_) && is_2word_instruction(flash_[pc + 1], is_avr8l_);
+            bool next_2word = is_2word_instruction(flash_[pc + 1], is_avr8l_);
             emit_flush_cycles(buf, block_cycles);
             buf.movzx_membase(Reg64::rax, Reg64::r14, rd);
             buf.test8_imm(Reg8::al, static_cast<uint8_t>(1 << bit));

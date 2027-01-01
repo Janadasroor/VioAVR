@@ -615,7 +615,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
 
         for (auto& p : owned_peripherals_) {
             if (auto* t16 = dynamic_cast<Timer16*>(p.get())) {
-                if (t16->name() == "TIMER1") t16->connect_analog_comparator(*ac);
+                if (t16->descriptor().timer_index == 1) t16->connect_analog_comparator(*ac);
             }
         }
         bus_.attach_peripheral(*ac);

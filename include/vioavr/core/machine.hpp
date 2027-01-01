@@ -97,6 +97,8 @@ public:
      */
     void enable_trace_buffer(size_t capacity = 10000);
     void disable_trace_buffer();
+    void add_trace_hook(ITraceHook* hook) { trace_mux_.add_hook(hook); }
+    void remove_trace_hook(ITraceHook* hook) { trace_mux_.remove_hook(hook); }
     [[nodiscard]] std::vector<CpuSnapshot> trace_history() const;
 
     /**

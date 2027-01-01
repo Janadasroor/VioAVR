@@ -324,6 +324,11 @@ install(TARGETS vioavr_core
 install(TARGETS vioavr
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
+if(HAVE_SHM_OPEN)
+    install(TARGETS vioavr-bridge-daemon
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+endif()
 
 # Public headers
 install(DIRECTORY include/vioavr/

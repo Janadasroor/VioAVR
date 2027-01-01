@@ -35,6 +35,7 @@ struct DebugSession {
     u64 next_bp_id = 1;
     u64 step_count = 0;
     bool running = true;
+    bool debugger_paused = false;
     std::string mcu;
 };
 
@@ -334,7 +335,8 @@ void show_stats(DebugSession& session) {
 // ---------------------------------------------------------------------------
 void debug_repl(DebugSession& session) {
     g_trace_hook.show_trace = false;
-    session.machine->cpu().set_trace_hook(&g_trace_hook);
+    session.machine->add_trace_hook(&g_trace_hook);
+    session.debugger_paused = true;
     session.machine->cpu().halt();
 
     std::cout << Terminal::fg(Terminal::Color::green) << "  Debugger ready."
@@ -423,14 +425,18 @@ void debug_repl(DebugSession& session) {
             g_trace_hook.show_trace = true;
             for (int i = 0; i < n; ++i) {
                 auto& cpu = session.machine->cpu();
-                if (cpu.state() == CpuState::halted) {
+                if (!session.debugger_paused && cpu.state() == CpuState::halted) {
                     std::cout << Terminal::fg(Terminal::Color::red) << "CPU is halted."
                               << Terminal::reset_all() << "\n";
                     break;
                 }
+                session.debugger_paused = false;
                 cpu.resume();
                 session.machine->step();
-                cpu.halt();
+                if (cpu.state() != CpuState::halted) {
+                    session.debugger_paused = true;
+                    cpu.halt();
+                }
                 ++session.step_count;
             }
             g_trace_hook.show_trace = false;
@@ -450,27 +456,29 @@ void debug_repl(DebugSession& session) {
         // continue
         if (cmd == "continue" || cmd == "c") {
             auto& cpu = session.machine->cpu();
-            if (cpu.state() == CpuState::halted) {
+            if (!session.debugger_paused && cpu.state() == CpuState::halted) {
                 std::cout << Terminal::fg(Terminal::Color::red) << "CPU is halted."
                           << Terminal::reset_all() << "\n";
                 continue;
             }
+            session.debugger_paused = false;
             cpu.resume();
             while (cpu.state() != CpuState::halted) {
                 if (session.breakpoints.empty()) {
                     // No breakpoints — run until halt
-                    cpu.run(UINT64_MAX);
+                    session.machine->run(UINT64_MAX);
                     break;
                 }
                 // Step and check breakpoints
                 session.machine->step();
                 ++session.step_count;
                 if (check_breakpoint(session)) {
+                    session.debugger_paused = true;
                     cpu.halt();
                     break;
                 }
             }
-            if (cpu.state() == CpuState::halted) {
+            if (!session.debugger_paused && cpu.state() == CpuState::halted) {
                 std::cout << Terminal::fg(Terminal::Color::red) << "CPU halted."
                           << Terminal::reset_all() << "\n";
             }
@@ -580,6 +588,7 @@ void debug_repl(DebugSession& session) {
         std::cout << Terminal::fg(Terminal::Color::red) << "Unknown command: "
                   << Terminal::reset_all() << cmd << "\n";
     }
+    session.machine->remove_trace_hook(&g_trace_hook);
 }
 
 } // namespace

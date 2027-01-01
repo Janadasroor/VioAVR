@@ -93,6 +93,7 @@ Machine::Machine(const DeviceDescriptor& device)
     bus_->set_pin_mux(pin_mux_.get());
     pin_mux_->set_memory_bus(bus_.get());
     cpu_->set_trace_hook(&trace_mux_);
+    bus_->set_trace_hook(&trace_mux_);
     initialize_peripherals();
     wire_peripherals();
 }

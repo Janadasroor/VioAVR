@@ -685,17 +685,25 @@ void GdbStub::handle_query(const std::string& cmd) {
             send_packet("E01");
             return;
         }
+        const auto& dev = bus_.device();
         const uint32_t flash_bytes = bus_.flash_size_words() * 2U;
-        const uint32_t block_size = bus_.device().flash_page_size > 0
-                                        ? static_cast<uint32_t>(bus_.device().flash_page_size) * 2U
+        const uint32_t block_size = dev.flash_page_size > 0
+                                        ? static_cast<uint32_t>(dev.flash_page_size) * 2U
                                         : 128U;
+        const auto sram_rng = dev.sram_range();
+        const uint32_t ram_start = 0x800000U + sram_rng.begin;
+        const uint32_t ram_len = dev.sram_bytes > 0 ? static_cast<uint32_t>(dev.sram_bytes) : 0x10000U;
         std::ostringstream xml;
         xml << "<memory-map>"
             << "<memory type=\"flash\" start=\"0x0\" length=\"0x" << std::hex << flash_bytes << "\">"
             << "<property name=\"blocksize\">0x" << block_size << "</property>"
             << "</memory>"
-            << "<memory type=\"ram\" start=\"0x800000\" length=\"0x10000\"/>"
-            << "</memory-map>";
+            << "<memory type=\"ram\" start=\"0x" << ram_start << "\" length=\"0x" << ram_len << "\"/>";
+        if (dev.mapped_eeprom.size > 0) {
+            xml << "<memory type=\"ram\" start=\"0x" << (0x800000U + dev.mapped_eeprom.data_start)
+                << "\" length=\"0x" << dev.mapped_eeprom.size << "\"/>";
+        }
+        xml << "</memory-map>";
         const std::string body = xml.str();
         if (offset >= body.size()) {
             send_packet("l");
@@ -806,7 +814,12 @@ void GdbStub::handle_breakpoint_set(const std::string& cmd) {
     if (type == '0' || type == '1') {
         breakpoints_.insert(static_cast<uint32_t>(addr64));
     } else {
-        const u16 data_addr = static_cast<u16>((addr64 >= 0x800000ULL) ? (addr64 - 0x800000ULL) : addr64);
+        const uint64_t raw_addr = (addr64 >= 0x800000ULL) ? (addr64 - 0x800000ULL) : addr64;
+        if (raw_addr > 0xFFFFULL) {
+            send_packet("E01");
+            return;
+        }
+        const u16 data_addr = static_cast<u16>(raw_addr);
         if (type == '2' || type == '4') write_watchpoints_.insert(data_addr);
         if (type == '3' || type == '4') read_watchpoints_.insert(data_addr);
     }
@@ -840,7 +853,12 @@ void GdbStub::handle_breakpoint_remove(const std::string& cmd) {
     if (type == '0' || type == '1') {
         breakpoints_.erase(static_cast<uint32_t>(addr64));
     } else {
-        const u16 data_addr = static_cast<u16>((addr64 >= 0x800000ULL) ? (addr64 - 0x800000ULL) : addr64);
+        const uint64_t raw_addr = (addr64 >= 0x800000ULL) ? (addr64 - 0x800000ULL) : addr64;
+        if (raw_addr > 0xFFFFULL) {
+            send_packet("E01");
+            return;
+        }
+        const u16 data_addr = static_cast<u16>(raw_addr);
         if (type == '2' || type == '4') write_watchpoints_.erase(data_addr);
         if (type == '3' || type == '4') read_watchpoints_.erase(data_addr);
     }
@@ -873,7 +891,7 @@ void GdbStub::on_memory_read(u16 address, u8 value) {
         std::lock_guard<std::mutex> lock(mutex_);
         hit = (read_watchpoints_.count(address) != 0);
     }
-    if (hit) {
+    if (hit && waiting_for_stop_.load()) {
         cpu_.halt();
         bool expected = true;
         if (waiting_for_stop_.compare_exchange_strong(expected, false)) {
@@ -891,7 +909,7 @@ void GdbStub::on_memory_write(u16 address, u8 value) {
         std::lock_guard<std::mutex> lock(mutex_);
         hit = (write_watchpoints_.count(address) != 0);
     }
-    if (hit) {
+    if (hit && waiting_for_stop_.load()) {
         cpu_.halt();
         bool expected = true;
         if (waiting_for_stop_.compare_exchange_strong(expected, false)) {

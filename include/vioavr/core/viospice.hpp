@@ -104,6 +104,7 @@ public:
 
     // UART access
     [[nodiscard]] Uart* uart() noexcept { return uart0_; }
+    [[nodiscard]] Uart8x* uart8x() noexcept { return uart8x0_; }
 
     // Introspection
     [[nodiscard]] PinLevel get_pin_level(u32 external_id) const noexcept;
