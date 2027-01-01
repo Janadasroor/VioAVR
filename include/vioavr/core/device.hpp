@@ -517,6 +517,14 @@ struct PortMuxDescriptor {
     u8 tcb_pin_bit[4][2] {
         {0xFFU, 0xFFU}, {0xFFU, 0xFFU}, {0xFFU, 0xFFU}, {0xFFU, 0xFFU}
     };
+    // Optional AVR-Dx/Ex extended route register addresses (0 = not present)
+    u16 cclroutea_address {0x0U};
+    u16 acroutea_address {0x0U};
+    u16 tcdroutea_address {0x0U};
+    u16 tceroutea_address {0x0U};
+    u16 spiroutea_address {0x0U};
+    u16 twiroutea_address {0x0U};
+    u16 usartrouteb_address {0x0U};
 };
 
 struct PinChangeInterruptDescriptor {
@@ -1276,6 +1284,9 @@ struct ClkctrlDescriptor {
     u16 oschfstatus_address {0x0U};
     u16 usbpllstatus_address {0x0U};
     u16 pllctrla_address {0x0U};
+    u16 oschfctrla_address {0x0U};
+    u16 oschftune_address {0x0U};
+    bool is_dx_ex {false};
 };
 
 struct SlpctrlDescriptor {
