@@ -29,7 +29,8 @@ private:
     struct Signal {
         std::string name;
         int width;
-        uint64_t last_value = 0xFFFFFFFFFFFFFFFFULL;
+        uint64_t last_value = 0;
+        bool has_value = false;
     };
     
     std::map<std::string, Signal> signals_;

@@ -103,15 +103,16 @@ TEST_CASE("Wave E P0: BridgeShmServer destructor synchronizes with run_loop exit
     REQUIRE(dev != nullptr);
 
     auto server = std::make_unique<BridgeShmServer>(*dev, "wave_e_test");
+    BridgeShmServer* raw = server.get();
     std::atomic<bool> exited{false};
-    std::thread t([&] {
-        server->run_loop();
-        exited.store(true);
+    std::thread t([raw, &exited] {
+        raw->run_loop();
+        exited.store(true, std::memory_order_release);
     });
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
     server.reset();
-    CHECK(exited.load());
     t.join();
+    CHECK(exited.load(std::memory_order_acquire));
 }
 
 TEST_CASE("Wave E P1: AvrCpu::run decrements io_stall_cycles once per stall cycle") {

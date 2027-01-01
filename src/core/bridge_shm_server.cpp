@@ -152,11 +152,11 @@ void BridgeShmServer::run_loop() {
             ++self.active_loops_;
         }
         ~LoopGuard() {
-            {
-                std::lock_guard<std::mutex> lock(self.loop_mutex_);
-                --self.active_loops_;
+            std::lock_guard<std::mutex> lock(self.loop_mutex_);
+            --self.active_loops_;
+            if (self.active_loops_ == 0) {
+                self.loop_cv_.notify_all();
             }
-            self.loop_cv_.notify_all();
         }
     } guard(*this);
 

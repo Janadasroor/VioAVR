@@ -17,6 +17,10 @@
 #include <optional>
 #include <sstream>
 #include <cctype>
+#include <cmath>
+#include <cstdlib>
+#include <cerrno>
+#include <limits>
 
 using namespace vioavr::core;
 
@@ -35,20 +39,61 @@ struct StimulusConfig {
 
 // ── Parsing ──
 
+static bool parse_strict_u64(const std::string& s, u64& out) {
+    if (s.empty()) return false;
+    u64 val = 0;
+    for (unsigned char c : s) {
+        if (!std::isdigit(c)) return false;
+        const u64 digit = static_cast<u64>(c - '0');
+        if (val > (std::numeric_limits<u64>::max() - digit) / 10ULL) return false;
+        val = val * 10ULL + digit;
+    }
+    out = val;
+    return true;
+}
+
+static bool parse_strict_cycles(const std::string& s, u64& out) {
+    if (s.empty()) return false;
+    std::string num = s;
+    u64 mult = 1ULL;
+    const char last = num.back();
+    if (last == 'k' || last == 'K') {
+        mult = 1000ULL;
+        num.pop_back();
+    } else if (last == 'm' || last == 'M') {
+        mult = 1'000'000ULL;
+        num.pop_back();
+    }
+    u64 base = 0;
+    if (!parse_strict_u64(num, base)) return false;
+    if (base > std::numeric_limits<u64>::max() / mult) return false;
+    out = base * mult;
+    return true;
+}
+
+static bool parse_strict_double(const std::string& s, double& out) {
+    if (s.empty() || std::isspace(static_cast<unsigned char>(s.front()))) return false;
+    errno = 0;
+    char* end = nullptr;
+    const double val = std::strtod(s.c_str(), &end);
+    if (errno == ERANGE || end != s.c_str() + s.size() || !std::isfinite(val)) return false;
+    out = val;
+    return true;
+}
+
 // Parse --pin PORTB.3=1 or PORTB.3=0 or PORTB.3=1@50000
 // Comma-separated: --pin PORTB.3=1,PORTC.0=0@10000
 // Port name can be "PORTB" or just "B"
 static std::optional<std::pair<std::string, u8>> parse_pin_spec(const std::string& spec) {
     auto dot = spec.find('.');
-    if (dot == std::string::npos) return std::nullopt;
+    if (dot == std::string::npos || dot == 0 || dot + 1 >= spec.size()) return std::nullopt;
     std::string port_name = spec.substr(0, dot);
     if (port_name.size() == 1) port_name = "PORT" + port_name;
     else if (port_name.size() > 4 && port_name.substr(0, 4) != "PORT") return std::nullopt;
     else if (port_name.size() <= 4 && port_name.substr(0, 1) != "P") port_name = "PORT" + port_name;
     std::string bit_str = spec.substr(dot + 1);
-    char* end = nullptr;
-    long bit = std::strtol(bit_str.c_str(), &end, 10);
-    if (end != bit_str.c_str() + bit_str.size() || bit < 0 || bit > 7) return std::nullopt;
+    u64 bit = 0;
+    if (!parse_strict_u64(bit_str, bit) || bit > 7) return std::nullopt;
     return {{port_name, static_cast<u8>(bit)}};
 }
 
@@ -65,7 +110,10 @@ static bool parse_stimulus_flag(const std::string& key, const std::string& value
             u64 at_cycle = 0;
             std::string core = (at_pos != std::string::npos) ? item.substr(0, at_pos) : item;
             if (at_pos != std::string::npos) {
-                at_cycle = Args::parse_cycles(item.substr(at_pos + 1));
+                if (!parse_strict_cycles(item.substr(at_pos + 1), at_cycle)) {
+                    std::cerr << "  Invalid --pin cycle: " << item.substr(at_pos + 1) << "\n";
+                    return false;
+                }
             }
             auto eq_pos = core.find('=');
             if (eq_pos == std::string::npos) {
@@ -74,11 +122,11 @@ static bool parse_stimulus_flag(const std::string& key, const std::string& value
             }
             std::string pin_spec = core.substr(0, eq_pos);
             std::string val_str = core.substr(eq_pos + 1);
-            int level = std::strtol(val_str.c_str(), nullptr, 10);
-            if (level != 0 && level != 1) {
+            if (val_str != "0" && val_str != "1") {
                 std::cerr << "  Invalid --pin value: " << val_str << " (expected 0 or 1)\n";
                 return false;
             }
+            const int level = (val_str == "1") ? 1 : 0;
             auto pin = parse_pin_spec(pin_spec);
             if (!pin) {
                 std::cerr << "  Invalid --pin spec: " << pin_spec << " (expected PORT.X)\n";
@@ -105,17 +153,24 @@ static bool parse_stimulus_flag(const std::string& key, const std::string& value
             u64 at_cycle = 0;
             std::string core = (at_pos != std::string::npos) ? item.substr(0, at_pos) : item;
             if (at_pos != std::string::npos) {
-                at_cycle = Args::parse_cycles(item.substr(at_pos + 1));
+                if (!parse_strict_cycles(item.substr(at_pos + 1), at_cycle)) {
+                    std::cerr << "  Invalid --adc cycle: " << item.substr(at_pos + 1) << "\n";
+                    return false;
+                }
             }
             auto eq_pos = core.find('=');
             if (eq_pos == std::string::npos) {
                 std::cerr << "  Invalid --adc format: " << item << " (expected channel=voltage)\n";
                 return false;
             }
-            long channel = std::strtol(core.substr(0, eq_pos).c_str(), nullptr, 10);
-            double voltage = std::strtod(core.substr(eq_pos + 1).c_str(), nullptr);
-            if (channel < 0 || channel > 127) {
-                std::cerr << "  Invalid ADC channel: " << channel << "\n";
+            u64 channel = 0;
+            if (!parse_strict_u64(core.substr(0, eq_pos), channel) || channel > 127) {
+                std::cerr << "  Invalid ADC channel: " << core.substr(0, eq_pos) << "\n";
+                return false;
+            }
+            double voltage = 0.0;
+            if (!parse_strict_double(core.substr(eq_pos + 1), voltage)) {
+                std::cerr << "  Invalid ADC voltage: " << core.substr(eq_pos + 1) << "\n";
                 return false;
             }
             config.timed_stimuli.push_back({at_cycle, [channel, voltage](Machine& m) {
@@ -134,15 +189,26 @@ static bool parse_stimulus_flag(const std::string& key, const std::string& value
     else if (key == "uart-rx") {
         // Parse hex string: 48656C6C6F → bytes [0x48, 0x65, 0x6C, 0x6C, 0x6F]
         std::string hex = value;
-        hex.erase(std::remove_if(hex.begin(), hex.end(), ::isspace), hex.end());
+        hex.erase(std::remove_if(hex.begin(), hex.end(), [](unsigned char c) {
+            return std::isspace(c) != 0;
+        }), hex.end());
         if (hex.size() % 2 != 0) {
             std::cerr << "  Invalid --uart-rx hex string (must have even length)\n";
             return false;
         }
+        std::vector<u8> parsed;
+        parsed.reserve(hex.size() / 2);
         for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+            const unsigned char c0 = static_cast<unsigned char>(hex[i]);
+            const unsigned char c1 = static_cast<unsigned char>(hex[i + 1]);
+            if (!std::isxdigit(c0) || !std::isxdigit(c1)) {
+                std::cerr << "  Invalid --uart-rx hex byte: " << hex.substr(i, 2) << "\n";
+                return false;
+            }
             u8 byte = static_cast<u8>(std::strtoul(hex.substr(i, 2).c_str(), nullptr, 16));
-            config.pending_uart_bytes.push_back(byte);
+            parsed.push_back(byte);
         }
+        config.pending_uart_bytes.insert(config.pending_uart_bytes.end(), parsed.begin(), parsed.end());
         return true;
     }
     return false;

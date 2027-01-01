@@ -17,6 +17,39 @@
 
 namespace vioavr::core {
 
+namespace {
+
+bool parse_strict_hex_u64(const std::string& s, uint64_t& out) {
+    if (s.empty()) return false;
+    uint64_t val = 0;
+    for (char c : s) {
+        uint64_t digit = 0;
+        if (c >= '0' && c <= '9') {
+            digit = static_cast<uint64_t>(c - '0');
+        } else if (c >= 'a' && c <= 'f') {
+            digit = static_cast<uint64_t>(c - 'a' + 10);
+        } else if (c >= 'A' && c <= 'F') {
+            digit = static_cast<uint64_t>(c - 'A' + 10);
+        } else {
+            return false;
+        }
+        if (val > (UINT64_MAX >> 4)) return false;
+        val = (val << 4) | digit;
+    }
+    out = val;
+    return true;
+}
+
+bool parse_strict_hex_byte(const std::string& s, size_t offset, uint8_t& out) {
+    if (offset + 2 > s.size()) return false;
+    uint64_t val = 0;
+    if (!parse_strict_hex_u64(s.substr(offset, 2), val) || val > 0xFFU) return false;
+    out = static_cast<uint8_t>(val);
+    return true;
+}
+
+} // namespace
+
 GdbStub::GdbStub(AvrCpu& cpu, MemoryBus& bus) : cpu_(cpu), bus_(bus) {}
 
 GdbStub::~GdbStub() {
@@ -375,7 +408,11 @@ void GdbStub::handle_packet(const std::string& packet) {
 }
 
 void GdbStub::handle_register_read_all() {
-    auto snap = cpu_.snapshot();
+    decltype(cpu_.snapshot()) snap{};
+    {
+        std::lock_guard<std::mutex> lock(cpu_mutex_);
+        snap = cpu_.snapshot();
+    }
     std::string res;
     
     // R0..R31 (32 bytes)
@@ -401,31 +438,27 @@ void GdbStub::handle_register_read_single(const std::string& cmd) {
         send_packet("E01");
         return;
     }
-    int reg_idx = -1;
-    try {
-        reg_idx = std::stoi(cmd.substr(1), nullptr, 16);
-    } catch (...) {
+    uint64_t reg_idx = 0;
+    if (!parse_strict_hex_u64(cmd.substr(1), reg_idx) || reg_idx > 34) {
         send_packet("E01");
         return;
     }
-    if (reg_idx < 0) {
-        send_packet("E01");
-        return;
+    decltype(cpu_.snapshot()) snap{};
+    {
+        std::lock_guard<std::mutex> lock(cpu_mutex_);
+        snap = cpu_.snapshot();
     }
-    auto snap = cpu_.snapshot();
 
     if (reg_idx < 32) {
-        send_packet(hex_encode(&snap.gpr[reg_idx], 1));
+        send_packet(hex_encode(&snap.gpr[static_cast<size_t>(reg_idx)], 1));
     } else if (reg_idx == 32) {
         send_packet(hex_encode(&snap.sreg, 1));
     } else if (reg_idx == 33) {
         uint16_t sp = snap.stack_pointer;
         send_packet(hex_encode(&sp, 2));
-    } else if (reg_idx == 34) {
+    } else {
         uint32_t pc = snap.program_counter * 2;
         send_packet(hex_encode(&pc, 4));
-    } else {
-        send_packet("E01");
     }
 }
 
@@ -438,10 +471,8 @@ void GdbStub::handle_memory_read(const std::string& cmd) {
     }
     uint64_t addr = 0;
     uint64_t len = 0;
-    try {
-        addr = std::stoull(cmd.substr(1, comma - 1), nullptr, 16);
-        len = std::stoull(cmd.substr(comma + 1), nullptr, 16);
-    } catch (...) {
+    if (!parse_strict_hex_u64(cmd.substr(1, comma - 1), addr) ||
+        !parse_strict_hex_u64(cmd.substr(comma + 1), len)) {
         send_packet("E01");
         return;
     }
@@ -452,11 +483,15 @@ void GdbStub::handle_memory_read(const std::string& cmd) {
         return;
     }
 
-    std::vector<uint8_t> data(static_cast<size_t>(len));
+    std::vector<uint8_t> data(static_cast<size_t>(len), 0);
     const auto& dev = bus_.device();
     {
         std::lock_guard<std::mutex> lock(cpu_mutex_);
         for (uint64_t i = 0; i < len; ++i) {
+            if (addr > UINT64_MAX - i) {
+                data[static_cast<size_t>(i)] = 0;
+                continue;
+            }
             uint64_t curr_addr = addr + i;
             if (curr_addr < 0x800000) {
                 // Flash Space (0x0..0x7FFFFF)
@@ -487,18 +522,19 @@ void GdbStub::handle_memory_write(const std::string& cmd) {
         return;
     }
 
-    uint32_t addr = 0;
-    uint32_t len = 0;
-    try {
-        addr = static_cast<uint32_t>(std::stoul(cmd.substr(1, comma - 1), nullptr, 16));
-        len = static_cast<uint32_t>(std::stoul(cmd.substr(comma + 1, colon - comma - 1), nullptr, 16));
-    } catch (...) {
+    uint64_t addr64 = 0;
+    uint64_t len64 = 0;
+    if (!parse_strict_hex_u64(cmd.substr(1, comma - 1), addr64) ||
+        !parse_strict_hex_u64(cmd.substr(comma + 1, colon - comma - 1), len64) ||
+        addr64 > UINT32_MAX || len64 > 4096U) {
         send_packet("E01");
         return;
     }
+    const uint32_t addr = static_cast<uint32_t>(addr64);
+    const uint32_t len = static_cast<uint32_t>(len64);
 
     std::string hex_data = cmd.substr(colon + 1);
-    if (static_cast<size_t>(len) > hex_data.length() / 2U) {
+    if (hex_data.length() != static_cast<size_t>(len) * 2U) {
         send_packet("E01");
         return;
     }
@@ -508,11 +544,8 @@ void GdbStub::handle_memory_write(const std::string& cmd) {
     bytes.reserve(static_cast<size_t>(len));
     for (uint32_t i = 0; i < len; ++i) {
         const size_t offset = static_cast<size_t>(i) * 2U;
-        const std::string byte_hex = hex_data.substr(offset, 2);
         uint8_t val = 0;
-        try {
-            val = static_cast<uint8_t>(std::stoul(byte_hex, nullptr, 16));
-        } catch (...) {
+        if (!parse_strict_hex_byte(hex_data, offset, val)) {
             send_packet("E01");
             return;
         }
@@ -599,19 +632,13 @@ void GdbStub::handle_register_write_single(const std::string& cmd) {
         send_packet("E01");
         return;
     }
-    long long reg_idx = -1;
-    try {
-        reg_idx = std::stoll(cmd.substr(1, eq - 1), nullptr, 16);
-    } catch (...) {
-        send_packet("E01");
-        return;
-    }
-    if (reg_idx < 0) {
+    uint64_t reg_idx = 0;
+    if (!parse_strict_hex_u64(cmd.substr(1, eq - 1), reg_idx) || reg_idx > 34) {
         send_packet("E01");
         return;
     }
     std::string hex_val = cmd.substr(eq + 1);
-    if ((hex_val.length() % 2) != 0) {
+    if (hex_val.empty() || (hex_val.length() % 2) != 0) {
         send_packet("E01");
         return;
     }
@@ -619,18 +646,13 @@ void GdbStub::handle_register_write_single(const std::string& cmd) {
     // Convert hex to bytes (little endian)
     std::vector<uint8_t> bytes;
     bytes.reserve(hex_val.length() / 2);
-    try {
-        for (size_t i = 0; i < hex_val.length(); i += 2) {
-            bytes.push_back(static_cast<uint8_t>(std::stoul(hex_val.substr(i, 2), nullptr, 16)));
+    for (size_t i = 0; i < hex_val.length(); i += 2) {
+        uint8_t b = 0;
+        if (!parse_strict_hex_byte(hex_val, i, b)) {
+            send_packet("E01");
+            return;
         }
-    } catch (...) {
-        send_packet("E01");
-        return;
-    }
-
-    if (bytes.empty()) {
-        send_packet("E01");
-        return;
+        bytes.push_back(b);
     }
 
     std::lock_guard<std::mutex> lock(cpu_mutex_);
@@ -645,7 +667,7 @@ void GdbStub::handle_register_write_single(const std::string& cmd) {
         }
         uint16_t sp = static_cast<uint16_t>(bytes[0] | (bytes[1] << 8));
         cpu_.set_stack_pointer(sp);
-    } else if (reg_idx == 34) { // PC (4 bytes, byte address)
+    } else { // reg_idx == 34: PC (4 bytes, byte address)
         uint32_t pc = 0;
         if (bytes.size() >= 4) {
             pc = static_cast<uint32_t>(bytes[0]) |
@@ -660,9 +682,6 @@ void GdbStub::handle_register_write_single(const std::string& cmd) {
             return;
         }
         cpu_.set_program_counter(pc / 2);
-    } else {
-        send_packet("E01");
-        return;
     }
 
     send_packet("OK");
@@ -670,51 +689,57 @@ void GdbStub::handle_register_write_single(const std::string& cmd) {
 
 void GdbStub::handle_breakpoint_set(const std::string& cmd) {
     // Z<type>,addr,kind
-    if (cmd.size() < 2) { send_packet("E01"); return; }
+    if (cmd.size() < 4) { send_packet("E01"); return; }
     const char type = cmd[1];
     if (type != '0' && type != '1') {
         send_packet(""); // Unsupported watchpoint type
         return;
     }
-    size_t comma1 = cmd.find(',');
-    if (comma1 == std::string::npos) { send_packet("E01"); return; }
-    size_t comma2 = cmd.find(',', comma1 + 1);
-    if (comma2 == std::string::npos) { send_packet("E01"); return; }
-    uint32_t addr = 0;
-    try {
-        addr = static_cast<uint32_t>(std::stoul(cmd.substr(comma1 + 1, comma2 - comma1 - 1), nullptr, 16));
-    } catch (...) {
+    if (cmd[2] != ',') { send_packet("E01"); return; }
+    size_t comma2 = cmd.find(',', 3);
+    if (comma2 == std::string::npos || comma2 == 3 || comma2 + 1 >= cmd.size()) {
+        send_packet("E01");
+        return;
+    }
+    uint64_t addr64 = 0;
+    uint64_t kind64 = 0;
+    if (!parse_strict_hex_u64(cmd.substr(3, comma2 - 3), addr64) ||
+        addr64 > UINT32_MAX ||
+        !parse_strict_hex_u64(cmd.substr(comma2 + 1), kind64)) {
         send_packet("E01");
         return;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    breakpoints_.insert(addr);
+    breakpoints_.insert(static_cast<uint32_t>(addr64));
     send_packet("OK");
 }
 
 void GdbStub::handle_breakpoint_remove(const std::string& cmd) {
     // z<type>,addr,kind
-    if (cmd.size() < 2) { send_packet("E01"); return; }
+    if (cmd.size() < 4) { send_packet("E01"); return; }
     const char type = cmd[1];
     if (type != '0' && type != '1') {
         send_packet(""); // Unsupported watchpoint type
         return;
     }
-    size_t comma1 = cmd.find(',');
-    if (comma1 == std::string::npos) { send_packet("E01"); return; }
-    size_t comma2 = cmd.find(',', comma1 + 1);
-    if (comma2 == std::string::npos) { send_packet("E01"); return; }
-    uint32_t addr = 0;
-    try {
-        addr = static_cast<uint32_t>(std::stoul(cmd.substr(comma1 + 1, comma2 - comma1 - 1), nullptr, 16));
-    } catch (...) {
+    if (cmd[2] != ',') { send_packet("E01"); return; }
+    size_t comma2 = cmd.find(',', 3);
+    if (comma2 == std::string::npos || comma2 == 3 || comma2 + 1 >= cmd.size()) {
+        send_packet("E01");
+        return;
+    }
+    uint64_t addr64 = 0;
+    uint64_t kind64 = 0;
+    if (!parse_strict_hex_u64(cmd.substr(3, comma2 - 3), addr64) ||
+        addr64 > UINT32_MAX ||
+        !parse_strict_hex_u64(cmd.substr(comma2 + 1), kind64)) {
         send_packet("E01");
         return;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
-    breakpoints_.erase(addr);
+    breakpoints_.erase(static_cast<uint32_t>(addr64));
     send_packet("OK");
 }
 

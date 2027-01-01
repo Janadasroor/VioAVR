@@ -36,6 +36,8 @@ extern "C" {
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>
+#include <cmath>
+#include <mutex>
 #ifndef _WIN32
 #include <unistd.h>
 #include <fcntl.h>
@@ -124,10 +126,12 @@ struct MultiCosimInst {
 
 /* Process-global registry of active AVR chip handles (indexed by global chip ID).
  * Supports both multi-chip single d_cosim instances and multiple d_cosim instances. */
+static std::mutex g_registry_mutex;
 static VioSpiceHandle g_chip_handles[MAX_REGISTERED_CHIPS] = {NULL};
 
 static int register_chip_handle(VioSpiceHandle handle)
 {
+    std::lock_guard<std::mutex> lock(g_registry_mutex);
     for (int i = 0; i < MAX_REGISTERED_CHIPS; i++) {
         if (!g_chip_handles[i]) {
             g_chip_handles[i] = handle;
@@ -139,6 +143,7 @@ static int register_chip_handle(VioSpiceHandle handle)
 
 static void unregister_chip_handle(int slot, VioSpiceHandle handle)
 {
+    std::lock_guard<std::mutex> lock(g_registry_mutex);
     if (slot >= 0 && slot < MAX_REGISTERED_CHIPS && g_chip_handles[slot] == handle) {
         g_chip_handles[slot] = NULL;
     }
@@ -156,6 +161,7 @@ extern "C" VIOAVR_COSIM_EXPORT int vioavr_cosim_bridge_abi_version(void)
 
 extern "C" VIOAVR_COSIM_EXPORT int vioavr_cosim_get_chip_count(void)
 {
+    std::lock_guard<std::mutex> lock(g_registry_mutex);
     int count = 0;
     for (int i = 0; i < MAX_REGISTERED_CHIPS; i++) {
         if (g_chip_handles[i]) count = i + 1;
@@ -166,11 +172,13 @@ extern "C" VIOAVR_COSIM_EXPORT int vioavr_cosim_get_chip_count(void)
 extern "C" VIOAVR_COSIM_EXPORT void* vioavr_cosim_get_chip_handle(int chip_index)
 {
     if (chip_index < 0 || chip_index >= MAX_REGISTERED_CHIPS) return NULL;
+    std::lock_guard<std::mutex> lock(g_registry_mutex);
     return g_chip_handles[chip_index];
 }
 
 extern "C" VIOAVR_COSIM_EXPORT void* vioavr_cosim_get_active_handle(void)
 {
+    std::lock_guard<std::mutex> lock(g_registry_mutex);
     for (int i = 0; i < MAX_REGISTERED_CHIPS; i++) {
         if (g_chip_handles[i]) return g_chip_handles[i];
     }
@@ -179,8 +187,10 @@ extern "C" VIOAVR_COSIM_EXPORT void* vioavr_cosim_get_active_handle(void)
 
 static void shim_step(struct co_info* info)
 {
+    if (!info || !info->out_fn) return;
     struct MultiCosimInst* multi = (struct MultiCosimInst*)info->handle;
     if (!multi) return;
+    if (!std::isfinite(info->vtime) || info->vtime < 0.0) return;
 
     /* On the first step, override XSPICE's default {ZERO, STRONG}
      * with {ZERO, HI_IMPEDANCE} so that pull-up resistors and
@@ -211,8 +221,9 @@ static void shim_step(struct co_info* info)
         /* Compute elapsed time strictly from the last committed ISS vtime so
          * rejected/retried SPICE sub-steps never drift or double-count time. */
         double unsimulated = info->vtime - chip->last_vtime;
-        const double min_step = (multi->min_step > 0.0) ? multi->min_step : 1.0e-6;
-        if (unsimulated >= min_step) {
+        const double min_step = (multi->min_step > 0.0 && std::isfinite(multi->min_step))
+                                ? multi->min_step : 1.0e-6;
+        if (std::isfinite(unsimulated) && unsimulated >= min_step) {
             {
                 vioavr_step_duration(chip->avr, unsimulated);
                 chip->last_vtime = info->vtime;
@@ -295,6 +306,7 @@ static void shim_step(struct co_info* info)
 
 static void shim_input(struct co_info* info, unsigned int bit, Digital_t* value)
 {
+    if (!info || !value) return;
     struct MultiCosimInst* multi = (struct MultiCosimInst*)info->handle;
     if (!multi) return;
 
@@ -316,6 +328,7 @@ static void shim_input(struct co_info* info, unsigned int bit, Digital_t* value)
 
 static void shim_cleanup(struct co_info* info)
 {
+    if (!info) return;
     struct MultiCosimInst* multi = (struct MultiCosimInst*)info->handle;
     if (multi) {
 #ifndef _WIN32
@@ -449,11 +462,15 @@ static int parse_sim_args(struct co_info* info, struct SimConfig* cfg)
                     } else if (strncmp(a, "pty_", 4) == 0) {
                         cfg->pty_path = a + 4;
                     } else if (strncmp(a, "freq=", 5) == 0) {
-                        double f = atof(a + 5);
-                        if (f > 0.0) cfg->frequency = f;
+                        char* end = NULL;
+                        double f = strtod(a + 5, &end);
+                        if (end != a + 5 && *end == '\0' && std::isfinite(f) && f > 0.0)
+                            cfg->frequency = f;
                     } else if (strncmp(a, "step=", 5) == 0) {
-                        double st = atof(a + 5);
-                        if (st >= 1.0e-9 && st <= 1.0e-2) cfg->min_step = st;
+                        char* end = NULL;
+                        double st = strtod(a + 5, &end);
+                        if (end != a + 5 && *end == '\0' && std::isfinite(st) && st >= 1.0e-9 && st <= 1.0e-2)
+                            cfg->min_step = st;
                     } else if (strncmp(a, "pins=", 5) == 0) {
                         int pv = atoi(a + 5);
                         if (pv > 0) cfg->pins_override = normalize_pins_override(pv);
@@ -599,6 +616,7 @@ static int setup_chip(struct ChipState* chip, const char* mcu,
 
 VIOAVR_COSIM_EXPORT void Cosim_setup(struct co_info* info)
 {
+    if (!info) return;
     info->handle      = NULL;
     info->in_count    = 0;
     info->out_count   = 0;
@@ -672,13 +690,14 @@ VIOAVR_COSIM_EXPORT void Cosim_setup(struct co_info* info)
                 continue;
             }
             char vtime_str[64];
-            int vlen = (int)(colon - s);
-            if (vlen >= (int)sizeof(vtime_str)) vlen = sizeof(vtime_str) - 1;
+            size_t vlen = (size_t)(colon - s);
+            if (vlen >= sizeof(vtime_str)) vlen = sizeof(vtime_str) - 1;
             memcpy(vtime_str, s, vlen);
             vtime_str[vlen] = '\0';
-            double vt = atof(vtime_str);
-            if (vt < 0.0) {
-                fprintf(stderr, "[COSIM] Warning: inject_at vtime < 0: %s\n", vtime_str);
+            char* vend = NULL;
+            double vt = strtod(vtime_str, &vend);
+            if (vend == vtime_str || *vend != '\0' || !std::isfinite(vt) || vt < 0.0) {
+                fprintf(stderr, "[COSIM] Warning: invalid inject_at vtime: %s\n", vtime_str);
                 continue;
             }
             const char* hex_part = colon + 1;
