@@ -80,11 +80,12 @@ TEST_CASE("XMEGA DAC — Conversion triggers analog output") {
     dac.write(d.ch0data_address, 0x00U);
     dac.write(d.ch0data_address + 1, 0x08U);
 
-    CHECK(bank.voltage(0) == 0.0);
+    CHECK(bank.voltage(XmegaDac::kSignalBankCh0Base) == 0.0);
     dac.tick(1);
-    CHECK(bank.voltage(0) == 0.0);
+    CHECK(bank.voltage(XmegaDac::kSignalBankCh0Base) == 0.0);
     dac.tick(1);
-    CHECK(bank.voltage(0) == doctest::Approx(2.5));
+    CHECK(bank.voltage(XmegaDac::kSignalBankCh0Base) == doctest::Approx(2.5));
+    CHECK(bank.voltage(0) == 0.0); // ADC channel 0 untouched
 }
 
 TEST_CASE("XMEGA DAC — Conversion requires channel enable") {
@@ -97,13 +98,14 @@ TEST_CASE("XMEGA DAC — Conversion requires channel enable") {
     dac.write(d.ch0data_address, 0x00U);
     dac.write(d.ch0data_address + 1, 0x08U);
     dac.tick(2);
-    CHECK(bank.voltage(0) == 0.0);
+    CHECK(bank.voltage(XmegaDac::kSignalBankCh0Base) == 0.0);
 
     dac.write(d.ctrla_address, 0x05U); // ENABLE | CH0EN
     dac.write(d.ch0data_address, 0x00U);
     dac.write(d.ch0data_address + 1, 0x08U);
     dac.tick(2);
-    CHECK(bank.voltage(0) == doctest::Approx(2.5));
+    CHECK(bank.voltage(XmegaDac::kSignalBankCh0Base) == doctest::Approx(2.5));
+    CHECK(bank.voltage(0) == 0.0);
 }
 
 TEST_CASE("XMEGA DAC — Voltage calculation different VREF") {
@@ -118,14 +120,15 @@ TEST_CASE("XMEGA DAC — Voltage calculation different VREF") {
     dac.write(d.ch0data_address, 0xFFU);
     dac.write(d.ch0data_address + 1, 0x0FU);
     dac.tick(2);
-    CHECK(bank.voltage(0) == doctest::Approx(3.3).epsilon(0.001));
+    CHECK(bank.voltage(XmegaDac::kSignalBankCh0Base) == doctest::Approx(3.3).epsilon(0.001));
 
     dac.set_vref(5.0);
     dac.write(d.ctrla_address, 0x05U); // ENABLE | CH0EN
     dac.write(d.ch0data_address, 0xFFU);
     dac.write(d.ch0data_address + 1, 0x0FU);
     dac.tick(2);
-    CHECK(bank.voltage(0) == doctest::Approx(5.0).epsilon(0.001));
+    CHECK(bank.voltage(XmegaDac::kSignalBankCh0Base) == doctest::Approx(5.0).epsilon(0.001));
+    CHECK(bank.voltage(0) == 0.0);
 }
 
 TEST_CASE("XMEGA DAC — STATUS interrupt flags") {
@@ -164,5 +167,6 @@ TEST_CASE("XMEGA DAC — LEFTADJ=1 mode") {
     dac.write(d.ch0data_address, 0x00U);
     dac.write(d.ch0data_address + 1, 0x80U);
     dac.tick(2);
-    CHECK(bank.voltage(0) == doctest::Approx(2.5));
+    CHECK(bank.voltage(XmegaDac::kSignalBankCh0Base) == doctest::Approx(2.5));
+    CHECK(bank.voltage(0) == 0.0);
 }

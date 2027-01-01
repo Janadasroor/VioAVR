@@ -119,13 +119,32 @@ void Hc05::rx_byte(u8 byte) {
     }
 
     if (state_ == State::CONNECTED) {
+        if (escape_armed_) {
+            // Trailing guard broken by another byte: flush buffered "+++" and forward byte
+            escape_armed_ = false;
+            escape_trailing_ms_ = 0;
+            for (u8 i = 0; i < 3; i++)
+                forward_to_paired('+');
+            at_escape_count_ = 0;
+            escape_leading_guard_ok_ = false;
+            silence_ms_ = 0;
+            forward_to_paired(byte);
+            return;
+        }
         if (byte == '+') {
-            at_escape_count_++;
-            if (at_escape_count_ >= 3) {
-                at_escape_count_ = 0;
-                state_ = State::AT_MODE;
-                at_buffer_pos_ = 0;
-                send_response("OK");
+            if (at_escape_count_ == 0) {
+                escape_leading_guard_ok_ = (silence_ms_ >= ESCAPE_GUARD_MS);
+            }
+            silence_ms_ = 0;
+            if (escape_leading_guard_ok_) {
+                at_escape_count_++;
+                if (at_escape_count_ >= 3) {
+                    at_escape_count_ = 0;
+                    escape_armed_ = true;
+                    escape_trailing_ms_ = 0;
+                }
+            } else {
+                forward_to_paired('+');
             }
             return;
         }
@@ -134,6 +153,8 @@ void Hc05::rx_byte(u8 byte) {
                 forward_to_paired('+');
             at_escape_count_ = 0;
         }
+        escape_leading_guard_ok_ = false;
+        silence_ms_ = 0;
         forward_to_paired(byte);
         return;
     }
@@ -154,6 +175,28 @@ void Hc05::rx_byte(u8 byte) {
         return;
     }
     at_buffer_[at_buffer_pos_++] = static_cast<char>(byte);
+}
+
+void Hc05::tick_ms(u32 ms) {
+    if (ESCAPE_GUARD_MS > silence_ms_) {
+        const u32 rem = ESCAPE_GUARD_MS - silence_ms_;
+        silence_ms_ = (ms >= rem) ? ESCAPE_GUARD_MS : (silence_ms_ + ms);
+    }
+    if (state_ == State::CONNECTED && escape_armed_) {
+        if (ESCAPE_GUARD_MS > escape_trailing_ms_) {
+            const u32 rem = ESCAPE_GUARD_MS - escape_trailing_ms_;
+            escape_trailing_ms_ = (ms >= rem) ? ESCAPE_GUARD_MS : (escape_trailing_ms_ + ms);
+        }
+        if (escape_trailing_ms_ >= ESCAPE_GUARD_MS) {
+            escape_armed_ = false;
+            escape_trailing_ms_ = 0;
+            escape_leading_guard_ok_ = false;
+            at_escape_count_ = 0;
+            state_ = State::AT_MODE;
+            at_buffer_pos_ = 0;
+            send_response("OK");
+        }
+    }
 }
 
 void Hc05::process_at_command() {
@@ -181,6 +224,10 @@ void Hc05::process_at_command() {
             at_buffer_pos_ = 0;
             at_was_terminated_ = false;
             at_escape_count_ = 0;
+            silence_ms_ = ESCAPE_GUARD_MS;
+            escape_leading_guard_ok_ = false;
+            escape_armed_ = false;
+            escape_trailing_ms_ = 0;
             tx_fifo_head_ = 0;
             tx_fifo_tail_ = 0;
             tx_fifo_count_ = 0;
@@ -300,7 +347,12 @@ void Hc05::process_at_command() {
         }
 
         if (std::strcmp(cmd, "STATE?") == 0) {
-            const char* s = (state_ == State::CONNECTED) ? "CONNECTED" : "INITIALIZED";
+            const char* s = "AT_MODE";
+            switch (state_) {
+                case State::AT_MODE:   s = "AT_MODE"; break;
+                case State::INIT:      s = "INITIALIZED"; break;
+                case State::CONNECTED: s = "CONNECTED"; break;
+            }
             char resp[32];
             std::snprintf(resp, sizeof(resp), "+STATE:%s", s);
             send_response(resp);

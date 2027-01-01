@@ -1189,14 +1189,20 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
                     flash_[page_start + i] = 0xFFFFU;
                 }
             }
-            flash_rww_busy_ = true;
+            if (device_.flash_rww_end_word != 0U &&
+                (spm_address_ >> 1U) < device_.flash_rww_end_word) {
+                flash_rww_busy_ = true;
+            }
         } else if ((spm_command_ & 0x04U) != 0U) { // PGWRT
             if (device_.flash_page_size > 0U && page_start < flash_.size()) {
                 for (u32 i = 0; i < page_words && (page_start + i) < flash_.size(); ++i) {
                     flash_[page_start + i] = flash_page_buffer_[i];
                 }
             }
-            flash_rww_busy_ = true;
+            if (device_.flash_rww_end_word != 0U &&
+                (spm_address_ >> 1U) < device_.flash_rww_end_word) {
+                flash_rww_busy_ = true;
+            }
         }
     }
 

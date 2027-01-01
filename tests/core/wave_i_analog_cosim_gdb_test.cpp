@@ -159,7 +159,7 @@ TEST_CASE("Wave I: XmegaAc WINTMODE=ABOVE triggers when wstate >= 2") {
     ac.set_analog_signal_bank(&bank);
     ac.reset();
 
-    // Enable AC, AC0, AC1; WINCTRL: WEN=1 (0x10), WINTMODE=ABOVE (0x04), WINTLVL=1 (0x01)
+    // Enable AC, AC0, AC1; WINCTRL: WEN=1 (0x10), WINTMODE=ABOVE (0x00), WINTLVL=1 (0x01)
     ac.write(d.ctrla_address, 0x01);
     ac.write(d.ac0ctrl_address, 0x01);
     ac.write(d.ac1ctrl_address, 0x01);
@@ -169,7 +169,7 @@ TEST_CASE("Wave I: XmegaAc WINTMODE=ABOVE triggers when wstate >= 2") {
     bank.set_voltage(8, 2.0);
     bank.set_voltage(0, 1.0); // AC0=0
     bank.set_voltage(1, 1.0); // AC1=0 -> wstate=0 (BELOW)
-    ac.write(d.winctrl_address, 0x15);
+    ac.write(d.winctrl_address, 0x11);
     ac.tick(1);
     CHECK((ac.read(d.status_address) & 0x04U) == 0U);
 

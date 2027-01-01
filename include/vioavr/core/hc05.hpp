@@ -11,6 +11,7 @@ public:
     static constexpr u8 FIFO_SIZE = 128;
     static constexpr u8 AT_BUF_SIZE = 64;
     static constexpr u8 HC05_NAME_MAX = 31;
+    static constexpr u32 ESCAPE_GUARD_MS = 1000U;
 
     enum class State : u8 {
         AT_MODE,
@@ -26,6 +27,7 @@ public:
 
     // === UART byte interface ===
     void rx_byte(u8 byte);
+    void tick_ms(u32 ms);
     bool has_tx_byte() const;
     u8 read_tx_byte();
     u16 tx_byte_count() const { return tx_fifo_count_; }
@@ -83,6 +85,10 @@ private:
     u8 at_buffer_pos_;
     bool at_was_terminated_;
     u8 at_escape_count_;
+    u32 silence_ms_{ESCAPE_GUARD_MS};
+    bool escape_leading_guard_ok_{false};
+    bool escape_armed_{false};
+    u32 escape_trailing_ms_{0};
 
     // TX and external RX FIFO
     u8 tx_fifo_[FIFO_SIZE];

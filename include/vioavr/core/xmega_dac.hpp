@@ -12,11 +12,17 @@ class EventSystem;
 
 class XmegaDac final : public IoPeripheral {
 public:
-    explicit XmegaDac(std::string_view name, const XmegaDacDescriptor& desc) noexcept;
+    static constexpr u8 kSignalBankCh0Base = 64U;
+
+    explicit XmegaDac(std::string_view name, const XmegaDacDescriptor& desc,
+                      u8 instance_index = 0) noexcept;
 
     void set_memory_bus(MemoryBus* bus) noexcept override { bus_ = bus; }
 
     void set_analog_signal_bank(AnalogSignalBank* bank) noexcept { signal_bank_ = bank; }
+    [[nodiscard]] u8 signal_bank_channel(u8 channel) const noexcept {
+        return static_cast<u8>(kSignalBankCh0Base + instance_index_ * 2U + channel);
+    }
     void set_event_system(EventSystem* evsys) noexcept override { evsys_ = evsys; }
     void set_vref(double v) noexcept { vref_ = v; }
 
@@ -50,6 +56,7 @@ private:
 
     std::string name_;
     XmegaDacDescriptor desc_;
+    u8 instance_index_{0};
     std::array<AddressRange, 4> ranges_{};
     u8 num_ranges_{0};
     MemoryBus* bus_ {};

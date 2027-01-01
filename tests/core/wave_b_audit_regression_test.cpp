@@ -335,8 +335,10 @@ TEST_CASE("Wave B DAC-01..04 & DAC8X-01/02 & XDAC-01/02") {
     xdac.write(xd.ch1data_address, 0x00U);
     xdac.write(xd.ch1data_address + 1, 0x04U);
     xdac.tick(2);
-    CHECK(xbank.voltage(0) == doctest::Approx(2.5));
-    CHECK(xbank.voltage(1) == doctest::Approx(1.25));
+    CHECK(xbank.voltage(64) == doctest::Approx(2.5));
+    CHECK(xbank.voltage(65) == doctest::Approx(1.25));
+    CHECK(xbank.voltage(0) == 0.0);
+    CHECK(xbank.voltage(1) == 0.0);
 }
 
 TEST_CASE("Wave B ZCD-01 / OPAMP-01/02 / AMP-01 / AWEX-01/02 / PTC-01/02") {

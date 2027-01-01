@@ -85,6 +85,12 @@ TEST_CASE("HC-05 AT: state") {
     feed_at(hc, "AT+STATE?\r\n");
     char resp[64] = {};
     CHECK(read_response(hc, resp));
+    CHECK(std::strstr(resp, "+STATE:AT_MODE") != nullptr);
+    feed_at(hc, "AT+INIT\r\n");
+    CHECK(read_response(hc, resp));
+    CHECK(hc.state() == Hc05::State::INIT);
+    feed_at(hc, "AT+STATE?\r\n");
+    CHECK(read_response(hc, resp));
     CHECK(std::strstr(resp, "+STATE:INITIALIZED") != nullptr);
 }
 
@@ -142,9 +148,27 @@ TEST_CASE("HC-05 connection lifecycle") {
         data[pos++] = static_cast<char>(slave.read_injected_byte());
     data[pos] = '\0';
     CHECK(std::strcmp(data, "Hello") == 0);
+    // "+++" immediately after payload (no leading guard) stays CONNECTED and forwards as data
+    slave.rx_byte('X');
+    CHECK(master.has_injected_data());
+    CHECK(master.read_injected_byte() == 'X');
     slave.rx_byte('+');
     slave.rx_byte('+');
     slave.rx_byte('+');
+    slave.tick_ms(Hc05::ESCAPE_GUARD_MS);
+    CHECK(slave.state() == Hc05::State::CONNECTED);
+    CHECK(master.has_injected_data());
+    CHECK(master.read_injected_byte() == '+');
+    CHECK(master.read_injected_byte() == '+');
+    CHECK(master.read_injected_byte() == '+');
+
+    // Valid escape: leading guard silence, "+++", then trailing guard silence
+    slave.tick_ms(Hc05::ESCAPE_GUARD_MS);
+    slave.rx_byte('+');
+    slave.rx_byte('+');
+    slave.rx_byte('+');
+    CHECK(slave.state() == Hc05::State::CONNECTED); // Waiting for trailing guard
+    slave.tick_ms(Hc05::ESCAPE_GUARD_MS);
     CHECK(slave.state() == Hc05::State::AT_MODE);
     char slave_resp[64] = {};
     CHECK(read_response(slave, slave_resp));
@@ -163,10 +187,12 @@ TEST_CASE("HC-05 at disconnect") {
     { char r[64] = {}; read_response(master, r, 64); }
     CHECK(master.state() == Hc05::State::CONNECTED);
     CHECK(slave.state() == Hc05::State::CONNECTED);
-    // Must escape to AT mode first, then disconnect
+    // Must escape to AT mode first (with guard time), then disconnect
+    master.tick_ms(Hc05::ESCAPE_GUARD_MS);
     master.rx_byte('+');
     master.rx_byte('+');
     master.rx_byte('+');
+    master.tick_ms(Hc05::ESCAPE_GUARD_MS);
     { char r[64] = {}; read_response(master, r, 64); } // OK
     CHECK(master.state() == Hc05::State::AT_MODE);
     feed_at(master, "AT+DISC\r\n");

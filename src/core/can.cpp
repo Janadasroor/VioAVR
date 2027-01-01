@@ -119,8 +119,8 @@ void CanBus::tick(u64 elapsed_cycles) noexcept {
 
     // Basic timer logic
     if (cangcon_ & 0x02U) { // ENA
-        const u32 brp = (canbt1_ & 0x3FU);
-        const u32 cycles_per_tim = brp + 1U;
+        // AT90CAN128 datasheet Section 19.10.2: t_CANTIM = 8 * (CANTCON + 1) * T_clkio
+        const u32 cycles_per_tim = 8U * (static_cast<u32>(cantcon_) + 1U);
 
         timer_prescaler_cycles_ += static_cast<u32>(elapsed_cycles);
         while (timer_prescaler_cycles_ >= cycles_per_tim) {

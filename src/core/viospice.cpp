@@ -798,7 +798,7 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
 
     // XMEGA DAC
     for (u8 i = 0; i < device.xmega_dac_count; ++i) {
-        auto dac = std::make_unique<XmegaDac>("XDAC" + std::to_string(i), device.xmega_dacs[i]);
+        auto dac = std::make_unique<XmegaDac>("XDAC" + std::to_string(i), device.xmega_dacs[i], i);
         dac->set_memory_bus(&bus_);
         dac->set_analog_signal_bank(&analog_signal_bank_);
         dac->set_vref(bus_.device().operating_voltage_v);

@@ -948,7 +948,7 @@ void Machine::initialize_peripherals()
 
     // XMEGA DAC
     for (u8 i = 0; i < device_.xmega_dac_count; ++i) {
-        auto dac = std::make_unique<XmegaDac>("XDAC" + std::to_string(i), device_.xmega_dacs[i]);
+        auto dac = std::make_unique<XmegaDac>("XDAC" + std::to_string(i), device_.xmega_dacs[i], i);
         dac->set_memory_bus(bus_.get());
         dac->set_analog_signal_bank(&analog_signal_bank_);
         dac->set_vref(device_.operating_voltage_v);

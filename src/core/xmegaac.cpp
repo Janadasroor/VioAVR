@@ -112,14 +112,14 @@ void XmegaAc::update_window() noexcept {
     if (wstate == prev_wstate_) return;
     prev_wstate_ = wstate;
 
+    // XMEGA AU Manual Section 27.9.4: WINTMODE[1:0] = 0:ABOVE, 1:INSIDE, 2:BELOW, 3:OUTSIDE
     u8 wintmode = (winctrl_ >> 2) & 0x03U;
-    if (wintmode == 0) return;
-
     bool trigger = false;
     switch (wintmode) {
-        case 1: trigger = (wstate >= 2U); break; // ABOVE (wstate == 2 or 3)
+        case 0: trigger = (wstate >= 2U); break; // ABOVE (wstate == 2 or 3)
+        case 1: trigger = (wstate == 1U); break; // INSIDE
         case 2: trigger = (wstate == 0U); break; // BELOW
-        case 3: trigger = true; break;           // OUTSIDE/INSIDE change
+        case 3: trigger = (wstate != 1U); break; // OUTSIDE (wstate == 0, 2, or 3)
     }
 
     if (trigger) {

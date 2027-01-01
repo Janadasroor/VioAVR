@@ -353,11 +353,11 @@ void Psc::tick(u64 elapsed_cycles) noexcept {
             
             if (counter_ >= top) {
                 if (is_four_ramp) {
+                    counter_ = 0;
                     ramp_number_ = (ramp_number_ + 1) % 4;
                     // Update PRN bits in PIFR (bits 1-2)
                     pifr_ = (pifr_ & ~0x06) | (ramp_number_ << 1);
                     if (ramp_number_ == 0) {
-                        counter_ = 0;
                         handle_end_of_cycle();
                     }
                 } else if (is_two_ramp || is_centered) {

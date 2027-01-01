@@ -154,19 +154,25 @@ TEST_CASE("AVR8X TWI - Master Interrupts") {
     bus.write_data(twi0_mstatus, 0x01); // Force IDLE
     bus.write_data(twi0_mbaud, 10);
     
+    // MBAUD = 10 -> bit_duration = 10 + 2*10 = 30 cycles; 9 bits = 270 cycles.
     bus.write_data(twi0_maddr, 0x84); // Write address 0x42
-    bus.tick_peripherals(400);
+    bus.tick_peripherals(269);
+    CHECK((bus.read_data(twi0_mstatus) & 0x40) == 0); // WIF not set yet
+    bus.tick_peripherals(1);
     
     CHECK((bus.read_data(twi0_mstatus) & 0x40) != 0); // WIF set
     CHECK(bus.pending_interrupt_request(irq_request) == true);
     CHECK(irq_request.vector_index == 15); // TWIM vector
     
-    // 2. Test Read Interrupt
+    // 2. Test Read Interrupt with MBAUD = 20 -> bit_duration = 50; 9 bits = 450 cycles
+    bus.write_data(twi0_mbaud, 20);
     bus.write_data(twi0_mctrla, 0x81); // ENABLE=1, RIEN=1
     bus.write_data(twi0_mstatus, 0x01); // Reset to IDLE
     bus.write_data(twi0_maddr, 0x85); // Read address 0x42
     
-    bus.tick_peripherals(400);
+    bus.tick_peripherals(449);
+    CHECK((bus.read_data(twi0_mstatus) & 0x80) == 0); // RIF not set yet
+    bus.tick_peripherals(1);
     CHECK((bus.read_data(twi0_mstatus) & 0x80) != 0); // RIF set
     CHECK(bus.pending_interrupt_request(irq_request) == true);
     CHECK(irq_request.vector_index == 15);
@@ -187,11 +193,11 @@ TEST_CASE("AVR8X TWI - Master Smart Mode and Stop") {
     // 1. Enable Smart Mode
     bus.write_data(twi0_mctrla, 0x09); // ENABLE=1, SMEN=1
     bus.write_data(twi0_mstatus, 0x01); // IDLE
-    bus.write_data(0x08A6, 10); // MBAUD
+    bus.write_data(0x08A6, 10); // MBAUD = 10 -> 270 cycles per 9-bit transfer
     
     // 2. Start Read
     bus.write_data(twi0_maddr, 0x85); // Read address 0x42
-    bus.tick_peripherals(400);
+    bus.tick_peripherals(270);
     
     CHECK((bus.read_data(twi0_mstatus) & 0x80) != 0); // RIF set
     
@@ -202,7 +208,7 @@ TEST_CASE("AVR8X TWI - Master Smart Mode and Stop") {
     CHECK((bus.read_data(twi0_mstatus) & 0x80) == 0); 
     
     // Tick for second byte
-    bus.tick_peripherals(400);
+    bus.tick_peripherals(270);
     CHECK((bus.read_data(twi0_mstatus) & 0x80) != 0); // RIF set again
     
     // 4. Send STOP command via MCTRLB
@@ -224,11 +230,11 @@ TEST_CASE("AVR8X TWI - Master Repeated Start") {
 
     bus.write_data(twi0_mctrla, 0x01); // ENABLE=1
     bus.write_data(twi0_mstatus, 0x01); // IDLE
-    bus.write_data(0x08A6, 10); // MBAUD
+    bus.write_data(0x08A6, 10); // MBAUD = 10 -> 270 cycles per 9-bit transfer
     
     // 1. Write byte to slave address 0x42
     bus.write_data(twi0_maddr, 0x84); // 0x42 << 1 | 0
-    bus.tick_peripherals(400);
+    bus.tick_peripherals(270);
     CHECK((bus.read_data(twi0_mstatus) & 0x40) != 0); // WIF set (Write Addr Finished)
     CHECK((bus.read_data(twi0_mstatus) & 0x20) != 0); // CLKHOLD set
     
@@ -240,7 +246,7 @@ TEST_CASE("AVR8X TWI - Master Repeated Start") {
     CHECK(machine.pin_mux().get_state_by_address(0x400, 2).drive_level == false); // SDA Low
     CHECK(machine.pin_mux().get_state_by_address(0x400, 3).drive_level == true);  // SCL High
     
-    bus.tick_peripherals(400);
+    bus.tick_peripherals(270);
     CHECK((bus.read_data(twi0_mstatus) & 0x80) != 0); // RIF set (Read Addr Finished)
 }
 
