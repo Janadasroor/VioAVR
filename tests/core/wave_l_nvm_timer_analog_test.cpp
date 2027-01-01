@@ -94,9 +94,13 @@ TEST_CASE("Wave L: ClkCtrl Dx/Ex sets xosc32k and extclk ready bits") {
     ClkCtrl clk{desc};
     clk.reset();
     clk.write(desc.ctrla_address, static_cast<u8>(ClkCtrl::ClockSource::xosc32k));
-    CHECK((clk.read(desc.mclkstatus_address) & 0x40U) != 0U);
+    const u8 xosc32k_status = clk.read(desc.mclkstatus_address);
+    CHECK((xosc32k_status & ClkCtrl::XOSC32KS_MASK) != 0U);
+    CHECK((xosc32k_status & ClkCtrl::PLLS_MASK) == 0U);
     clk.write(desc.ctrla_address, static_cast<u8>(ClkCtrl::ClockSource::extclk));
-    CHECK((clk.read(desc.mclkstatus_address) & 0x80U) != 0U);
+    const u8 extclk_status = clk.read(desc.mclkstatus_address);
+    CHECK((extclk_status & ClkCtrl::EXTS_MASK) != 0U);
+    CHECK((extclk_status & ClkCtrl::XOSCHFS_MASK) == 0U);
 }
 
 TEST_CASE("Wave L: EventSystem sync user callbacks register and unregister") {

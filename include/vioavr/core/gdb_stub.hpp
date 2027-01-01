@@ -87,6 +87,7 @@ public:
 
     [[nodiscard]] bool is_connected() const { return client_fd_.load() != kInvalidSocket; }
     [[nodiscard]] uint16_t port() const { return port_.load(); }
+    void run_locked(u64 cycles);
 
     // ITraceHook implementation
     void on_instruction(u32 address, u16 opcode, std::string_view mnemonic) override;

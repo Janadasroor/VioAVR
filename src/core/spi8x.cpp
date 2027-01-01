@@ -143,13 +143,16 @@ void Spi8x::service_slave_and_ss() noexcept {
         }
         ++slave_bits_;
         if (slave_bits_ >= 8U) {
-            data_ = slave_rx_;
+            const u8 received = slave_rx_;
             slave_bits_ = 0U;
             slave_rx_ = 0U;
             if (is_buffer_mode()) {
-                if (intflags_ & INTFLAGS_RXCIF) {
+                if (rx_fifo_count_ >= 2U) {
                     intflags_ |= INTFLAGS_BUFOVF;
+                } else {
+                    rx_fifo_[rx_fifo_count_++] = received;
                 }
+                data_ = rx_fifo_[0];
                 intflags_ |= INTFLAGS_RXCIF | INTFLAGS_TXCIF;
                 if (tx_buffer_full_) {
                     shift_register_ = tx_buffer_;
@@ -157,6 +160,7 @@ void Spi8x::service_slave_and_ss() noexcept {
                     intflags_ |= INTFLAGS_DREIF;
                 }
             } else {
+                data_ = received;
                 intflags_ |= INTFLAGS_IF;
             }
             update_interrupt_state();

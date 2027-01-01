@@ -18,6 +18,8 @@ struct SigRowDescriptor {
     u8 osc16err5v {0U};
     u8 osc20err3v {0U};
     u8 osc20err5v {0U};
+    u16 tempsense0_offset {0x20U};
+    u16 tempsense1_offset {0x21U};
 };
 
 /// Signature Row (SIGROW) — read-only factory device ID and calibration bytes.

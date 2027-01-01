@@ -150,6 +150,7 @@ void Tce::tick(u64 elapsed_cycles) noexcept {
 void Tce::perform_tick() noexcept {
     u8 wg_mode = get_wg_mode();
     bool update_cond = false;
+    bool ovf_triggered = false;
 
     bool matches_handled = false;
     if (wg_mode == 5 || wg_mode == 6 || wg_mode == 7) {
@@ -161,6 +162,7 @@ void Tce::perform_tick() noexcept {
                 update_cond = true;
                 if (wg_mode == 5 || wg_mode == 6) {
                     intflags_ |= 0x01; // DSTOP and DSBOTH set OVF at TOP
+                    ovf_triggered = true;
                 }
             }
         } else {
@@ -170,6 +172,7 @@ void Tce::perform_tick() noexcept {
                 update_cond = true;
                 if (wg_mode == 6 || wg_mode == 7) {
                     intflags_ |= 0x01; // DSBOTH and DSBOTTOM set OVF at BOTTOM
+                    ovf_triggered = true;
                 }
             }
         }
@@ -181,6 +184,7 @@ void Tce::perform_tick() noexcept {
             tcnt_ = 0;
             update_cond = true;
             intflags_ |= 0x01;
+            ovf_triggered = true;
         }
     } else {
         ++tcnt_;
@@ -190,6 +194,7 @@ void Tce::perform_tick() noexcept {
             tcnt_ = 0;
             update_cond = true;
             intflags_ |= 0x01;
+            ovf_triggered = true;
         }
     }
 
@@ -199,7 +204,7 @@ void Tce::perform_tick() noexcept {
 
     if (update_cond) {
         const bool at_bottom = counting_up_;
-        if ((intflags_ & 0x01) && evsys_ && desc_.ovf_generator_id != 0) {
+        if (ovf_triggered && evsys_ && desc_.ovf_generator_id != 0) {
             evsys_->trigger_event(desc_.ovf_generator_id);
         }
         if (at_bottom && !(ctrle_ & 0x02)) {

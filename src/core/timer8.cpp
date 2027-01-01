@@ -494,9 +494,8 @@ void Timer8::handle_compare_match_a(const bool counting_up_override) noexcept
     if (mode_ == Mode::pc_pwm_ff || mode_ == Mode::pc_pwm_ocra) {
         const u8 top = get_top();
         if (ocra_ == 0U) {
-            if (action == PinAction::clear) action = PinAction::clear;
-            else if (action == PinAction::set) action = PinAction::set;
-        } else if (ocra_ >= top) {
+            // Keep non-inverting clear / inverting set at bottom
+        } else if (mode_ == Mode::pc_pwm_ff && ocra_ >= top) {
             if (action == PinAction::clear) action = PinAction::set;
             else if (action == PinAction::set) action = PinAction::clear;
         } else if (action == PinAction::clear) { // Non-inverting
@@ -527,8 +526,7 @@ void Timer8::handle_compare_match_b(const bool counting_up_override) noexcept
     if (mode_ == Mode::pc_pwm_ff || mode_ == Mode::pc_pwm_ocra) {
         const u8 top = get_top();
         if (ocrb_ == 0U) {
-            if (action == PinAction::clear) action = PinAction::clear;
-            else if (action == PinAction::set) action = PinAction::set;
+            // Keep non-inverting clear / inverting set at bottom
         } else if (ocrb_ >= top) {
             if (action == PinAction::clear) action = PinAction::set;
             else if (action == PinAction::set) action = PinAction::clear;

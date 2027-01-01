@@ -142,28 +142,30 @@ inline constexpr DeviceDescriptor avr16eb28 {
     .wex_count = 1U,
     .wexs = {{
         {
-            .ctrl_address      = 0xA80U,
-            .dtboth_address    = 0xA81U,
-            .dtls_address      = 0xA82U,
-            .dths_address      = 0xA83U,
-            .dtbothbuf_address = 0xA84U,
-            .dtlsbuf_address   = 0xA85U,
-            .dthsbuf_address   = 0xA86U,
-            .outovdis_address  = 0xA87U,
-            .pgm_address       = 0xA88U,
-            .pgv_address       = 0xA89U,
-            .pgvbuf_address    = 0xA8AU,
-            .status_address    = 0xA8BU,
-            .faultctrl_address = 0xA8CU,
+            .ctrl_address      = 0x0C80U, // CTRLA
+            .dtboth_address    = 0x0C92U, // DTBOTH
+            .dtls_address      = 0x0C90U, // DTLS
+            .dths_address      = 0x0C91U, // DTHS
+            .dtbothbuf_address = 0x0C9AU, // DTBOTHBUF
+            .dtlsbuf_address   = 0x0C98U, // DTLSBUF
+            .dthsbuf_address   = 0x0C99U, // DTHSBUF
+            .outovdis_address  = 0x0C97U, // OUTOVEN
+            .pgm_address       = 0x0C94U, // PGMOVR
+            .pgv_address       = 0x0C95U, // PGMOUT
+            .pgvbuf_address    = 0x0C9DU, // PGMOUTBUF
+            .status_address    = 0x0C8FU, // STATUS
+            .faultctrl_address = 0x0C8AU, // FAULTCTRL
         },
     }},
 
     .sigrow = {
         .base_address = 0x1080U,
-        .size = 0x28U,
+        .size = 0x40U,
         .device_id = { 0x1EU, 0x94U, 0x3FU },
         .tempsense0 = 0x2AU,
         .tempsense1 = 0xB3U,
+        .tempsense0_offset = 0x04U,
+        .tempsense1_offset = 0x06U,
     },
     .userrow = {
         .base_address = 0x1200U,
@@ -252,11 +254,9 @@ inline constexpr DeviceDescriptor avr16eb28 {
         .spi = {},
         .twi = {},
         .cclroutea_address = 0x5E1U,
-        .acroutea_address = 0x5E3U,
         .tceroutea_address = 0x5E7U,
-        .spiroutea_address = 0x5E4U,
-        .twiroutea_address = 0x5E5U,
-        .usartrouteb_address = 0x5E9U,
+        .spiroutea_address = 0x5E5U,
+        .twiroutea_address = 0x5E6U,
     },
 
     .vref = {

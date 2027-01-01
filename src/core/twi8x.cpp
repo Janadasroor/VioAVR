@@ -103,6 +103,7 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
         } else {
             // Slave idle or awaiting master ACK/NACK — release SDA so master can drive the bus
             port_mux_->drive_twi_sda(desc_.index, PinLevel::high, false);
+            last_intended_sda_ = PinLevel::high;
         }
 
         // Slave Monitor

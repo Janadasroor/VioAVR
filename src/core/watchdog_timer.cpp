@@ -43,6 +43,12 @@ WatchdogTimer::WatchdogTimer(std::string_view name, const WdtDescriptor& desc, A
 {
 }
 
+WatchdogTimer::~WatchdogTimer()
+{
+    cpu_.bus().scheduler().cancel(watchdog_callback, this);
+    cpu_.bus().scheduler().cancel(wdce_expiry_callback, this);
+}
+
 std::string_view WatchdogTimer::name() const noexcept
 {
     return name_;
@@ -73,6 +79,7 @@ void WatchdogTimer::tick(const u64 elapsed_cycles) noexcept
             timed_sequence_active_ = false;
             timed_sequence_cycles_left_ = 0;
             wdtcsr_ &= static_cast<u8>(~kWdce);
+            cpu_.bus().scheduler().cancel(wdce_expiry_callback, this);
         } else {
             timed_sequence_cycles_left_ -= static_cast<u8>(elapsed_cycles);
         }

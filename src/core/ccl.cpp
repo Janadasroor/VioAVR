@@ -133,6 +133,18 @@ void Ccl::set_memory_bus(MemoryBus* bus) noexcept {
 }
 
 void Ccl::set_event_system(EventSystem* evsys) noexcept {
+    if (evsys_) {
+        for (auto& lut : luts_) {
+            if (lut.user_a_index != 0xFF) {
+                evsys_->unregister_user_callback(lut.user_a_index);
+                lut.user_a_index = 0xFF;
+            }
+            if (lut.user_b_index != 0xFF) {
+                evsys_->unregister_user_callback(lut.user_b_index);
+                lut.user_b_index = 0xFF;
+            }
+        }
+    }
     evsys_ = evsys;
     if (!evsys_) return;
     
@@ -142,11 +154,13 @@ void Ccl::set_event_system(EventSystem* evsys) noexcept {
         u16 user_b_addr = desc_.luts[i].user_event_b_address;
         
         const u16 users_base = evsys_->users_base();
-        if (user_a_addr != 0 && user_a_addr >= users_base) {
+        if (user_a_addr != 0 && user_a_addr >= users_base &&
+            static_cast<unsigned>(user_a_addr - users_base) < 0xFFU) {
             luts_[i].user_a_index = static_cast<u8>(user_a_addr - users_base);
             evsys_->register_user_callback(luts_[i].user_a_index, [this](bool) { update_logic(); });
         }
-        if (user_b_addr != 0 && user_b_addr >= users_base) {
+        if (user_b_addr != 0 && user_b_addr >= users_base &&
+            static_cast<unsigned>(user_b_addr - users_base) < 0xFFU) {
             luts_[i].user_b_index = static_cast<u8>(user_b_addr - users_base);
             evsys_->register_user_callback(luts_[i].user_b_index, [this](bool) { update_logic(); });
         }

@@ -18,12 +18,13 @@ u8 SigRow::read(u16 address) noexcept {
     const u16 offset = static_cast<u16>(address - desc_.base_address);
     if (offset >= desc_.size) return 0U;
 
+    if (offset == desc_.tempsense0_offset) return desc_.tempsense0;
+    if (offset == desc_.tempsense1_offset) return desc_.tempsense1;
+
     switch (offset) {
         case OFFSET_DEVICEID0:  return desc_.device_id[0];
         case OFFSET_DEVICEID1:  return desc_.device_id[1];
         case OFFSET_DEVICEID2:  return desc_.device_id[2];
-        case OFFSET_TEMPSENSE0: return desc_.tempsense0;
-        case OFFSET_TEMPSENSE1: return desc_.tempsense1;
         case OFFSET_OSC16ERR3V: return desc_.osc16err3v;
         case OFFSET_OSC16ERR5V: return desc_.osc16err5v;
         case OFFSET_OSC20ERR3V: return desc_.osc20err3v;

@@ -877,7 +877,7 @@ int cmd_gdb(const Args& args) {
     machine->enable_gdb(port);
     while (machine->is_gdb_enabled()) {
         if (machine->cpu().state() == CpuState::running) {
-            machine->run(10000);
+            machine->run_gdb(10000);
         } else {
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }

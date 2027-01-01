@@ -1793,7 +1793,7 @@ void AvrCpu::step()
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
             const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
-            if (addr >= sram_begin && addr <= sram_end) [[likely]]
+            if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]]
                 write_reg(dest, bus_data[addr]);
             else
                 write_reg(dest, read_data_bus(addr));
@@ -1803,7 +1803,7 @@ void AvrCpu::step()
             const u8 dest = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
             const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
-            if (addr >= sram_begin && addr <= sram_end) [[likely]]
+            if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]]
                 write_reg(dest, bus_data[addr]);
             else
                 write_reg(dest, read_data_bus(addr));
@@ -1813,7 +1813,7 @@ void AvrCpu::step()
             const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
             const u16 addr = static_cast<u16>(((static_cast<u16>(regs[29]) << 8U) | regs[28]) + q);
-            if (addr >= sram_begin && addr <= sram_end) [[likely]]
+            if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]]
                 bus_data[addr] = regs[src];
             else
                 write_data_bus(addr, regs[src]);
@@ -1823,7 +1823,7 @@ void AvrCpu::step()
             const u8 src = static_cast<u8>((opcode >> 4U) & 0x1FU);
             const u8 q = static_cast<u8>(((opcode >> 8U) & 0x20U) | ((opcode >> 7U) & 0x18U) | (opcode & 0x07U));
             const u16 addr = static_cast<u16>(((static_cast<u16>(regs[31]) << 8U) | regs[30]) + q);
-            if (addr >= sram_begin && addr <= sram_end) [[likely]]
+            if ((trace_hook_ == nullptr || !trace_hook_->is_active()) && addr >= sram_begin && addr <= sram_end) [[likely]]
                 bus_data[addr] = regs[src];
             else
                 write_data_bus(addr, regs[src]);

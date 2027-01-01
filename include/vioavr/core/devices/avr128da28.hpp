@@ -197,10 +197,12 @@ inline constexpr DeviceDescriptor avr128da28 {
 
     .sigrow = {
         .base_address = 0x1100U,
-        .size = 0x28U,
+        .size = 0x40U,
         .device_id = { 0x1EU, 0x97U, 0x0AU },
         .tempsense0 = 0x20U,
         .tempsense1 = 0xB0U,
+        .tempsense0_offset = 0x04U,
+        .tempsense1_offset = 0x06U,
     },
     .userrow = {
         .base_address = 0x1080U,
@@ -297,11 +299,10 @@ inline constexpr DeviceDescriptor avr128da28 {
         .spi = {},
         .twi = {},
         .cclroutea_address = 0x5E1U,
-        .acroutea_address = 0x5E3U,
+        .acroutea_address = 0x5E9U,
         .tcdroutea_address = 0x5E8U,
         .spiroutea_address = 0x5E4U,
         .twiroutea_address = 0x5E5U,
-        .usartrouteb_address = 0x5E9U,
     },
 
     .vref = {

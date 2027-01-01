@@ -197,7 +197,8 @@ void Usi::write(u16 address, u8 value) noexcept {
         if (clock_strobe && sw_clock_enabled) {
             bool sda_level = false;
             if (bus_ && bus_->pin_mux()) {
-                sda_level = bus_->pin_mux()->get_state_by_address(desc_.sda_pin_address, desc_.sda_pin_bit).drive_level;
+                const PinState sda_st = bus_->pin_mux()->get_state_by_address(desc_.sda_pin_address, desc_.sda_pin_bit);
+                sda_level = (sda_st.is_output || sda_st.pullup_enabled) ? sda_st.drive_level : true;
             }
             shift_clock(sda_level);
         }

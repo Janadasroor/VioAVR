@@ -6,6 +6,7 @@
 #include "vioavr/core/machine.hpp"
 #include "vioavr/core/memory_bus.hpp"
 #include "vioavr/core/tracing.hpp"
+#include "vioavr/core/viospice.hpp"
 #include "vioavr/core/viospice_c.h"
 
 #ifdef VIOAVR_HAVE_JIT
@@ -113,7 +114,9 @@ TEST_CASE("Wave K: Machine wires bus trace hook and SRAM/GPR watchpoints fire") 
     };
     bus.load_flash(prog);
     machine->reset();
-    cpu.run(20);
+    for (int i = 0; i < 6; ++i) {
+        cpu.step();
+    }
 
     bool saw_write = false;
     for (auto [addr, val] : hook.writes) {
@@ -151,6 +154,21 @@ TEST_CASE("Wave K: VioSpice C API UART helpers support AVR8X uart8x0_") {
     CHECK(vioavr_uart_inject_rx(h, 0x42) == VIOAVR_OK);
     CHECK_FALSE(vioavr_uart_has_tx_byte(h));
     CHECK(vioavr_uart_read_tx_byte(h) == 0);
+
+    // Transmit a real byte via ATmega4809 USART0 (CTRLB=0x0806 TXEN=0x40, TXDATAL=0x0802)
+    std::vector<u16> prog = {
+        0xE400, // LDI r16, 0x40 (TXEN)
+        0x9300, 0x0806, // STS USART0.CTRLB, r16
+        0xE50A, // LDI r16, 0x5A
+        0x9300, 0x0802, // STS USART0.TXDATAL, r16
+        0xCFFF, // RJMP -1
+    };
+    auto* spice = reinterpret_cast<vioavr::core::VioSpice*>(h);
+    spice->bus().load_flash(prog);
+    spice->reset();
+    spice->step_duration(0.005); // 5 ms at 3.33 MHz (> 1 frame at default baud)
+    CHECK(vioavr_uart_has_tx_byte(h));
+    CHECK(vioavr_uart_read_tx_byte(h) == 0x5A);
 
     vioavr_destroy(h);
 }

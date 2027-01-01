@@ -62,6 +62,10 @@ void Hc05::reset() {
     at_buffer_pos_ = 0;
     at_was_terminated_ = false;
     at_escape_count_ = 0;
+    silence_ms_ = ESCAPE_GUARD_MS;
+    escape_leading_guard_ok_ = false;
+    escape_armed_ = false;
+    escape_trailing_ms_ = 0;
     tx_fifo_head_ = 0;
     tx_fifo_tail_ = 0;
     tx_fifo_count_ = 0;

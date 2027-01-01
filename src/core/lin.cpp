@@ -67,9 +67,11 @@ void LinUART::tick(u64 elapsed_cycles) noexcept {
                 if (fifo_idx_ < fifo_.size()) {
                     ++fifo_idx_;
                 }
-                if (fifo_idx_ >= fifo_.size()) {
+                if (fifo_idx_ >= fifo_.size() &&
+                    (state_ == State::Checksum || fifo_idx_ >= expected_data_len_)) {
                     fifo_.clear();
                     fifo_idx_ = 0;
+                    state_ = State::Idle;
                     linsir_ &= ~desc_.linsir_lbusy_mask;
                     linsir_ |= desc_.linsir_ltxok_mask;
                     update_interrupt_pending();

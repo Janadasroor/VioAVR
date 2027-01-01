@@ -90,6 +90,8 @@ void Crc8x::write(u16 address, u8 value) noexcept {
         const u8 old_mode = static_cast<u8>((ctrlb_ >> 4U) & 0x03U);
         ctrlb_ = value & 0x33U; // SRC(0-1), MODE(4-5)
         if (((ctrlb_ >> 4U) & 0x03U) != old_mode) {
+            busy_ = false;
+            remaining_cycles_ = 0U;
             reset_checksum_seed();
         }
     } else if (desc_.data_address != 0 && address == desc_.data_address) {

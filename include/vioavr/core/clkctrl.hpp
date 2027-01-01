@@ -34,10 +34,13 @@ public:
     static constexpr u8 OSC20MS_MASK = 0x10U;
     static constexpr u8 OSC32KS_MASK = 0x20U;
 
-    // MCLKSTATUS bits (AVR-Dx/Ex)
-    static constexpr u8 OSCHFS_MASK   = 0x04U;
-    static constexpr u8 PLLS_MASK     = 0x40U;
-    static constexpr u8 XOSCHFS_MASK  = 0x80U;
+    // MCLKSTATUS bits (AVR-Dx/Ex per ATDF)
+    static constexpr u8 OSCHFS_MASK     = 0x02U;
+    static constexpr u8 DX_OSC32KS_MASK = 0x04U;
+    static constexpr u8 XOSC32KS_MASK   = 0x08U;
+    static constexpr u8 EXTS_MASK       = 0x10U;
+    static constexpr u8 PLLS_MASK       = 0x20U;
+    static constexpr u8 XOSCHFS_MASK    = 0x80U;
 
     // OSCHFCTRLA bits (AVR-Dx/Ex)
     static constexpr u8 OSCHF_AUTOTUNE_MASK = 0x01U;
@@ -305,11 +308,11 @@ private:
             if (static_cast<ClockSource>(sel) == ClockSource::xoschf) {
                 mclkstatus_ |= XOSCHFS_MASK;
             } else if (static_cast<ClockSource>(sel) == ClockSource::osculp32k) {
-                mclkstatus_ |= OSC32KS_MASK;
+                mclkstatus_ |= DX_OSC32KS_MASK;
             } else if (static_cast<ClockSource>(sel) == ClockSource::xosc32k) {
-                mclkstatus_ |= 0x40U;
+                mclkstatus_ |= XOSC32KS_MASK;
             } else if (static_cast<ClockSource>(sel) == ClockSource::extclk) {
-                mclkstatus_ |= 0x80U;
+                mclkstatus_ |= EXTS_MASK;
             }
             return;
         }

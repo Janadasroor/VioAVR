@@ -1003,6 +1003,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             buf.shl32_imm(Reg32::ecx, 8);
             buf.or32(Reg32::eax, Reg32::ecx);
             buf.add32_imm(Reg32::eax, q);
+            emit_set_pc(buf, pc + 1);
             // Load value to write
 #ifdef _WIN32
             buf.movzx_membase(Reg64::r8, Reg64::r14, src);
@@ -1020,7 +1021,6 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             buf.call(Reg64::r11);
 #endif
             buf.add_membase_imm32(Reg64::r14, 80, 1);
-            emit_set_pc(buf, pc + 1);
             // If dynamic STD triggered reset/interrupt exit (cycle_budget_limit == 0), exit block immediately
             buf.mov_load_reg(Reg64::rax, Reg64::r14, 96);
             buf.test(Reg64::rax, Reg64::rax);
@@ -1044,6 +1044,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             buf.shl32_imm(Reg32::ecx, 8);
             buf.or32(Reg32::eax, Reg32::ecx);
             buf.add32_imm(Reg32::eax, q);
+            emit_set_pc(buf, pc + 1);
 #ifdef _WIN32
             buf.movzx_membase(Reg64::r8, Reg64::r14, src);
             buf.mov(Reg64::rcx, Reg64::r14);
@@ -1060,7 +1061,6 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             buf.call(Reg64::r11);
 #endif
             buf.add_membase_imm32(Reg64::r14, 80, 1);
-            emit_set_pc(buf, pc + 1);
             buf.mov_load_reg(Reg64::rax, Reg64::r14, 96);
             buf.test(Reg64::rax, Reg64::rax);
             early_exits.push_back({buf.jz_forward(), insn_count + 1});
@@ -1097,19 +1097,20 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
 #ifdef _WIN32
             buf.movzx_membase(Reg64::r8, Reg64::r14, reg);
             buf.mov(Reg64::rcx, Reg64::r14);
+            emit_set_pc(buf, pc + 1);
             buf.mov(Reg64::rdx, static_cast<int32_t>(data_addr));
             buf.sub_imm8(Reg64::rsp, 32);
             buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(&jit_write_data));
             buf.call(Reg64::r11);
             buf.add_imm8(Reg64::rsp, 32);
 #else
+            emit_set_pc(buf, pc + 1);
             buf.movzx_membase(Reg64::rdx, Reg64::r14, reg);
             buf.mov(Reg64::rdi, Reg64::r14);
             buf.mov(Reg64::rsi, static_cast<int32_t>(data_addr));
             buf.movabs(Reg64::r11, reinterpret_cast<uint64_t>(&jit_write_data));
             buf.call(Reg64::r11);
 #endif
-            emit_set_pc(buf, pc + 1);
             if (data_addr == sreg_address_ ||
                 (spmcsr_address_ != 0U && data_addr == spmcsr_address_)) {
                 block_ended = true;
@@ -1199,6 +1200,7 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
             if (pc + 1 < flash_size_) {
                 uint16_t addr = flash_[pc + 1];
                 emit_flush_cycles(buf, block_cycles);
+                emit_set_pc(buf, pc + 2);
 #ifdef _WIN32
                 buf.movzx_membase(Reg64::r8, Reg64::r14, rr);
                 buf.mov(Reg64::rcx, Reg64::r14);
@@ -1215,7 +1217,6 @@ uint32_t AvrJit::translate_instruction(CodeBuffer& buf, u16 opcode,
                 buf.call(Reg64::r11);
 #endif
                 buf.add_membase_imm32(Reg64::r14, 80, 1);
-                emit_set_pc(buf, pc + 2);
                 if (addr == sreg_address_ ||
                     (spmcsr_address_ != 0U && addr == spmcsr_address_)) {
                     block_ended = true;

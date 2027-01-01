@@ -504,6 +504,10 @@ void Psc::update_outputs() noexcept {
                 u16 end_b = start_b + width_b;
                 pulse_b = (counter_ >= start_b && counter_ < end_b);
             }
+        } else if (((pconf_ & desc_.mode_mask) >> 3) == 2U) {
+            // Four-ramp mode: ramp 0=[0..OCRSA), ramp 1=[0..OCRRA), ramp 2=[0..OCRSB), ramp 3=[0..OCRRB)
+            pulse_a = (ramp_number_ == 1U);
+            pulse_b = (ramp_number_ == 3U);
         } else {
             if (ocrsa_ > ocrra_) {
                 pulse_a = (counter_ >= ocrsa_ || counter_ < ocrra_);

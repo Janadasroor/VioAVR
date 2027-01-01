@@ -41,10 +41,16 @@ public:
         if constexpr (std::is_same_v<T, bool>) {
             return it->second == "true" || it->second == "1";
         } else if constexpr (std::is_integral_v<T>) {
+            if (it->second.empty() || std::isspace(static_cast<unsigned char>(it->second[0]))) {
+                return fallback;
+            }
+            const bool is_hex = it->second.size() > 2 && it->second[0] == '0' &&
+                                (it->second[1] == 'x' || it->second[1] == 'X');
+            const int base = is_hex ? 16 : 10;
             try {
                 size_t idx = 0;
                 if constexpr (std::is_signed_v<T>) {
-                    long long parsed = std::stoll(it->second, &idx, 0);
+                    long long parsed = std::stoll(it->second, &idx, base);
                     if (idx != it->second.size()) return fallback;
                     if (parsed < static_cast<long long>(std::numeric_limits<T>::min()) ||
                         parsed > static_cast<long long>(std::numeric_limits<T>::max())) {
@@ -52,8 +58,8 @@ public:
                     }
                     return static_cast<T>(parsed);
                 } else {
-                    if (!it->second.empty() && it->second[0] == '-') return fallback;
-                    unsigned long long parsed = std::stoull(it->second, &idx, 0);
+                    if (it->second[0] == '-') return fallback;
+                    unsigned long long parsed = std::stoull(it->second, &idx, base);
                     if (idx != it->second.size()) return fallback;
                     if (parsed > static_cast<unsigned long long>(std::numeric_limits<T>::max())) {
                         return fallback;

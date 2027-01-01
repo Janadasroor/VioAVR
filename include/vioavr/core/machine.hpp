@@ -115,6 +115,7 @@ public:
     void disable_gdb();
     [[nodiscard]] bool is_gdb_enabled() const { return gdb_stub_ != nullptr; }
     [[nodiscard]] uint16_t gdb_port() const { return gdb_stub_ ? gdb_stub_->port() : 0; }
+    void run_gdb(u64 cycles);
 
     /**
      * @brief Enable/Disable high-speed trace buffer.

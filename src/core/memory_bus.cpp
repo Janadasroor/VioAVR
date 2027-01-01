@@ -1138,7 +1138,7 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
             case 0x06: // EEER (EEPROM Erase)
             case 0x07: // EEWP (EEPROM Write)
             case 0x08: // EEERWP (EEPROM Erase-Write)
-                if (eeprom_) {
+                {
                     bool any_dirty = false;
                     const u32 n = static_cast<u32>(
                         std::min(eeprom_page_buffer_.size(), eeprom_buffer_dirty_.size()));
@@ -1146,7 +1146,11 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
                         if (eeprom_buffer_dirty_[i]) {
                             any_dirty = true;
                             const u8 val = (spm_command_ == 0x06U) ? 0xFFU : eeprom_page_buffer_[i];
-                            eeprom_->commit_page(i, std::span<const u8>(&val, 1U));
+                            if (eeprom_) {
+                                eeprom_->commit_page(i, std::span<const u8>(&val, 1U));
+                            } else if (i < eeprom_storage_.size()) {
+                                eeprom_storage_[i] = val;
+                            }
                             eeprom_buffer_dirty_[i] = 0U;
                         }
                     }
@@ -1156,7 +1160,11 @@ void MemoryBus::perform_deferred_nvm_operation() noexcept {
                             ee_offset -= device_.mapped_eeprom.data_start;
                         }
                         const u8 ff = 0xFFU;
-                        eeprom_->commit_page(ee_offset, std::span<const u8>(&ff, 1U));
+                        if (eeprom_) {
+                            eeprom_->commit_page(ee_offset, std::span<const u8>(&ff, 1U));
+                        } else if (ee_offset < eeprom_storage_.size()) {
+                            eeprom_storage_[ee_offset] = ff;
+                        }
                     }
                 }
                 break;

@@ -98,12 +98,18 @@ public:
                          }
                      }
                  }
-                 // Release TCE0 old pins when tceroutea_ changes
+                 // Release TCE0 old pins when tceroutea_ changes (do not release pins still owned by TCA0)
                  if (tceroutea_ != old_tce) {
                      u8 old_tce_port = old_tce & 0x07;
                      if (old_tce_port < 6) {
+                         const u8 tca_port = tcaroutea_ & 0x07;
                          for (u8 i = 0; i < 6; ++i) {
-                             pin_mux_->release_pin(old_tce_port, desc_.tca_wo_pin_bit[i], PinOwner::timer);
+                             const bool tce_enabled = (tce0_wo_enabled_mask_ & static_cast<u8>(1U << i)) != 0U;
+                             const bool tca_owns_pin = (tca_port == old_tce_port) &&
+                                 ((tca0_wo_enabled_mask_ & static_cast<u8>(1U << i)) != 0U);
+                             if (tce_enabled && !tca_owns_pin) {
+                                 pin_mux_->release_pin(old_tce_port, desc_.tca_wo_pin_bit[i], PinOwner::timer);
+                             }
                          }
                      }
                  }

@@ -56,6 +56,13 @@ GdbStub::~GdbStub() {
     stop();
 }
 
+void GdbStub::run_locked(u64 cycles) {
+    std::lock_guard<std::mutex> lock(cpu_mutex_);
+    if (cpu_.state() == CpuState::running) {
+        cpu_.run(cycles);
+    }
+}
+
 void GdbStub::start(uint16_t port) {
     if (running_) return;
 

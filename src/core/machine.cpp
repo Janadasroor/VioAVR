@@ -163,6 +163,15 @@ void Machine::disable_gdb()
     }
 }
 
+void Machine::run_gdb(u64 cycles)
+{
+    if (gdb_stub_) {
+        gdb_stub_->run_locked(cycles);
+    } else {
+        cpu_->run(cycles);
+    }
+}
+
 void Machine::enable_trace_buffer(size_t capacity)
 {
     if (trace_buffer_) {

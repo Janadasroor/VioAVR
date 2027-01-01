@@ -72,22 +72,21 @@ TEST_CASE("Wave O: AVR-DA Machine wires Dx ClkCtrl, extended PortMux, SigRow, an
     // Read MCLKSTATUS (0x0063) into r17
     emit_lds(prog, 17U, 0x0063U);
 
-    // Extended PortMux routes on AVR-DA
+    // Extended PortMux routes on AVR-DA (ATDF addresses)
     prog.push_back(encode_ldi(16U, 0x12U)); emit_sts(prog, 0x05E1U, 16U); // CCLROUTEA
-    prog.push_back(encode_ldi(16U, 0x23U)); emit_sts(prog, 0x05E3U, 16U); // ACROUTEA
     prog.push_back(encode_ldi(16U, 0x34U)); emit_sts(prog, 0x05E8U, 16U); // TCDROUTEA
     prog.push_back(encode_ldi(16U, 0x45U)); emit_sts(prog, 0x05E4U, 16U); // SPIROUTEA
     prog.push_back(encode_ldi(16U, 0x56U)); emit_sts(prog, 0x05E5U, 16U); // TWIROUTEA
-    prog.push_back(encode_ldi(16U, 0x67U)); emit_sts(prog, 0x05E9U, 16U); // USARTROUTEB
+    prog.push_back(encode_ldi(16U, 0x67U)); emit_sts(prog, 0x05E9U, 16U); // ACROUTEA
     emit_lds(prog, 18U, 0x05E1U);
     emit_lds(prog, 19U, 0x05E8U);
     emit_lds(prog, 20U, 0x05E9U);
 
-    // SigRow reads (0x1100..0x1102 = 1E 97 0A, 0x1120 = TEMPSENSE0 = 0x20) + attempted write
+    // SigRow reads (0x1100..0x1102 = 1E 97 0A, 0x1104 = TEMPSENSE0 = 0x20) + attempted write
     emit_lds(prog, 21U, 0x1100U);
     emit_lds(prog, 22U, 0x1101U);
     emit_lds(prog, 23U, 0x1102U);
-    emit_lds(prog, 24U, 0x1120U);
+    emit_lds(prog, 24U, 0x1104U);
     prog.push_back(encode_ldi(16U, 0xAAU));
     emit_sts(prog, 0x1100U, 16U);
     emit_lds(prog, 25U, 0x1100U);
@@ -157,19 +156,19 @@ TEST_CASE("Wave O: AVR-EB Machine wires Ex ClkCtrl (0x65 status), WEX <-> TCE0, 
     prog.push_back(encode_ldi(16U, 0x02U));
     emit_sts(prog, 0x05E7U, 16U);
 
-    // Configure WEX0: CTRL=0x01 (ch0 DT enable), DTBOTHBUF=3, PGVBUF=0x02, PGM=0x02
-    prog.push_back(encode_ldi(16U, 0x01U)); emit_sts(prog, 0x0A80U, 16U);
-    prog.push_back(encode_ldi(16U, 0x03U)); emit_sts(prog, 0x0A84U, 16U);
-    prog.push_back(encode_ldi(16U, 0x02U)); emit_sts(prog, 0x0A8AU, 16U);
-    prog.push_back(encode_ldi(16U, 0x02U)); emit_sts(prog, 0x0A88U, 16U);
+    // Configure WEX0 at ATDF base 0x0C80: CTRLA=0x01 (ch0 DT enable), DTBOTHBUF=3, PGMOUTBUF=0x02, PGMOVR=0x02
+    prog.push_back(encode_ldi(16U, 0x01U)); emit_sts(prog, 0x0C80U, 16U);
+    prog.push_back(encode_ldi(16U, 0x03U)); emit_sts(prog, 0x0C9AU, 16U);
+    prog.push_back(encode_ldi(16U, 0x02U)); emit_sts(prog, 0x0C9DU, 16U);
+    prog.push_back(encode_ldi(16U, 0x02U)); emit_sts(prog, 0x0C94U, 16U);
 
     // Trigger TCE0 UPDATE command via CTRLESET (0x0A05 = 0x04 -> CMD=1 in bits [3:2])
     prog.push_back(encode_ldi(16U, 0x04U));
     emit_sts(prog, 0x0A05U, 16U);
 
-    // Read back WEX0 DTBOTH (0x0A81) and PGV (0x0A89)
-    emit_lds(prog, 18U, 0x0A81U);
-    emit_lds(prog, 19U, 0x0A89U);
+    // Read back WEX0 DTBOTH (0x0C92) and PGMOUT (0x0C95)
+    emit_lds(prog, 18U, 0x0C92U);
+    emit_lds(prog, 19U, 0x0C95U);
 
     // Enable TCE0 WO1 (CTRLB = 0x20) so WEX pattern override drives pin
     prog.push_back(encode_ldi(16U, 0x20U));
