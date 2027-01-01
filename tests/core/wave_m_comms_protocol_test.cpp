@@ -357,6 +357,7 @@ TEST_CASE("Wave M [VCD]: VcdWriter deduplicates consecutive NaN real values") {
     }
     std::ifstream ifs(tmp);
     std::string content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    ifs.close();
     std::filesystem::remove(tmp);
 
     size_t nan_count = 0;
