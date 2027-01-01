@@ -3,12 +3,30 @@
 #include <cstdint>
 #include <atomic>
 #include <array>
+#include <string_view>
 #include <semaphore.h>
 
 namespace vioavr::core {
 
 static constexpr uint32_t VIOAVR_BRIDGE_MAGIC = 0x56494F38; // "VIO8"
 static constexpr uint32_t VIOAVR_BRIDGE_VERSION = 1;
+
+static constexpr uint32_t BRIDGE_CMD_RESET = 1U << 0;
+static constexpr uint32_t BRIDGE_CMD_LOAD_HEX = 1U << 1;
+static constexpr uint32_t BRIDGE_CMD_TOGGLE_VCD = 1U << 16;
+
+inline bool is_valid_shm_instance_name(std::string_view name) noexcept {
+    if (name.empty() || name.size() > 128U) return false;
+    if (name.find("..") != std::string_view::npos) return false;
+    for (char c : name) {
+        const bool ok = (c >= 'A' && c <= 'Z') ||
+                        (c >= 'a' && c <= 'z') ||
+                        (c >= '0' && c <= '9') ||
+                        c == '_' || c == '.' || c == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
 
 enum class BridgeStatus : uint32_t {
     Idle = 0,

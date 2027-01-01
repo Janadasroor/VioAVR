@@ -5,6 +5,7 @@
 #include <unistd.h>
 #include <cerrno>
 #include <cstring>
+#include <ctime>
 #include <limits>
 #include <stdexcept>
 #include <semaphore.h>
@@ -12,7 +13,7 @@
 namespace vioavr::core {
 
 BridgeShmClient::BridgeShmClient(std::string instance_name)
-    : shm_name_("/vioavr_shm_" + instance_name)
+    : shm_name_(is_valid_shm_instance_name(instance_name) ? ("/vioavr_shm_" + instance_name) : "")
 {
 }
 
@@ -21,7 +22,8 @@ BridgeShmClient::~BridgeShmClient() {
 }
 
 bool BridgeShmClient::connect() {
-    shm_fd_ = shm_open(shm_name_.c_str(), O_RDWR, 0666);
+    if (shm_name_.empty()) return false;
+    shm_fd_ = shm_open(shm_name_.c_str(), O_RDWR, 0600);
     if (shm_fd_ < 0) return false;
 
     struct stat st {};
@@ -62,7 +64,7 @@ void BridgeShmClient::disconnect() {
 
 void BridgeShmClient::reset() {
     if (shm_) {
-        shm_->command.fetch_or(1U); // CMD_RESET
+        shm_->command.fetch_or(BRIDGE_CMD_RESET);
         signal_and_wait();
     }
 }
@@ -71,7 +73,7 @@ void BridgeShmClient::load_hex(const std::string& path) {
     if (shm_) {
         std::memset(shm_->command_arg, 0, sizeof(shm_->command_arg));
         std::strncpy(shm_->command_arg, path.c_str(), sizeof(shm_->command_arg) - 1);
-        shm_->command.fetch_or(2U); // CMD_LOAD_HEX (0x02)
+        shm_->command.fetch_or(BRIDGE_CMD_LOAD_HEX);
         signal_and_wait();
     }
 }
@@ -79,7 +81,21 @@ void BridgeShmClient::load_hex(const std::string& path) {
 void BridgeShmClient::signal_and_wait() {
     if (!shm_) return;
     sem_post(&shm_->sem_req);
-    while (sem_wait(&shm_->sem_ack) == -1 && errno == EINTR) {
+    struct timespec ts {};
+    if (clock_gettime(CLOCK_REALTIME, &ts) == -1) {
+        return;
+    }
+    ts.tv_sec += 5;
+    while (sem_timedwait(&shm_->sem_ack, &ts) == -1) {
+        if (errno == EINTR) continue;
+        if (errno == ETIMEDOUT) {
+            if (shm_->status.load() != BridgeStatus::Running) {
+                break;
+            }
+            // One-shot timeout to avoid hanging indefinitely on crashed server
+            break;
+        }
+        break;
     }
 }
 
@@ -87,7 +103,6 @@ void BridgeShmClient::step(double delta_time_seconds) {
     if (!shm_) return;
     shm_->request_duration = delta_time_seconds;
     shm_->request_cycles = 0;
-    shm_->command.store(0);
     signal_and_wait();
 }
 
@@ -95,7 +110,6 @@ void BridgeShmClient::step_cycles(uint64_t cycles) {
     if (!shm_) return;
     shm_->request_cycles = cycles;
     shm_->request_duration = 0.0;
-    shm_->command.store(0);
     signal_and_wait();
 }
 

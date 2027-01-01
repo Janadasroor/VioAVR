@@ -65,6 +65,9 @@ void GdbStub::run_locked(u64 cycles) {
 
 void GdbStub::start(uint16_t port) {
     if (running_) return;
+    if (listen_thread_.joinable()) {
+        listen_thread_.join();
+    }
 
     port_.store(port);
     running_ = true;
@@ -189,14 +192,19 @@ void GdbStub::listen_loop() {
 }
 
 void GdbStub::client_loop() {
+    static constexpr int kMaxConsecutiveNacks = 16;
+    int consecutive_nacks = 0;
     while (running_ && client_fd_.load() != kInvalidSocket) {
         std::string packet;
         bool checksum_error = false;
         if (!receive_packet(packet, checksum_error)) {
-            if (checksum_error) continue; // NACK sent; retry next packet
-            break; // Connection closed or fatal error
+            if (checksum_error && ++consecutive_nacks < kMaxConsecutiveNacks) {
+                continue; // NACK sent; retry next packet
+            }
+            break; // Connection closed, too many NACKs, or fatal error
         }
 
+        consecutive_nacks = 0;
         handle_packet(packet);
     }
 }
@@ -311,6 +319,7 @@ bool GdbStub::receive_packet(std::string& out_packet, bool& out_checksum_error) 
     // Send ACK ('+') on valid checksum or NACK ('-') on mismatch
     const char ack = valid ? '+' : '-';
     {
+        std::lock_guard<std::mutex> sock_lock(socket_mutex_);
         std::lock_guard<std::mutex> slock(send_mutex_);
         socket_t cur = client_fd_.load();
         if (cur == kInvalidSocket) return false;
@@ -332,6 +341,7 @@ bool GdbStub::receive_packet(std::string& out_packet, bool& out_checksum_error) 
 }
 
 void GdbStub::send_packet(const std::string& data) {
+    std::lock_guard<std::mutex> sock_lock(socket_mutex_);
     std::lock_guard<std::mutex> slock(send_mutex_);
     socket_t cfd = client_fd_.load();
     if (cfd == kInvalidSocket) return;
@@ -509,7 +519,8 @@ void GdbStub::handle_memory_read(const std::string& cmd) {
                 // Data Space (0x800000..0x80FFFF)
                 data[static_cast<size_t>(i)] = bus_.read_data(static_cast<uint16_t>(curr_addr - 0x800000));
             } else if (curr_addr >= 0x810000 && dev.mapped_eeprom.size > 0 &&
-                       (curr_addr - 0x810000) < dev.mapped_eeprom.size) {
+                       (curr_addr - 0x810000) < dev.mapped_eeprom.size &&
+                       (static_cast<uint64_t>(dev.mapped_eeprom.data_start) + (curr_addr - 0x810000)) <= 0xFFFFULL) {
                 const u16 eep_addr = static_cast<u16>(dev.mapped_eeprom.data_start + (curr_addr - 0x810000));
                 data[static_cast<size_t>(i)] = bus_.read_data(eep_addr);
             } else {
@@ -561,7 +572,8 @@ void GdbStub::handle_memory_write(const std::string& cmd) {
         const uint64_t curr_addr = static_cast<uint64_t>(addr) + static_cast<uint64_t>(i);
         const bool in_data = (curr_addr >= 0x800000ULL && curr_addr < 0x810000ULL);
         const bool in_eeprom = (curr_addr >= 0x810000ULL && dev.mapped_eeprom.size > 0 &&
-                                (curr_addr - 0x810000ULL) < dev.mapped_eeprom.size);
+                                (curr_addr - 0x810000ULL) < dev.mapped_eeprom.size &&
+                                (static_cast<uint64_t>(dev.mapped_eeprom.data_start) + (curr_addr - 0x810000ULL)) <= 0xFFFFULL);
         if (!in_data && !in_eeprom) {
             send_packet("E01");
             return;
@@ -576,8 +588,11 @@ void GdbStub::handle_memory_write(const std::string& cmd) {
             if (curr_addr >= 0x800000U && curr_addr < 0x810000U) {
                 bus_.write_data(static_cast<uint16_t>(curr_addr - 0x800000U), bytes[static_cast<size_t>(i)]);
             } else {
-                const u16 eep_addr = static_cast<u16>(dev.mapped_eeprom.data_start + (curr_addr - 0x810000U));
-                bus_.write_data(eep_addr, bytes[static_cast<size_t>(i)]);
+                const uint64_t eep_off = static_cast<uint64_t>(curr_addr - 0x810000U);
+                if (static_cast<uint64_t>(dev.mapped_eeprom.data_start) + eep_off <= 0xFFFFULL) {
+                    const u16 eep_addr = static_cast<u16>(dev.mapped_eeprom.data_start + eep_off);
+                    bus_.write_data(eep_addr, bytes[static_cast<size_t>(i)]);
+                }
             }
         }
     }
@@ -597,10 +612,10 @@ void GdbStub::handle_vcont(const std::string& cmd) {
         return;
     }
 
-    // vCont;c or vCont;s
-    if (cmd.find("vCont;c") == 0) {
+    // Require exact vCont;c / vCont;s or action followed by ':' / ';' separator
+    if (cmd == "vCont;c" || cmd.rfind("vCont;c:", 0) == 0 || cmd.rfind("vCont;c;", 0) == 0) {
         handle_continue();
-    } else if (cmd.find("vCont;s") == 0) {
+    } else if (cmd == "vCont;s" || cmd.rfind("vCont;s:", 0) == 0 || cmd.rfind("vCont;s;", 0) == 0) {
         handle_step();
     } else {
         send_packet("");

@@ -49,15 +49,23 @@ namespace {
 
 HexImage HexImageLoader::load_file(const std::string_view path, const DeviceDescriptor& device)
 {
-    std::ifstream input {std::string(path)};
+    static constexpr std::uintmax_t kMaxHexFileBytes = 64ULL * 1024ULL * 1024ULL;
+    std::ifstream input {std::string(path), std::ios::binary | std::ios::ate};
     if (!input) {
         throw std::runtime_error("failed to open HEX image");
     }
 
-    const std::string text {
-        std::istreambuf_iterator<char>(input),
-        std::istreambuf_iterator<char>()
-    };
+    const auto end_pos = input.tellg();
+    if (end_pos < 0 || static_cast<std::uintmax_t>(end_pos) > kMaxHexFileBytes) {
+        throw std::runtime_error("HEX image file exceeds maximum allowed size");
+    }
+    input.seekg(0, std::ios::beg);
+
+    std::string text;
+    text.resize(static_cast<std::size_t>(end_pos));
+    if (!text.empty() && !input.read(text.data(), static_cast<std::streamsize>(text.size()))) {
+        throw std::runtime_error("failed to read HEX image");
+    }
     return load_text(text, device);
 }
 
@@ -159,6 +167,9 @@ HexImage HexImageLoader::load_text(const std::string_view text, const DeviceDesc
             break;
         case 0x03: // Start Segment Address (optional)
         case 0x05: // Start Linear Address (optional)
+            if (byte_count != 4U || address != 0U) {
+                throw std::runtime_error("invalid start address record");
+            }
             // These records indicate start address. Ignored since our
             // loader handles flash layout (bootloader section) separately.
             break;
@@ -188,7 +199,7 @@ std::vector<u16> HexImageLoader::bytes_to_words(const std::span<const u8> bytes)
 
     for (std::size_t index = 0; index < bytes.size(); index += 2U) {
         const u8 low = bytes[index];
-        const u8 high = index + 1U < bytes.size() ? bytes[index + 1U] : 0U;
+        const u8 high = index + 1U < bytes.size() ? bytes[index + 1U] : 0xFFU;
         words.push_back(static_cast<u16>(low | (static_cast<u16>(high) << 8U)));
     }
 

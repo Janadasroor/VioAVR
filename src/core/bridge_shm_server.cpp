@@ -10,15 +10,20 @@
 #include <cmath>
 #include <iostream>
 #include <cstring>
+#include <filesystem>
 #include <limits>
+#include <stdexcept>
 
 namespace vioavr::core {
 
 BridgeShmServer::BridgeShmServer(const DeviceDescriptor& device, std::string instance_name)
     : shm_name_("/vioavr_shm_" + instance_name), avr_(device) {
-    
-    // 1. Create Shared Memory
-    shm_fd_ = shm_open(shm_name_.c_str(), O_CREAT | O_RDWR, 0666);
+    if (!is_valid_shm_instance_name(instance_name)) {
+        throw std::invalid_argument("Invalid SHM instance name: " + instance_name);
+    }
+
+    // 1. Create Shared Memory (owner read/write only)
+    shm_fd_ = shm_open(shm_name_.c_str(), O_CREAT | O_RDWR, 0600);
     if (shm_fd_ == -1) {
         throw std::runtime_error("Failed to create shared memory: " + shm_name_);
     }
@@ -93,19 +98,8 @@ BridgeShmServer::BridgeShmServer(const DeviceDescriptor& device, std::string ins
         for (int i = 0; i < 8; i++) avr_.add_pin_mapping("PORTD", i, 16 + i);
     }
 
-    // Enable VCD Tracing by default
-    vcd_writer_ = std::make_unique<VcdWriter>("trace.vcd");
-    for (int i = 0; i < 32; i++) {
-        const std::string idx = std::to_string(i);
-        std::string name = "pin_";
-        name += idx;
-        std::string code = "p";
-        code += idx;
-        vcd_writer_->add_signal(name, 1, code);
-    }
-    vcd_writer_->add_signal("pc", 16, "pc");
-    vcd_writer_->write_header();
-    std::cout << "VCD Tracing enabled -> trace.vcd" << std::endl;
+    // VCD tracing is opt-in via TOGGLE_VCD command so constructing a server
+    // does not unconditionally create or truncate "trace.vcd".
 
     std::cout << "VioAVR Shm Bridge Server started at " << shm_name_ << std::endl;
 }
@@ -218,18 +212,25 @@ void BridgeShmServer::handle_step() {
     }
 
     // 2. Step the CPU
-    if (shm_->clock_frequency > 0) {
-        avr_.set_frequency(shm_->clock_frequency);
+    const double raw_freq = shm_->clock_frequency;
+    if (std::isfinite(raw_freq) && raw_freq >= 1.0 && raw_freq <= 1e9) {
+        avr_.set_frequency(raw_freq);
     }
 
     last_pc_ = avr_.cpu().program_counter();
     // Use request_duration if provided, else request_cycles
-    if (shm_->request_duration > 0) {
-        avr_.step_duration(shm_->request_duration);
-    } else if (shm_->request_cycles > 0) {
-        double freq = shm_->clock_frequency > 0 ? shm_->clock_frequency : 16000000.0;
-        avr_.step_duration(static_cast<double>(shm_->request_cycles) / freq);
-    } else {
+    const double req_dur = shm_->request_duration;
+    if (std::isfinite(req_dur) && req_dur > 0.0 && req_dur <= 10.0) {
+        avr_.step_duration(req_dur);
+    } else if (req_dur == 0.0 && shm_->request_cycles > 0) {
+        const double freq = (std::isfinite(raw_freq) && raw_freq >= 1.0 && raw_freq <= 1e9)
+                                ? raw_freq
+                                : 16000000.0;
+        const double cycle_dur = static_cast<double>(shm_->request_cycles) / freq;
+        if (std::isfinite(cycle_dur) && cycle_dur > 0.0 && cycle_dur <= 10.0) {
+            avr_.step_duration(cycle_dur);
+        }
+    } else if (req_dur == 0.0) {
         // Default quantum if no cycles specified
         avr_.step_duration(1000.0 / 16000000.0);
     }
@@ -266,16 +267,29 @@ void BridgeShmServer::handle_step() {
 }
 
 void BridgeShmServer::handle_command(uint32_t cmd) {
-    if (cmd & 0x01) { // RESET
+    if (cmd & BRIDGE_CMD_RESET) { // RESET
         std::cout << "[DEBUG] Received command: RESET" << std::endl;
         avr_.reset();
         last_pc_ = 0;
     }
-    if (cmd & 0x02) { // LOAD_HEX
+    if (cmd & BRIDGE_CMD_LOAD_HEX) { // LOAD_HEX
         const size_t path_len = strnlen(shm_->command_arg, sizeof(shm_->command_arg));
         std::string hex_path(shm_->command_arg, path_len);
         std::cout << "[DEBUG] Received command: LOAD_HEX path='" << hex_path << "'" << std::endl;
-        if (!hex_path.empty()) {
+        std::error_code ec;
+        const std::filesystem::path fs_path(hex_path);
+        bool has_parent_ref = false;
+        for (const auto& part : fs_path) {
+            if (part == "..") {
+                has_parent_ref = true;
+                break;
+            }
+        }
+        const bool valid_path = !hex_path.empty() && !has_parent_ref &&
+                                std::filesystem::is_regular_file(fs_path, ec) && !ec;
+        if (!valid_path) {
+            std::cout << "[DEBUG] Load HEX rejected invalid path: '" << hex_path << "'" << std::endl;
+        } else {
             bool ok = avr_.load_hex(hex_path);
             std::cout << "[DEBUG] Load HEX success status: " << (ok ? "SUCCESS" : "FAILED") << std::endl;
             if (ok) {
@@ -284,7 +298,7 @@ void BridgeShmServer::handle_command(uint32_t cmd) {
             }
         }
     }
-    if (cmd & (1 << 16)) { // TOGGLE_VCD
+    if (cmd & BRIDGE_CMD_TOGGLE_VCD) { // TOGGLE_VCD
         if (!vcd_writer_) {
             vcd_writer_ = std::make_unique<VcdWriter>("trace.vcd");
             for (int i = 0; i < 32; i++) {

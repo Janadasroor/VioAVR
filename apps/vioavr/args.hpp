@@ -130,7 +130,7 @@ inline Args parse_args(int argc, char** argv) {
                 args.options[key] = "true";
             }
             ++i;
-        } else if (arg.substr(0, 1) == "-") {
+        } else if (arg.size() > 1 && arg[0] == '-') {
             std::string key(1, arg[1]);
             if (!is_boolean_flag(key) && i + 1 < argc && argv[i + 1][0] != '-') {
                 args.options[key] = argv[++i];

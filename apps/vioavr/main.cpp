@@ -42,7 +42,6 @@ vioavr::core::BridgeShmServer* g_bridge_server = nullptr;
 
 extern "C" void bridge_signal_handler(int) {
     if (g_bridge_server) {
-        std::cout << "\nTerminating bridge server..." << std::endl;
         g_bridge_server->stop();
     }
 }
@@ -761,7 +760,14 @@ int cmd_bridge(const Args& args) {
 
     std::string mcu = args.get("mcu", "atmega328p");
     std::string instance = args.get("instance", mcu);
-    int gdb_port = args.get_as<int>("gdb", -1);
+    int gdb_port = -1;
+    if (args.has("gdb")) {
+        gdb_port = args.get_as<int>("gdb", -1);
+        if (gdb_port < 1 || gdb_port > 65535) {
+            std::cerr << "Error: Invalid --gdb port '" << args.get("gdb") << "' (expected 1..65535).\n";
+            return 1;
+        }
+    }
     uint32_t freq = args.get_as<uint32_t>("freq", 16000000);
 
     std::signal(SIGINT, bridge_signal_handler);
@@ -788,7 +794,10 @@ int cmd_bridge(const Args& args) {
 
     try {
         BridgeShmServer server(device, instance);
-        g_bridge_server = &server;
+        struct BridgeServerGuard {
+            explicit BridgeServerGuard(BridgeShmServer* s) { g_bridge_server = s; }
+            ~BridgeServerGuard() { g_bridge_server = nullptr; }
+        } guard(&server);
 
         if (gdb_port > 0) {
             line("GDB:      ", "port " + std::to_string(gdb_port));
@@ -803,7 +812,6 @@ int cmd_bridge(const Args& args) {
         return 1;
     }
 
-    g_bridge_server = nullptr;
     return 0;
 }
 #else
@@ -933,7 +941,7 @@ int cmd_docs(const Args& args) {
 int main(int argc, char** argv) {
     using namespace vioavr::core;
 
-    std::string prog = argv[0];
+    std::string prog = (argc > 0 && argv && argv[0]) ? argv[0] : "vioavr";
     // Strip path
     auto slash = prog.find_last_of("/\\");
     if (slash != std::string::npos) prog = prog.substr(slash + 1);

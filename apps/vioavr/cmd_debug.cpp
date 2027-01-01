@@ -421,6 +421,7 @@ void debug_repl(DebugSession& session) {
             if (tokens.size() > 1) {
                 try { n = std::stoi(tokens[1]); } catch (...) {}
                 if (n < 1) n = 1;
+                if (n > 1000000) n = 1000000;
             }
             g_trace_hook.show_trace = true;
             for (int i = 0; i < n; ++i) {
@@ -541,6 +542,8 @@ void debug_repl(DebugSession& session) {
             if (tokens.size() > 2) {
                 try { count = std::stoi(tokens[2]); } catch (...) {}
             }
+            if (count < 1) count = 1;
+            if (count > 4096) count = 4096;
             show_mem(session, addr, count);
             continue;
         }
@@ -555,6 +558,8 @@ void debug_repl(DebugSession& session) {
             if (tokens.size() > 2) {
                 try { count = std::stoi(tokens[2]); } catch (...) {}
             }
+            if (count < 1) count = 1;
+            if (count > 1024) count = 1024;
             show_disasm(session, addr, count);
             continue;
         }

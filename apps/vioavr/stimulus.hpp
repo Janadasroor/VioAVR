@@ -229,7 +229,10 @@ static bool parse_stimulus_flag(const std::string& key, const std::string& value
 static StimulusConfig parse_stimulus_config(const Args& args) {
     StimulusConfig config;
     for (const auto& [key, value] : args.options) {
-        parse_stimulus_flag(key, value, config);
+        if ((key == "pin" || key == "adc" || key == "uart-rx") &&
+            !parse_stimulus_flag(key, value, config)) {
+            std::cerr << "  Skipping invalid stimulus option --" << key << "\n";
+        }
     }
     // Sort by at_cycle for efficient timed dispatch
     std::sort(config.timed_stimuli.begin(), config.timed_stimuli.end(),

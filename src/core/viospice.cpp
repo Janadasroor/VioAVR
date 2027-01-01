@@ -881,16 +881,18 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
         if (device.ircoms[i].pin_address != 0) {
             for (auto* port : ports_) {
                 if (port && port->port_address() == device.ircoms[i].pin_address) {
-                    u8 port_letter = port->name()[4] - 'A';
-                    ircom->set_output_pin(port_letter, device.ircoms[i].pin_bit_index);
+                    if (port->name().size() >= 5) {
+                        u8 port_letter = static_cast<u8>(port->name()[4] - 'A');
+                        ircom->set_output_pin(port_letter, device.ircoms[i].pin_bit_index);
+                    }
                     break;
                 }
             }
         } else {
             // Default to first available GPIO port, bit 0
             for (auto* port : ports_) {
-                if (port) {
-                    ircom->set_output_pin(port->name()[4] - 'A', 0);
+                if (port && port->name().size() >= 5) {
+                    ircom->set_output_pin(static_cast<u8>(port->name()[4] - 'A'), 0);
                     break;
                 }
             }
@@ -1022,10 +1024,17 @@ VioSpice::VioSpice(const DeviceDescriptor& device)
 bool VioSpice::load_hex(std::string_view path) {
     try {
         HexImage image = HexImageLoader::load_file(path, bus_.device());
-        if (image.flash_words.empty()) return false;
+        if (image.flash_words.empty()) {
+            set_error("HEX image contains no flash data", 2);
+            return false;
+        }
         bus_.load_image(image);
         return true;
+    } catch (const std::exception& e) {
+        set_error(e.what(), 2);
+        return false;
     } catch (...) {
+        set_error("Unknown error loading HEX image", 2);
         return false;
     }
 }
@@ -1393,6 +1402,10 @@ std::string VioSpice::execute_debug_command(std::string_view command_str) {
                << "  PORT=0x" << static_cast<int>(prt) << std::dec
                << "  ";
             for (int b = 7; b >= 0; --b) {
+                if (port_idx == 0xFF) {
+                    ss << "?";
+                    continue;
+                }
                 auto ps = pin_mux_.get_state(port_idx, static_cast<u8>(b));
                 if (ps.is_output) {
                     ss << (ps.drive_level ? "1" : "0");
@@ -1496,13 +1509,16 @@ std::string VioSpice::execute_debug_command(std::string_view command_str) {
             ? static_cast<double>(snap.cycles) / static_cast<double>(snap.instructions_executed)
             : 0.0;
 
+        const u64 active_cycles = (snap.cycles >= snap.sleep_cycles)
+                                      ? (snap.cycles - snap.sleep_cycles)
+                                      : 0;
         std::stringstream ss;
         ss << "=== Execution Statistics ===\n"
            << "  Cycles:       " << snap.cycles << "\n"
            << "  Instructions: " << snap.instructions_executed << "\n"
            << "  IPC:          " << ipc << "\n"
            << "  Sleep cycles: " << snap.sleep_cycles << "\n"
-           << "  Active cycles:" << (snap.cycles - snap.sleep_cycles) << "\n";
+           << "  Active cycles:" << active_cycles << "\n";
         return ss.str();
     }
 
@@ -1541,9 +1557,16 @@ VioSpice::Snapshot VioSpice::save_snapshot() const {
 }
 
 void VioSpice::restore_snapshot(const Snapshot& snap) {
-    // Validate exact data space size before mutating state
+    // Validate exact data space size and invariants before mutating state
     auto ds = bus_.data_space();
     if (snap.data_space_copy.size() != ds.size()) {
+        return;
+    }
+    if (!std::isfinite(snap.cycle_accumulator) || snap.cycle_accumulator < 0.0) {
+        return;
+    }
+    const u32 flash_words = bus_.flash_size_words();
+    if (flash_words > 0 && snap.cpu.program_counter >= flash_words) {
         return;
     }
 

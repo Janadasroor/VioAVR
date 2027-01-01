@@ -24,6 +24,7 @@ public:
     void update_real_signal(const std::string& id, double value);
     void next_timestamp(uint64_t ns);
     void flush();
+    [[nodiscard]] bool is_open() const noexcept { return file_.is_open(); }
 
 private:
     std::ofstream file_;

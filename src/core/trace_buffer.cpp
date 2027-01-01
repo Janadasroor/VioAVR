@@ -2,8 +2,10 @@
 
 namespace vioavr::core {
 
-TraceBuffer::TraceBuffer(size_t capacity) 
-    : capacity_(capacity) 
+static constexpr size_t kMaxTraceBufferCapacity = 16U * 1024U * 1024U;
+
+TraceBuffer::TraceBuffer(size_t capacity)
+    : capacity_(capacity > kMaxTraceBufferCapacity ? kMaxTraceBufferCapacity : capacity)
 {
     buffer_.resize(capacity_);
 }

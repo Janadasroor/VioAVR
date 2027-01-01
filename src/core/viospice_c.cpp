@@ -2,10 +2,12 @@
 #include "vioavr/core/viospice.hpp"
 #include "vioavr/core/device_catalog.hpp"
 #include "vioavr/core/uart.hpp"
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <stdexcept>
+#include <type_traits>
 
 using namespace vioavr::core;
 
@@ -174,12 +176,16 @@ static VioAvrError code_to_error(int code) {
 
 VioSpiceHandle vioavr_create(const char* device_name) {
     if (!device_name) return nullptr;
-    const DeviceDescriptor* desc = DeviceCatalog::find(device_name);
-    if (!desc) {
-        desc = DeviceCatalog::find("atmega328p");
+    try {
+        const DeviceDescriptor* desc = DeviceCatalog::find(device_name);
+        if (!desc) {
+            desc = DeviceCatalog::find("atmega328p");
+        }
+        if (!desc) return nullptr;
+        return static_cast<VioSpiceHandle>(new VioSpice(*desc));
+    } catch (...) {
+        return nullptr;
     }
-    if (!desc) return nullptr;
-    return static_cast<VioSpiceHandle>(new VioSpice(*desc));
 }
 
 void vioavr_destroy(VioSpiceHandle handle) {
@@ -193,14 +199,27 @@ VioAvrError vioavr_load_hex(VioSpiceHandle handle, const char* path) {
         spice->set_error("Invalid hex file path", VIOAVR_ERR_INVALID_PARAM);
         return VIOAVR_ERR_INVALID_PARAM;
     }
-    spice->clear_error();
-    bool ok = spice->load_hex(path);
-    if (!ok) {
-        char buf[512];
-        std::snprintf(buf, sizeof(buf), "Failed to load hex file: %s", path);
-        spice->set_error(buf, VIOAVR_ERR_LOAD_FAILED);
+    try {
+        spice->clear_error();
+        bool ok = spice->load_hex(path);
+        if (!ok) {
+            char buf[512];
+            if (spice->last_error().empty()) {
+                std::snprintf(buf, sizeof(buf), "Failed to load hex file: %s", path);
+            } else {
+                std::snprintf(buf, sizeof(buf), "Failed to load hex file: %s (%s)",
+                              path, spice->last_error().c_str());
+            }
+            spice->set_error(buf, VIOAVR_ERR_LOAD_FAILED);
+        }
+        return ok ? VIOAVR_OK : VIOAVR_ERR_LOAD_FAILED;
+    } catch (const std::exception& e) {
+        spice->set_error(e.what(), VIOAVR_ERR_LOAD_FAILED);
+        return VIOAVR_ERR_LOAD_FAILED;
+    } catch (...) {
+        spice->set_error("Unknown exception in vioavr_load_hex", VIOAVR_ERR_LOAD_FAILED);
+        return VIOAVR_ERR_LOAD_FAILED;
     }
-    return ok ? VIOAVR_OK : VIOAVR_ERR_LOAD_FAILED;
 }
 
 VioAvrError vioavr_load_hex_data(VioSpiceHandle handle, const char* hex_data, size_t len) {
@@ -210,9 +229,9 @@ VioAvrError vioavr_load_hex_data(VioSpiceHandle handle, const char* hex_data, si
         spice->set_error("Empty hex data", VIOAVR_ERR_INVALID_PARAM);
         return VIOAVR_ERR_INVALID_PARAM;
     }
-    spice->clear_error();
-    std::string s(hex_data, len);
     try {
+        spice->clear_error();
+        std::string s(hex_data, len);
         HexImage image = HexImageLoader::load_text(s, spice->bus().device());
         if (image.flash_words.empty()) {
             spice->set_error("No flash data found in hex data", VIOAVR_ERR_LOAD_FAILED);
@@ -222,6 +241,9 @@ VioAvrError vioavr_load_hex_data(VioSpiceHandle handle, const char* hex_data, si
         return VIOAVR_OK;
     } catch (const std::exception& e) {
         spice->set_error(e.what(), VIOAVR_ERR_LOAD_FAILED);
+        return VIOAVR_ERR_LOAD_FAILED;
+    } catch (...) {
+        spice->set_error("Unknown exception in vioavr_load_hex_data", VIOAVR_ERR_LOAD_FAILED);
         return VIOAVR_ERR_LOAD_FAILED;
     }
 }
@@ -526,35 +548,44 @@ struct VioAvrSnapshotHeader {
 };
 static constexpr uint32_t kSnapshotMagic = 0x56494F53U; // "VIOS"
 static constexpr uint32_t kSnapshotVersion = 2U;
+static_assert(std::is_trivially_copyable_v<CpuSnapshot>, "CpuSnapshot must be trivially copyable for binary snapshots");
 
 VioAvrError vioavr_save_state(VioSpiceHandle handle, VioAvrSnapshot* snapshot) {
     auto* spice = to_spice(handle);
     if (!spice) return VIOAVR_ERR_NULL_HANDLE;
     if (!snapshot) return VIOAVR_ERR_INVALID_PARAM;
-    auto snap = spice->save_snapshot();
+    try {
+        auto snap = spice->save_snapshot();
 
-    const size_t ds_size = snap.data_space_copy.size();
-    const size_t header_size = sizeof(VioAvrSnapshotHeader);
-    if (ds_size > VIOAVR_MAX_SNAPSHOT_SIZE - header_size) {
-        spice->set_error("Snapshot too large for buffer", VIOAVR_ERR_INTERNAL);
+        const size_t ds_size = snap.data_space_copy.size();
+        const size_t header_size = sizeof(VioAvrSnapshotHeader);
+        if (ds_size > VIOAVR_MAX_SNAPSHOT_SIZE - header_size) {
+            spice->set_error("Snapshot too large for buffer", VIOAVR_ERR_INTERNAL);
+            return VIOAVR_ERR_INTERNAL;
+        }
+
+        VioAvrSnapshotHeader hdr {};
+        hdr.magic = kSnapshotMagic;
+        hdr.version = kSnapshotVersion;
+        hdr.cpu = snap.cpu;
+        hdr.cycle_accumulator = snap.cycle_accumulator;
+        hdr.cycles = snap.cycles;
+        hdr.state = static_cast<uint8_t>(snap.state);
+        hdr.ds_size = static_cast<uint64_t>(ds_size);
+
+        uint8_t* ptr = snapshot->data;
+        std::memcpy(ptr, &hdr, header_size);
+        ptr += header_size;
+        std::memcpy(ptr, snap.data_space_copy.data(), ds_size);
+        snapshot->size = static_cast<uint32_t>(header_size + ds_size);
+        return VIOAVR_OK;
+    } catch (const std::exception& e) {
+        spice->set_error(e.what(), VIOAVR_ERR_INTERNAL);
+        return VIOAVR_ERR_INTERNAL;
+    } catch (...) {
+        spice->set_error("Unknown exception in vioavr_save_state", VIOAVR_ERR_INTERNAL);
         return VIOAVR_ERR_INTERNAL;
     }
-
-    VioAvrSnapshotHeader hdr {};
-    hdr.magic = kSnapshotMagic;
-    hdr.version = kSnapshotVersion;
-    hdr.cpu = snap.cpu;
-    hdr.cycle_accumulator = snap.cycle_accumulator;
-    hdr.cycles = snap.cycles;
-    hdr.state = static_cast<uint8_t>(snap.state);
-    hdr.ds_size = static_cast<uint64_t>(ds_size);
-
-    uint8_t* ptr = snapshot->data;
-    std::memcpy(ptr, &hdr, header_size);
-    ptr += header_size;
-    std::memcpy(ptr, snap.data_space_copy.data(), ds_size);
-    snapshot->size = static_cast<uint32_t>(header_size + ds_size);
-    return VIOAVR_OK;
 }
 
 VioAvrError vioavr_restore_state(VioSpiceHandle handle, const VioAvrSnapshot* snapshot) {
@@ -575,6 +606,15 @@ VioAvrError vioavr_restore_state(VioSpiceHandle handle, const VioAvrSnapshot* sn
         return VIOAVR_ERR_INVALID_PARAM;
     }
 
+    if (!std::isfinite(hdr.cycle_accumulator) || hdr.cycle_accumulator < 0.0) {
+        return VIOAVR_ERR_INVALID_PARAM;
+    }
+
+    const uint32_t flash_words = spice->bus().flash_size_words();
+    if (flash_words > 0 && hdr.cpu.program_counter >= flash_words) {
+        return VIOAVR_ERR_INVALID_PARAM;
+    }
+
     const size_t remaining = static_cast<size_t>(snapshot->size) - header_size;
     if (hdr.ds_size != remaining || hdr.ds_size != spice->bus().data_space().size()) {
         return VIOAVR_ERR_INVALID_PARAM;
@@ -587,16 +627,24 @@ VioAvrError vioavr_restore_state(VioSpiceHandle handle, const VioAvrSnapshot* sn
         return VIOAVR_ERR_INVALID_PARAM;
     }
 
-    VioSpice::Snapshot snap;
-    snap.cpu = hdr.cpu;
-    snap.cycle_accumulator = hdr.cycle_accumulator;
-    snap.cycles = hdr.cycles;
-    snap.state = static_cast<CpuState>(hdr.state);
-    const uint8_t* ptr = snapshot->data + header_size;
-    snap.data_space_copy.assign(ptr, ptr + static_cast<size_t>(hdr.ds_size));
-    // pending_pin_changes left empty — they are stale after restore
-    spice->restore_snapshot(snap);
-    return VIOAVR_OK;
+    try {
+        VioSpice::Snapshot snap;
+        snap.cpu = hdr.cpu;
+        snap.cycle_accumulator = hdr.cycle_accumulator;
+        snap.cycles = hdr.cycles;
+        snap.state = static_cast<CpuState>(hdr.state);
+        const uint8_t* ptr = snapshot->data + header_size;
+        snap.data_space_copy.assign(ptr, ptr + static_cast<size_t>(hdr.ds_size));
+        // pending_pin_changes left empty — they are stale after restore
+        spice->restore_snapshot(snap);
+        return VIOAVR_OK;
+    } catch (const std::exception& e) {
+        spice->set_error(e.what(), VIOAVR_ERR_INTERNAL);
+        return VIOAVR_ERR_INTERNAL;
+    } catch (...) {
+        spice->set_error("Unknown exception in vioavr_restore_state", VIOAVR_ERR_INTERNAL);
+        return VIOAVR_ERR_INTERNAL;
+    }
 }
 
 VioAvrError vioavr_debug_command(VioSpiceHandle handle, const char* command, char* out_buf, size_t out_buf_len) {
