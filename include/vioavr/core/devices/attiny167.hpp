@@ -137,6 +137,13 @@ inline constexpr DeviceDescriptor attiny167 {
         }
     }},
 
+        .lin_count = 1U,
+    .lins = {{ {
+        .ctrla_address = 0xC8U,
+        .vector_index = 12U,
+        .atmega_m1_layout = true,
+    } }},
+
     .signature = { 0x1E, 0x94, 0x87 },
 
     .operating_voltage_v = 5.0,

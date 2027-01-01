@@ -18,7 +18,6 @@ void Mvio::reset() noexcept {
     intflags_ = 0;
     status_ = 0;
     int_pending_ = false;
-    vddio2_ = 0.0;
     prev_vddio2_ok_ = false;
     update_interrupt_pending();
 }
@@ -42,7 +41,8 @@ void Mvio::tick(u64) noexcept {
 }
 
 u8 Mvio::read(u16 address) noexcept {
-    u16 offset = address - desc_.intctrl_address;
+    if (desc_.intctrl_address == 0U || address < desc_.intctrl_address) return 0;
+    u16 offset = static_cast<u16>(address - desc_.intctrl_address);
     switch (offset) {
         case 0: return intctrl_;
         case 1: return intflags_;
@@ -52,7 +52,8 @@ u8 Mvio::read(u16 address) noexcept {
 }
 
 void Mvio::write(u16 address, u8 value) noexcept {
-    u16 offset = address - desc_.intctrl_address;
+    if (desc_.intctrl_address == 0U || address < desc_.intctrl_address) return;
+    u16 offset = static_cast<u16>(address - desc_.intctrl_address);
     switch (offset) {
         case 0:
             intctrl_ = value & 0x03;
@@ -85,6 +86,7 @@ bool Mvio::consume_interrupt_request(InterruptRequest& request) noexcept {
     if (int_pending_ && desc_.vector_index != 0xFF) {
         request.vector_index = desc_.vector_index;
         int_pending_ = false;
+        set_interrupt_pending(false);
         return true;
     }
     return false;

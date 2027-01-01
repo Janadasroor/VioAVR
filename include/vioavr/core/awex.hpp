@@ -61,6 +61,7 @@ private:
     u8 status_ {};
     u8 dtboth_ {};
     u8 dtbothbuf_ {};
+    bool dtbothbuf_valid_ {false};
     u8 dtls_ {};
     u8 dths_ {};
     u8 dtlsbuf_ {};

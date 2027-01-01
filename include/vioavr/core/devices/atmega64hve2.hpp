@@ -243,6 +243,13 @@ inline constexpr DeviceDescriptor atmega64hve2 {
     .dma_count = 0U,
     .dmas = {{  }},
 
+        .lin_count = 1U,
+    .lins = {{ {
+        .ctrla_address = 0xC0U,
+        .vector_index = 14U,
+        .atmega_m1_layout = true,
+    } }},
+
     .fuse_address = 0x0U,
     .lockbit_address = 0x0U,
     .signature_address = 0x0U,

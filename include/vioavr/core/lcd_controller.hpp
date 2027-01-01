@@ -2,8 +2,9 @@
 
 #include "vioavr/core/io_peripheral.hpp"
 #include "vioavr/core/device.hpp"
-#include <vector>
+#include <cmath>
 #include <string>
+#include <vector>
 
 namespace vioavr::core {
 class PinMux;
@@ -36,7 +37,11 @@ public:
     [[nodiscard]] u8 active_segments() const noexcept;
     [[nodiscard]] bool is_enabled() const noexcept { return (lcdcra_ & kLcden) != 0; }
     
-    void set_frequency(double hz) noexcept { cpu_frequency_ = hz; recalculate_timing(); }
+    void set_frequency(double hz) noexcept {
+        if (!std::isfinite(hz) || hz <= 0.0) return;
+        cpu_frequency_ = hz;
+        recalculate_timing();
+    }
 
 private:
     void update_pin_ownership() noexcept;

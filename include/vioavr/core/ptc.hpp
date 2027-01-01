@@ -25,7 +25,7 @@ public:
 
 private:
     void update_interrupt_pending() noexcept;
-    u8 reg_offset(u16 address) const noexcept;
+    u16 reg_offset(u16 address) const noexcept;
 
     PtcDescriptor desc_;
     std::array<AddressRange, 1> ranges_{};

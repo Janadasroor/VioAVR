@@ -104,22 +104,22 @@ void Timer10::tick(u64 elapsed_cycles) noexcept {
 }
 
 u8 Timer10::read(u16 address) noexcept {
-    if (address == desc_.tcnt_address) { tc4h_ = static_cast<u8>((tcnt_ >> 8U) & 0x03U); return static_cast<u8>(tcnt_ & 0xFFU); }
-    if (address == desc_.tc4h_address) return tc4h_;
-    if (address == desc_.ocra_address) return ocra_buf_ & 0xFFU;
-    if (address == desc_.ocrb_address) return ocrb_buf_ & 0xFFU;
-    if (address == desc_.ocrc_address) return ocrc_buf_ & 0xFFU;
-    if (address == desc_.ocrd_address) return ocrd_buf_ & 0xFFU;
-    if (address == desc_.tccra_address) return tccra_;
-    if (address == desc_.tccrb_address) return tccrb_;
-    if (address == desc_.tccrc_address) return tccrc_;
-    if (address == desc_.tccrd_address) return tccrd_;
-    if (address == desc_.tccre_address) return tccre_;
-    if (address == desc_.dt4_address) return dt4_;
-    if (address == desc_.timsk_address) return timsk_;
-    if (address == desc_.tifr_address) return tifr_;
+    if (desc_.tcnt_address != 0U && address == desc_.tcnt_address) { tc4h_ = static_cast<u8>((tcnt_ >> 8U) & 0x03U); return static_cast<u8>(tcnt_ & 0xFFU); }
+    if (desc_.tc4h_address != 0U && address == desc_.tc4h_address) return tc4h_;
+    if (desc_.ocra_address != 0U && address == desc_.ocra_address) return ocra_buf_ & 0xFFU;
+    if (desc_.ocrb_address != 0U && address == desc_.ocrb_address) return ocrb_buf_ & 0xFFU;
+    if (desc_.ocrc_address != 0U && address == desc_.ocrc_address) return ocrc_buf_ & 0xFFU;
+    if (desc_.ocrd_address != 0U && address == desc_.ocrd_address) return ocrd_buf_ & 0xFFU;
+    if (desc_.tccra_address != 0U && address == desc_.tccra_address) return tccra_;
+    if (desc_.tccrb_address != 0U && address == desc_.tccrb_address) return tccrb_;
+    if (desc_.tccrc_address != 0U && address == desc_.tccrc_address) return tccrc_;
+    if (desc_.tccrd_address != 0U && address == desc_.tccrd_address) return tccrd_;
+    if (desc_.tccre_address != 0U && address == desc_.tccre_address) return tccre_;
+    if (desc_.dt4_address != 0U && address == desc_.dt4_address) return dt4_;
+    if (desc_.timsk_address != 0U && address == desc_.timsk_address) return timsk_;
+    if (desc_.tifr_address != 0U && address == desc_.tifr_address) return tifr_;
     if (desc_.pllfrq_address != 0U && address == desc_.pllfrq_address) return pllfrq_;
-    if (address == desc_.pllcsr_address) {
+    if (desc_.pllcsr_address != 0U && address == desc_.pllcsr_address) {
         // Advance PLL lock counter on each read (works in both JIT and interpreter paths)
         if (pll_lock_counter_ > 0 && !pll_locked_) {
             if (pll_lock_counter_ <= 5) {
@@ -136,38 +136,38 @@ u8 Timer10::read(u16 address) noexcept {
 }
 
 void Timer10::write(u16 address, u8 value) noexcept {
-    if (address == desc_.tc4h_address) {
+    if (desc_.tc4h_address != 0U && address == desc_.tc4h_address) {
         tc4h_ = value & 0x03U;
-    } else if (address == desc_.tcnt_address) {
+    } else if (desc_.tcnt_address != 0U && address == desc_.tcnt_address) {
         tcnt_ = (static_cast<u16>(tc4h_) << 8) | value;
-    } else if (address == desc_.ocra_address) {
+    } else if (desc_.ocra_address != 0U && address == desc_.ocra_address) {
         ocra_buf_ = (static_cast<u16>(tc4h_) << 8) | value;
-        if (!(tccra_ & 0x03U) || (tccrb_ & desc_.cs_mask) == 0U) ocra_ = ocra_buf_;
-    } else if (address == desc_.ocrb_address) {
+        if (!(tccra_ & 0x02U) || (tccrb_ & desc_.cs_mask) == 0U) ocra_ = ocra_buf_; // PWM4A is TCCR4A bit 1
+    } else if (desc_.ocrb_address != 0U && address == desc_.ocrb_address) {
         ocrb_buf_ = (static_cast<u16>(tc4h_) << 8) | value;
-        if (!(tccra_ & 0x03U) || (tccrb_ & desc_.cs_mask) == 0U) ocrb_ = ocrb_buf_;
-    } else if (address == desc_.ocrc_address) {
+        if (!(tccra_ & 0x01U) || (tccrb_ & desc_.cs_mask) == 0U) ocrb_ = ocrb_buf_; // PWM4B is TCCR4A bit 0
+    } else if (desc_.ocrc_address != 0U && address == desc_.ocrc_address) {
         ocrc_buf_ = (static_cast<u16>(tc4h_) << 8) | value;
         ocrc_ = ocrc_buf_;
-    } else if (address == desc_.ocrd_address) {
+    } else if (desc_.ocrd_address != 0U && address == desc_.ocrd_address) {
         ocrd_buf_ = (static_cast<u16>(tc4h_) << 8) | value;
         if (!(tccrc_ & 0x01U) || (tccrb_ & desc_.cs_mask) == 0U) ocrd_ = ocrd_buf_; // PWM4D is TCCR4C bit 0
-    } else if (address == desc_.tccra_address) {
+    } else if (desc_.tccra_address != 0U && address == desc_.tccra_address) {
         tccra_ = value;
-    } else if (address == desc_.tccrb_address) {
+    } else if (desc_.tccrb_address != 0U && address == desc_.tccrb_address) {
         tccrb_ = value;
-    } else if (address == desc_.tccrc_address) {
+    } else if (desc_.tccrc_address != 0U && address == desc_.tccrc_address) {
         tccrc_ = value;
-    } else if (address == desc_.tccrd_address) {
+    } else if (desc_.tccrd_address != 0U && address == desc_.tccrd_address) {
         tccrd_ = value;
-    } else if (address == desc_.tccre_address) {
+    } else if (desc_.tccre_address != 0U && address == desc_.tccre_address) {
         tccre_ = value;
-    } else if (address == desc_.dt4_address) {
+    } else if (desc_.dt4_address != 0U && address == desc_.dt4_address) {
         dt4_ = value;
-    } else if (address == desc_.timsk_address) {
+    } else if (desc_.timsk_address != 0U && address == desc_.timsk_address) {
         timsk_ = value;
         update_interrupt_pending();
-    } else if (address == desc_.tifr_address) {
+    } else if (desc_.tifr_address != 0U && address == desc_.tifr_address) {
         tifr_ &= ~value;
         update_interrupt_pending();
     } else if (desc_.pllfrq_address != 0U && address == desc_.pllfrq_address) {
@@ -178,7 +178,7 @@ void Timer10::write(u16 address, u8 value) noexcept {
         static constexpr u8 kRatio[4] = {1U, 6U, 4U, 3U};
         pll_enabled_ = (plltm != 0U) && ((pllcsr_ & 0x02U) != 0U);
         clock_ratio_ = pll_enabled_ ? kRatio[plltm] : 1U;
-    } else if (address == desc_.pllcsr_address) {
+    } else if (desc_.pllcsr_address != 0U && address == desc_.pllcsr_address) {
         pllcsr_ = value;
         if (desc_.pllfrq_address == 0U) {
             // ATtiny85/classic Timer10 uses PLLCSR.PCKE (bit 2) gated by PLLE (bit 1)
@@ -211,10 +211,10 @@ bool Timer10::pending_interrupt_request(InterruptRequest& request) const noexcep
 }
 
 bool Timer10::consume_interrupt_request(InterruptRequest& request) noexcept {
-    if (request.vector_index == desc_.compare_a_vector_index && (tifr_ & 0x40U) && (timsk_ & 0x40U)) { tifr_ &= 0xBFU; update_interrupt_pending(); return true; }
-    if (request.vector_index == desc_.compare_b_vector_index && (tifr_ & 0x20U) && (timsk_ & 0x20U)) { tifr_ &= 0xDFU; update_interrupt_pending(); return true; }
-    if (request.vector_index == desc_.compare_d_vector_index && (tifr_ & 0x80U) && (timsk_ & 0x80U)) { tifr_ &= 0x7FU; update_interrupt_pending(); return true; }
-    if (request.vector_index == desc_.overflow_vector_index && (tifr_ & 0x04U) && (timsk_ & 0x04U)) { tifr_ &= 0xFBU; update_interrupt_pending(); return true; }
+    if (desc_.compare_a_vector_index != 0U && request.vector_index == desc_.compare_a_vector_index && (tifr_ & 0x40U) && (timsk_ & 0x40U)) { tifr_ &= 0xBFU; update_interrupt_pending(); return true; }
+    if (desc_.compare_b_vector_index != 0U && request.vector_index == desc_.compare_b_vector_index && (tifr_ & 0x20U) && (timsk_ & 0x20U)) { tifr_ &= 0xDFU; update_interrupt_pending(); return true; }
+    if (desc_.compare_d_vector_index != 0U && request.vector_index == desc_.compare_d_vector_index && (tifr_ & 0x80U) && (timsk_ & 0x80U)) { tifr_ &= 0x7FU; update_interrupt_pending(); return true; }
+    if (desc_.overflow_vector_index != 0U && request.vector_index == desc_.overflow_vector_index && (tifr_ & 0x04U) && (timsk_ & 0x04U)) { tifr_ &= 0xFBU; update_interrupt_pending(); return true; }
     return false;
 }
 

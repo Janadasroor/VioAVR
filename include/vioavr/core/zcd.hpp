@@ -36,6 +36,7 @@ public:
 private:
     void sample_analog();
     void set_state(bool high) noexcept;
+    void update_interrupt_pending() noexcept;
 
     ZcdDescriptor desc_;
     std::array<AddressRange, 1> ranges_{};

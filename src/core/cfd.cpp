@@ -20,6 +20,7 @@ void Cfd::reset() noexcept {
     intctrl_ = 0;
     int_pending_ = false;
     edge_counter_ = 0;
+    set_interrupt_pending(false);
 }
 
 void Cfd::on_edge() noexcept {
@@ -42,7 +43,8 @@ void Cfd::tick(u64 elapsed_cycles) noexcept {
 }
 
 u8 Cfd::read(u16 address) noexcept {
-    u16 offset = address - desc_.xfdcsr_address;
+    if (desc_.xfdcsr_address == 0U || address < desc_.xfdcsr_address) return 0;
+    u16 offset = static_cast<u16>(address - desc_.xfdcsr_address);
     switch (offset) {
         case 0: return xfdcsr_;
         case 1: return clkdiv_;
@@ -53,7 +55,8 @@ u8 Cfd::read(u16 address) noexcept {
 }
 
 void Cfd::write(u16 address, u8 value) noexcept {
-    u16 offset = address - desc_.xfdcsr_address;
+    if (desc_.xfdcsr_address == 0U || address < desc_.xfdcsr_address) return;
+    u16 offset = static_cast<u16>(address - desc_.xfdcsr_address);
     switch (offset) {
         case 0: xfdcsr_ = (xfdcsr_ & 0x02U) | (value & 0xFDU); break;
         case 1: clkdiv_ = value; break;
@@ -70,6 +73,7 @@ void Cfd::write(u16 address, u8 value) noexcept {
 
 void Cfd::update_interrupt_pending() noexcept {
     int_pending_ = (intflags_ & intctrl_) != 0U;
+    set_interrupt_pending(int_pending_);
 }
 
 bool Cfd::pending_interrupt_request(InterruptRequest& request) const noexcept {

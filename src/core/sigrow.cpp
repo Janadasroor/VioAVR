@@ -4,7 +4,8 @@ namespace vioavr::core {
 
 SigRow::SigRow(const SigRowDescriptor& desc) noexcept : desc_(desc) {
     if (desc_.base_address != 0U && desc_.size > 0U) {
-        ranges_[0] = {desc_.base_address, static_cast<u16>(desc_.base_address + desc_.size - 1U)};
+        const u32 end = static_cast<u32>(desc_.base_address) + static_cast<u32>(desc_.size) - 1U;
+        ranges_[0] = {desc_.base_address, static_cast<u16>(end > 0xFFFFU ? 0xFFFFU : end)};
     }
 }
 
@@ -14,7 +15,7 @@ std::span<const AddressRange> SigRow::mapped_ranges() const noexcept {
 }
 
 u8 SigRow::read(u16 address) noexcept {
-    if (desc_.size == 0U || address < desc_.base_address) return 0U;
+    if (desc_.base_address == 0U || desc_.size == 0U || address < desc_.base_address) return 0U;
     const u16 offset = static_cast<u16>(address - desc_.base_address);
     if (offset >= desc_.size) return 0U;
 
@@ -36,7 +37,8 @@ u8 SigRow::read(u16 address) noexcept {
 UserRow::UserRow(const UserRowDescriptor& desc)
     : desc_(desc), bytes_(desc.size, 0xFFU) {
     if (desc_.base_address != 0U && desc_.size > 0U) {
-        ranges_[0] = {desc_.base_address, static_cast<u16>(desc_.base_address + desc_.size - 1U)};
+        const u32 end = static_cast<u32>(desc_.base_address) + static_cast<u32>(desc_.size) - 1U;
+        ranges_[0] = {desc_.base_address, static_cast<u16>(end > 0xFFFFU ? 0xFFFFU : end)};
     }
 }
 

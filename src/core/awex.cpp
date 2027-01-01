@@ -48,6 +48,7 @@ void Awex::reset() noexcept {
     status_ = 0;
     dtboth_ = 0;
     dtbothbuf_ = 0;
+    dtbothbuf_valid_ = false;
     dtls_ = 0;
     dths_ = 0;
     dtlsbuf_ = 0;
@@ -106,8 +107,9 @@ void Awex::on_update() noexcept {
     if (status_ & 0x04U) { // DTHSBUFV
         dths_ = dthsbuf_;
     }
-    if ((status_ & 0x06U) == 0x06U) {
+    if (dtbothbuf_valid_) {
         dtboth_ = dtbothbuf_;
+        dtbothbuf_valid_ = false;
     }
     status_ &= static_cast<u8>(~0x06U); // Clear DTLSBUFV | DTHSBUFV
     drive_outputs();
@@ -151,54 +153,55 @@ bool Awex::get_dl_level(u8 ch) const noexcept {
 }
 
 u8 Awex::read(u16 address) noexcept {
-    if (address == desc_.ctrl_address) return ctrl_;
-    if (address == desc_.fdemask_address) return fdemask_;
-    if (address == desc_.fdctrl_address) return fdctrl_;
-    if (address == desc_.status_address) return status_;
-    if (address == desc_.dtboth_address) return dtboth_;
-    if (address == desc_.dtbothbuf_address) return dtbothbuf_;
-    if (address == desc_.dtls_address) return dtls_;
-    if (address == desc_.dths_address) return dths_;
-    if (address == desc_.dtlsbuf_address) return dtlsbuf_;
-    if (address == desc_.dthsbuf_address) return dthsbuf_;
-    if (address == desc_.outoven_address) return outoven_;
+    if (desc_.ctrl_address != 0U && address == desc_.ctrl_address) return ctrl_;
+    if (desc_.fdemask_address != 0U && address == desc_.fdemask_address) return fdemask_;
+    if (desc_.fdctrl_address != 0U && address == desc_.fdctrl_address) return fdctrl_;
+    if (desc_.status_address != 0U && address == desc_.status_address) return status_;
+    if (desc_.dtboth_address != 0U && address == desc_.dtboth_address) return dtboth_;
+    if (desc_.dtbothbuf_address != 0U && address == desc_.dtbothbuf_address) return dtbothbuf_;
+    if (desc_.dtls_address != 0U && address == desc_.dtls_address) return dtls_;
+    if (desc_.dths_address != 0U && address == desc_.dths_address) return dths_;
+    if (desc_.dtlsbuf_address != 0U && address == desc_.dtlsbuf_address) return dtlsbuf_;
+    if (desc_.dthsbuf_address != 0U && address == desc_.dthsbuf_address) return dthsbuf_;
+    if (desc_.outoven_address != 0U && address == desc_.outoven_address) return outoven_;
     return 0;
 }
 
 void Awex::write(u16 address, u8 value) noexcept {
-    if (address == desc_.ctrl_address) {
+    if (desc_.ctrl_address != 0U && address == desc_.ctrl_address) {
         ctrl_ = value & 0x3F;
         drive_outputs();
     }
-    else if (address == desc_.fdemask_address) fdemask_ = value;
-    else if (address == desc_.fdctrl_address) {
+    else if (desc_.fdemask_address != 0U && address == desc_.fdemask_address) fdemask_ = value;
+    else if (desc_.fdctrl_address != 0U && address == desc_.fdctrl_address) {
         fdctrl_ = value & 0x17;
     }
-    else if (address == desc_.status_address) {
+    else if (desc_.status_address != 0U && address == desc_.status_address) {
         status_ &= ~value; // W1C (FDF, DTHSBUFV, DTLSBUFV)
         drive_outputs();
     }
-    else if (address == desc_.dtboth_address) {
+    else if (desc_.dtboth_address != 0U && address == desc_.dtboth_address) {
         dtboth_ = value;
         drive_outputs();
     }
-    else if (address == desc_.dtbothbuf_address) {
+    else if (desc_.dtbothbuf_address != 0U && address == desc_.dtbothbuf_address) {
         dtbothbuf_ = value;
+        dtbothbuf_valid_ = true;
         dtlsbuf_ = value;
         dthsbuf_ = value;
         status_ |= 0x06U; // DTLSBUFV | DTHSBUFV
     }
-    else if (address == desc_.dtls_address) dtls_ = value;
-    else if (address == desc_.dths_address) dths_ = value;
-    else if (address == desc_.dtlsbuf_address) {
+    else if (desc_.dtls_address != 0U && address == desc_.dtls_address) dtls_ = value;
+    else if (desc_.dths_address != 0U && address == desc_.dths_address) dths_ = value;
+    else if (desc_.dtlsbuf_address != 0U && address == desc_.dtlsbuf_address) {
         dtlsbuf_ = value;
         status_ |= 0x02U; // DTLSBUFV
     }
-    else if (address == desc_.dthsbuf_address) {
+    else if (desc_.dthsbuf_address != 0U && address == desc_.dthsbuf_address) {
         dthsbuf_ = value;
         status_ |= 0x04U; // DTHSBUFV
     }
-    else if (address == desc_.outoven_address) {
+    else if (desc_.outoven_address != 0U && address == desc_.outoven_address) {
         outoven_ = value & 0xFF;
         drive_outputs();
     }

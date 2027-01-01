@@ -139,6 +139,25 @@ inline constexpr DeviceDescriptor avr32eb28 {
         }
     }},
 
+    .wex_count = 1U,
+    .wexs = {{
+        {
+            .ctrl_address      = 0x0C80U, // CTRLA
+            .dtboth_address    = 0x0C92U, // DTBOTH
+            .dtls_address      = 0x0C90U, // DTLS
+            .dths_address      = 0x0C91U, // DTHS
+            .dtbothbuf_address = 0x0C9AU, // DTBOTHBUF
+            .dtlsbuf_address   = 0x0C98U, // DTLSBUF
+            .dthsbuf_address   = 0x0C99U, // DTHSBUF
+            .outovdis_address  = 0x0C97U, // OUTOVEN
+            .pgm_address       = 0x0C94U, // PGMOVR
+            .pgv_address       = 0x0C95U, // PGMOUT
+            .pgvbuf_address    = 0x0C9DU, // PGMOUTBUF
+            .status_address    = 0x0C8FU, // STATUS
+            .faultctrl_address = 0x0C8AU, // FAULTCTRL
+        },
+    }},
+
     .rtc_count = 1U,
     .timers_rtc = {{
         {

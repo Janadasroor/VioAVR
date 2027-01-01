@@ -44,11 +44,11 @@ std::span<const AddressRange> NvmCtrl::mapped_ranges() const noexcept {
 }
 
 u8 NvmCtrl::read(u16 address) noexcept {
-    if (address == desc_.ctrla_address) return ctrla_;
-    if (address == desc_.ctrlb_address) return ctrlb_;
-    if (address == desc_.status_address) return status_;
-    if (address == desc_.intctrl_address) return intctrl_;
-    if (address == desc_.intflags_address) return intflags_;
+    if (desc_.ctrla_address != 0U && address == desc_.ctrla_address) return ctrla_;
+    if (desc_.ctrlb_address != 0U && address == desc_.ctrlb_address) return ctrlb_;
+    if (desc_.status_address != 0U && address == desc_.status_address) return status_;
+    if (desc_.intctrl_address != 0U && address == desc_.intctrl_address) return intctrl_;
+    if (desc_.intflags_address != 0U && address == desc_.intflags_address) return intflags_;
     
     if (desc_.data_address != 0U) {
         if (address == desc_.data_address) return static_cast<u8>(data_ & 0xFFU);

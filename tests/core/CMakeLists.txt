@@ -538,6 +538,7 @@ add_doctest_group(vioavr_cross_peripheral_cosim_stress_test cross_peripheral_cos
 add_doctest_group(vioavr_gcc_firmware_memory_peripherals gcc_firmware_memory_peripherals_test.cpp)
 target_compile_definitions(vioavr_gcc_firmware_memory_peripherals PRIVATE VIOAVR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_doctest_group(vioavr_wave_t_cpu_dma_ebi_rtc_lin wave_t_cpu_dma_ebi_rtc_lin_test.cpp)
+add_doctest_group(vioavr_wave_u_peripherals_descriptors wave_u_peripherals_descriptors_test.cpp)
 add_doctest_group(vioavr_tests ${ALL_DOCTEST_SRCS})
 target_precompile_headers(vioavr_tests PRIVATE
     "doctest.h"

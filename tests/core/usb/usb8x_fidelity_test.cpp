@@ -411,7 +411,9 @@ TEST_CASE("USB8x — simulate_in_token consumes CPU-written data") {
     // FIFO should now be empty
     CHECK(usb.fifo_count() == 0);
 
-    // TRANS flag should be cleared
+    // TRANS flag is sticky W1C — remains set until firmware clears it
+    CHECK((usb.read(d.intflagsb_address) & 0x02) != 0);
+    usb.write(d.intflagsb_address, 0x02U);
     CHECK((usb.read(d.intflagsb_address) & 0x02) == 0);
 
     // get_endpoint_data should return what the SIE read

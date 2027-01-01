@@ -23,13 +23,13 @@ Opamp::Opamp(const OpampDescriptor& desc, u8 instance_index) noexcept
     : name_("OPAMP" + std::to_string(instance_index)),
       desc_(desc), instance_index_(instance_index)
 {
-    if (desc_.ctrla_address != 0) {
-        ranges_[0] = {desc_.ctrla_address, static_cast<u16>(desc_.muxctrl_address)};
+    if (desc_.ctrla_address != 0U && desc_.muxctrl_address >= desc_.ctrla_address) {
+        ranges_[0] = {desc_.ctrla_address, desc_.muxctrl_address};
     }
 }
 
 std::span<const AddressRange> Opamp::mapped_ranges() const noexcept {
-    return {ranges_.data(), desc_.ctrla_address != 0 ? 1U : 0U};
+    return {ranges_.data(), (ranges_[0].begin != 0U || ranges_[0].end != 0U) ? 1U : 0U};
 }
 
 void Opamp::reset() noexcept {
@@ -93,18 +93,18 @@ void Opamp::tick(u64) noexcept {
 }
 
 u8 Opamp::read(u16 address) noexcept {
-    if (address == desc_.ctrla_address) return ctrla_;
-    if (address == desc_.ctrlb_address) return ctrlb_;
-    if (address == desc_.resctrl_address) return resctrl_;
-    if (address == desc_.muxctrl_address) return muxctrl_;
+    if (desc_.ctrla_address != 0U && address == desc_.ctrla_address) return ctrla_;
+    if (desc_.ctrlb_address != 0U && address == desc_.ctrlb_address) return ctrlb_;
+    if (desc_.resctrl_address != 0U && address == desc_.resctrl_address) return resctrl_;
+    if (desc_.muxctrl_address != 0U && address == desc_.muxctrl_address) return muxctrl_;
     return 0;
 }
 
 void Opamp::write(u16 address, u8 value) noexcept {
-    if (address == desc_.ctrla_address) ctrla_ = value;
-    else if (address == desc_.ctrlb_address) ctrlb_ = value;
-    else if (address == desc_.resctrl_address) resctrl_ = value;
-    else if (address == desc_.muxctrl_address) muxctrl_ = value;
+    if (desc_.ctrla_address != 0U && address == desc_.ctrla_address) ctrla_ = value;
+    else if (desc_.ctrlb_address != 0U && address == desc_.ctrlb_address) ctrlb_ = value;
+    else if (desc_.resctrl_address != 0U && address == desc_.resctrl_address) resctrl_ = value;
+    else if (desc_.muxctrl_address != 0U && address == desc_.muxctrl_address) muxctrl_ = value;
 }
 
 } // namespace vioavr::core

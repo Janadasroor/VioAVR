@@ -12,6 +12,7 @@ At90Amplifier::At90Amplifier(std::string_view name, const AmplifierDescriptor& d
 }
 
 std::span<const AddressRange> At90Amplifier::mapped_ranges() const noexcept {
+    if (desc_.ampcsr_address == 0U) return {};
     return {&range_, 1};
 }
 
@@ -28,13 +29,13 @@ void At90Amplifier::tick(u64) noexcept {
 }
 
 u8 At90Amplifier::read(u16 address) noexcept {
-    if (address == desc_.ampcsr_address) return ampcsr_;
+    if (desc_.ampcsr_address != 0U && address == desc_.ampcsr_address) return ampcsr_;
     return 0;
 }
 
 void At90Amplifier::write(u16 address, u8 value) noexcept {
     Logger::debug("AMP write: addr=" + Logger::hex(address) + " val=" + Logger::hex(value));
-    if (address == desc_.ampcsr_address) {
+    if (desc_.ampcsr_address != 0U && address == desc_.ampcsr_address) {
         const u8 old = ampcsr_;
         ampcsr_ = value;
         if ((old ^ ampcsr_) & desc_.ampen_mask) {

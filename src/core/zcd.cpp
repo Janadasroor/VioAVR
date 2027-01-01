@@ -28,12 +28,17 @@ std::span<const AddressRange> Zcd::mapped_ranges() const noexcept {
     return {ranges_.data(), desc_.ctrla_address != 0 ? 1U : 0U};
 }
 
+void Zcd::update_interrupt_pending() noexcept {
+    set_interrupt_pending(int_pending_ && (status_ & 0x01U) && (intctrl_ & 0x03U) != 0U && desc_.vector_index != 0xFF);
+}
+
 void Zcd::reset() noexcept {
     ctrla_ = 0;
     intctrl_ = 0;
     status_ = 0;
     int_pending_ = false;
     sampled_ = false;
+    update_interrupt_pending();
 }
 
 void Zcd::set_state(bool high) noexcept {
@@ -52,6 +57,7 @@ void Zcd::set_state(bool high) noexcept {
     if (fire) {
         status_ |= 0x01U;
         int_pending_ = true;
+        update_interrupt_pending();
     }
 }
 
@@ -83,29 +89,31 @@ bool Zcd::on_external_pin_change(u16 pin_address, u8 bit_index, PinLevel level) 
 }
 
 u8 Zcd::read(u16 address) noexcept {
-    if (address == desc_.ctrla_address) return ctrla_;
-    if (desc_.intctrl_address != 0 && address == desc_.intctrl_address) return intctrl_;
-    if (desc_.status_address != 0 && address == desc_.status_address) return status_;
-    if (desc_.intctrl_address == 0 && address == desc_.ctrla_address + 1U) return intctrl_;
-    if (desc_.status_address == 0 && address == desc_.ctrla_address + 2U) return status_;
+    if (desc_.ctrla_address != 0U && address == desc_.ctrla_address) return ctrla_;
+    if (desc_.intctrl_address != 0U && address == desc_.intctrl_address) return intctrl_;
+    if (desc_.status_address != 0U && address == desc_.status_address) return status_;
+    if (desc_.ctrla_address != 0U && desc_.intctrl_address == 0U && address == static_cast<u16>(desc_.ctrla_address + 2U)) return intctrl_;
+    if (desc_.ctrla_address != 0U && desc_.status_address == 0U && address == static_cast<u16>(desc_.ctrla_address + 3U)) return status_;
     return 0;
 }
 
 void Zcd::write(u16 address, u8 value) noexcept {
-    if (address == desc_.ctrla_address) {
+    if (desc_.ctrla_address != 0U && address == desc_.ctrla_address) {
         ctrla_ = value & 0xFFU;
         return;
     }
-    if ((desc_.intctrl_address != 0 && address == desc_.intctrl_address) ||
-        (desc_.intctrl_address == 0 && address == desc_.ctrla_address + 1U)) {
+    if ((desc_.intctrl_address != 0U && address == desc_.intctrl_address) ||
+        (desc_.ctrla_address != 0U && desc_.intctrl_address == 0U && address == static_cast<u16>(desc_.ctrla_address + 2U))) {
         intctrl_ = value & 0x03U;
         int_pending_ = (intctrl_ != 0U) && ((status_ & 0x01U) != 0U);
+        update_interrupt_pending();
         return;
     }
-    if ((desc_.status_address != 0 && address == desc_.status_address) ||
-        (desc_.status_address == 0 && address == desc_.ctrla_address + 2U)) {
+    if ((desc_.status_address != 0U && address == desc_.status_address) ||
+        (desc_.ctrla_address != 0U && desc_.status_address == 0U && address == static_cast<u16>(desc_.ctrla_address + 3U))) {
         status_ &= static_cast<u8>(~(value & 0x01U));
         int_pending_ = (intctrl_ != 0U) && ((status_ & 0x01U) != 0U);
+        update_interrupt_pending();
         return;
     }
 }
@@ -122,6 +130,7 @@ bool Zcd::consume_interrupt_request(InterruptRequest& request) noexcept {
     if (int_pending_ && (status_ & 0x01U) && (intctrl_ & 0x03U) != 0U && desc_.vector_index != 0xFF) {
         request.vector_index = desc_.vector_index;
         int_pending_ = false;
+        update_interrupt_pending();
         return true;
     }
     return false;

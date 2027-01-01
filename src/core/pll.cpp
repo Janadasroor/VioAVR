@@ -8,6 +8,7 @@ PllController::PllController(u16 address) : address_(address), pllcsr_(0), lock_
 }
 
 std::span<const AddressRange> PllController::mapped_ranges() const noexcept {
+    if (address_ == 0U) return {};
     return ranges_;
 }
 
@@ -28,12 +29,12 @@ void PllController::tick(u64 elapsed_cycles) noexcept {
 }
 
 u8 PllController::read(u16 address) noexcept {
-    if (address == address_) return pllcsr_;
+    if (address_ != 0U && address == address_) return pllcsr_;
     return 0;
 }
 
 void PllController::write(u16 address, u8 value) noexcept {
-    if (address == address_) {
+    if (address_ != 0U && address == address_) {
         bool was_enabled = pllcsr_ & 0x02U;
         bool is_enabled = value & 0x02U;
         

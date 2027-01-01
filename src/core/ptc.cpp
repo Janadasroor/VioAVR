@@ -60,14 +60,16 @@ void Ptc::reset() noexcept {
     conversion_cycles_ = 0;
     conversion_start_cycle_ = 0;
     int_pending_ = false;
+    set_interrupt_pending(false);
 }
 
-u8 Ptc::reg_offset(u16 address) const noexcept {
-    return static_cast<u8>(address - desc_.base_address);
+u16 Ptc::reg_offset(u16 address) const noexcept {
+    if (desc_.base_address == 0U || address < desc_.base_address) return 0xFFFFU;
+    return static_cast<u16>(address - desc_.base_address);
 }
 
 u8 Ptc::read(u16 address) noexcept {
-    u8 offset = reg_offset(address);
+    u16 offset = reg_offset(address);
     if (offset > 0x0D) return 0;
 
     switch (offset) {
@@ -89,7 +91,7 @@ u8 Ptc::read(u16 address) noexcept {
 }
 
 void Ptc::write(u16 address, u8 value) noexcept {
-    u8 offset = reg_offset(address);
+    u16 offset = reg_offset(address);
     if (offset > 0x0D) return;
 
     switch (offset) {
@@ -104,7 +106,9 @@ void Ptc::write(u16 address, u8 value) noexcept {
             conversion_cycles_ = 0;
         } else {
             converting_ = false;
+            conversion_cycles_ = 0;
             int_pending_ = false;
+            set_interrupt_pending(false);
         }
         break;
     case REG_CTRLB:    ctrlb_ = value; break;
@@ -182,6 +186,7 @@ void Ptc::update_interrupt_pending() noexcept {
     if ((intctrl_ & INT_EOC) && (intflags_ & INT_EOC)) any_enabled = true;
     if ((intctrl_ & INT_WCOMP) && (intflags_ & INT_WCOMP)) any_enabled = true;
     int_pending_ = any_enabled;
+    set_interrupt_pending(int_pending_);
 }
 
 } // namespace vioavr::core

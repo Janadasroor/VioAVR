@@ -4,8 +4,13 @@ namespace vioavr::core {
 
 Usb8x::Usb8x(const Usb8xDescriptor& desc) noexcept
     : desc_(desc) {
-    u16 range_end = 0;
-    auto update = [&](u16 addr) { if (addr > range_end) range_end = addr; };
+    u16 range_begin = 0xFFFFU;
+    u16 range_end = 0U;
+    auto update = [&](u16 addr) {
+        if (addr == 0U) return;
+        if (addr < range_begin) range_begin = addr;
+        if (addr > range_end) range_end = addr;
+    };
     update(desc_.ctrla_address);
     update(desc_.ctrlb_address);
     update(desc_.busstate_address);
@@ -23,8 +28,8 @@ Usb8x::Usb8x(const Usb8xDescriptor& desc) noexcept
     update(desc_.cal0_address);
     update(desc_.cal1_address);
     update(desc_.pllcsr_address);
-    if (desc_.ctrla_address != 0 && range_end > desc_.ctrla_address) {
-        ranges_[0] = {desc_.ctrla_address, range_end};
+    if (range_begin <= range_end) {
+        ranges_[0] = {range_begin, range_end};
     }
     if (desc_.usb_pll_frequency_hz > 0) {
         sof_frame_cycles_ = desc_.usb_pll_frequency_hz / 1000ULL;
@@ -34,7 +39,7 @@ Usb8x::Usb8x(const Usb8xDescriptor& desc) noexcept
 }
 
 std::span<const AddressRange> Usb8x::mapped_ranges() const noexcept {
-    if (desc_.ctrla_address != 0) return ranges_;
+    if (ranges_[0].begin != 0U || ranges_[0].end != 0U) return ranges_;
     return {};
 }
 
@@ -72,6 +77,7 @@ void Usb8x::reset() noexcept {
         ep.stalled = false;
         ep.data_count = 0;
     }
+    update_interrupt_state();
 }
 
 void Usb8x::detect_setup_packet() noexcept {
@@ -90,6 +96,7 @@ void Usb8x::detect_setup_packet() noexcept {
         ep0_wLength_ = static_cast<u16>(ep0_setup_pkt_[6]) |
                        (static_cast<u16>(ep0_setup_pkt_[7]) << 8);
         ep0_stalled_ = false;
+        ep0_setup_count_ = 0;
         intflagsb_ |= 0x04;
     }
 }
@@ -126,12 +133,12 @@ void Usb8x::update_interrupt_state() noexcept {
 }
 
 u8 Usb8x::read(u16 address) noexcept {
-    if (address == desc_.ctrla_address) return ctrla_;
-    if (address == desc_.ctrlb_address) return ctrlb_;
-    if (address == desc_.busstate_address) return busstate_;
-    if (address == desc_.addr_address) return addr_;
-    if (address == desc_.fifowp_address) return fifowp_;
-    if (address == desc_.fiforp_address) {
+    if (desc_.ctrla_address != 0U && address == desc_.ctrla_address) return ctrla_;
+    if (desc_.ctrlb_address != 0U && address == desc_.ctrlb_address) return ctrlb_;
+    if (desc_.busstate_address != 0U && address == desc_.busstate_address) return busstate_;
+    if (desc_.addr_address != 0U && address == desc_.addr_address) return addr_;
+    if (desc_.fifowp_address != 0U && address == desc_.fifowp_address) return fifowp_;
+    if (desc_.fiforp_address != 0U && address == desc_.fiforp_address) {
         // Return unread OUT/SETUP data first (isolated from IN FIFO; USB8X-02).
         if (out_fifo_count_ > 0) {
             u8 byte = out_fifo_buf_[out_fifo_rp_];
@@ -162,10 +169,10 @@ u8 Usb8x::read(u16 address) noexcept {
 }
 
 void Usb8x::write(u16 address, u8 value) noexcept {
-    if (address == desc_.ctrla_address) {
+    if (desc_.ctrla_address != 0U && address == desc_.ctrla_address) {
         ctrla_ = value;
     }
-    else if (address == desc_.ctrlb_address) {
+    else if (desc_.ctrlb_address != 0U && address == desc_.ctrlb_address) {
         ctrlb_ = value;
         if (ctrlb_ & 0x01) {
             busstate_ = 0;
@@ -178,27 +185,27 @@ void Usb8x::write(u16 address, u8 value) noexcept {
         }
         prev_bus_state_ = busstate_ & 0x03U;
     }
-    else if (address == desc_.busstate_address) {
+    else if (desc_.busstate_address != 0U && address == desc_.busstate_address) {
         u8 old = busstate_ & 0x03U;
         busstate_ = value;
         u8 new_s = busstate_ & 0x03U;
         handle_bus_state_change(old, new_s);
         prev_bus_state_ = new_s;
     }
-    else if (address == desc_.addr_address) {
+    else if (desc_.addr_address != 0U && address == desc_.addr_address) {
         addr_ = value;
     }
-    else if (address == desc_.fifowp_address) {
-        fifowp_ = value;
+    else if (desc_.fifowp_address != 0U && address == desc_.fifowp_address) {
         if (fifo_count_ < 64) {
             fifo_buf_[fifo_wp_] = value;
             fifo_wp_ = (fifo_wp_ + 1) & 0x3F;
+            fifowp_ = fifo_wp_;
             ++fifo_count_;
             intflagsb_ |= 0x02;
             detect_setup_packet();
         }
     }
-    else if (address == desc_.fiforp_address) {
+    else if (desc_.fiforp_address != 0U && address == desc_.fiforp_address) {
         fiforp_ = value;
     }
     else if (desc_.intctrla_address != 0U && address == desc_.intctrla_address) {
@@ -228,6 +235,7 @@ void Usb8x::write(u16 address, u8 value) noexcept {
     else if (desc_.pllcsr_address != 0U && address == desc_.pllcsr_address) {
         pllcsr_ = value;
     }
+    update_interrupt_state();
 }
 
 bool Usb8x::pending_interrupt_request(InterruptRequest& request) const noexcept {
@@ -275,6 +283,7 @@ void Usb8x::simulate_usb_reset() noexcept {
         ep.stalled = false;
         ep.data_count = 0;
     }
+    update_interrupt_state();
 }
 
 void Usb8x::simulate_setup_packet(const SetupPacket& setup) noexcept {
@@ -316,6 +325,7 @@ void Usb8x::simulate_setup_packet(const SetupPacket& setup) noexcept {
     ep0.data_count = 8;
 
     intflagsb_ |= 0x04; // SETUP flag
+    update_interrupt_state();
 }
 
 void Usb8x::simulate_out_packet(u8 ep_num, std::span<const u8> data) noexcept {
@@ -348,6 +358,7 @@ void Usb8x::simulate_out_packet(u8 ep_num, std::span<const u8> data) noexcept {
     ep.data_toggle = !ep.data_toggle;
 
     intflagsb_ |= 0x02; // TRANS flag
+    update_interrupt_state();
 }
 
 bool Usb8x::simulate_in_token(u8 ep_num) noexcept {
@@ -381,7 +392,7 @@ bool Usb8x::simulate_in_token(u8 ep_num) noexcept {
     }
 
     ep.data_toggle = !ep.data_toggle;
-    intflagsb_ &= ~0x02U; // Clear TRANS flag (data consumed)
+    update_interrupt_state();
 
     return count > 0;
 }

@@ -9,10 +9,10 @@ LcdController::LcdController(std::string_view name, const LcdDescriptor& desc, P
 {
     lcddr_.resize(desc_.lcddr_count, 0U);
     
-    if (desc_.lcdcra_address != 0U) {
+    if (desc_.lcdcra_address != 0U && desc_.lcdccr_address >= desc_.lcdcra_address) {
         ranges_.push_back({desc_.lcdcra_address, desc_.lcdccr_address});
     }
-    if (desc_.lcddr_base_address != 0U) {
+    if (desc_.lcddr_base_address != 0U && desc_.lcddr_count > 0U) {
         ranges_.push_back({desc_.lcddr_base_address, static_cast<u16>(desc_.lcddr_base_address + desc_.lcddr_count - 1U)});
     }
     recalculate_timing();
@@ -33,6 +33,7 @@ void LcdController::reset() noexcept
     lcdccr_ = 0U;
     std::fill(lcddr_.begin(), lcddr_.end(), 0U);
     interrupt_pending_ = false;
+    set_interrupt_pending(false);
     cycle_accumulator_ = 0U;
     recalculate_timing();
     update_pin_ownership();
@@ -51,6 +52,7 @@ void LcdController::tick(u64 elapsed_cycles) noexcept
         lcdcra_ |= kLcdif;
         if (lcdcra_ & kLcdie) {
             interrupt_pending_ = true;
+            set_interrupt_pending(true);
         }
     }
 }
@@ -84,6 +86,7 @@ void LcdController::write(u16 address, u8 value) noexcept
         } else if (!(lcdcra_ & kLcdie)) {
             interrupt_pending_ = false;
         }
+        set_interrupt_pending(interrupt_pending_);
         
         if ((old_lcdcra ^ lcdcra_) & kLcden) {
             update_pin_ownership();
@@ -125,6 +128,7 @@ bool LcdController::consume_interrupt_request(InterruptRequest& request) noexcep
     if (interrupt_pending_) {
         request = {desc_.vector_index, 0U};
         interrupt_pending_ = false;
+        set_interrupt_pending(false);
         lcdcra_ &= static_cast<u8>(~kLcdif);
         return true;
     }
@@ -193,6 +197,9 @@ void LcdController::recalculate_timing() noexcept
         cycles_per_frame_ = static_cast<u64>(static_cast<double>(lcd_cycles) * (static_cast<double>(cpu_frequency_) / 32768.0));
     } else {
         cycles_per_frame_ = lcd_cycles;
+    }
+    if (cycles_per_frame_ == 0U) {
+        cycles_per_frame_ = 1U;
     }
 }
 
