@@ -16,14 +16,17 @@
 #include "../../apps/vioavr/args.hpp"
 #include "../../apps/vioavr/stimulus.hpp"
 
-#include <arpa/inet.h>
 #include <cstdint>
 #include <cstring>
-#include <netinet/in.h>
 #include <string>
+#include <vector>
+
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#include <vector>
+#endif
 
 using namespace vioavr::core;
 
@@ -45,6 +48,7 @@ public:
     void on_interrupt(u8) override {}
 };
 
+#ifndef _WIN32
 std::string gdb_send_recv(int fd, const std::string& payload) {
     uint8_t csum = 0;
     for (char c : payload) csum = static_cast<uint8_t>(csum + static_cast<uint8_t>(c));
@@ -88,6 +92,7 @@ int connect_tcp(uint16_t port) {
     ::close(fd);
     return -1;
 }
+#endif
 
 } // namespace
 
@@ -216,6 +221,7 @@ TEST_CASE("Wave K: AvrJit refuses skip instructions at end of flash") {
 }
 #endif
 
+#ifndef _WIN32
 TEST_CASE("Wave K: GDB memory map reports actual sram_bytes/mapped_eeprom and rejects out-of-range watchpoints") {
     auto machine = Machine::create_for_device("ATmega4809");
     REQUIRE(machine != nullptr);
@@ -244,3 +250,4 @@ TEST_CASE("Wave K: GDB memory map reports actual sram_bytes/mapped_eeprom and re
     ::close(fd);
     machine->disable_gdb();
 }
+#endif

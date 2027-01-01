@@ -98,6 +98,7 @@ TEST_CASE("Wave E P0: HC05 and C API reject null data with len > 0") {
     vioavr_destroy(handle);
 }
 
+#if !defined(__APPLE__) && !defined(_WIN32)
 TEST_CASE("Wave E P0: BridgeShmServer destructor synchronizes with run_loop exit") {
     const auto* dev = DeviceCatalog::find("ATmega328P");
     REQUIRE(dev != nullptr);
@@ -114,6 +115,7 @@ TEST_CASE("Wave E P0: BridgeShmServer destructor synchronizes with run_loop exit
     t.join();
     CHECK(exited.load(std::memory_order_acquire));
 }
+#endif
 
 TEST_CASE("Wave E P1: AvrCpu::run decrements io_stall_cycles once per stall cycle") {
     const auto* dev = DeviceCatalog::find("ATmega328P");
