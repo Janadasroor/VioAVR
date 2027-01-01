@@ -83,9 +83,12 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
         PinLevel scl = port_mux_->get_twi_scl_level(desc_.index);
         
         // Slave SDA drive (only when actively participating)
-        if (slave_phase_ == TwiSlavePhase::tx_data ||
-            slave_phase_ == TwiSlavePhase::ack_pulse ||
-            slave_phase_ == TwiSlavePhase::ack_setup) {
+        const bool slave_tx_ack = (slave_phase_ == TwiSlavePhase::ack_setup || slave_phase_ == TwiSlavePhase::ack_pulse) &&
+                                  (sstatus_ & SSTATUS_DIR) != 0U && !address_ack_;
+        if (!slave_tx_ack &&
+            (slave_phase_ == TwiSlavePhase::tx_data ||
+             slave_phase_ == TwiSlavePhase::ack_pulse ||
+             slave_phase_ == TwiSlavePhase::ack_setup)) {
             PinLevel target_sda = PinLevel::high;
             bool do_ack = (sstatus_ & SSTATUS_AP) != 0;
             if (slave_phase_ == TwiSlavePhase::tx_data) {
@@ -98,7 +101,7 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
             port_mux_->drive_twi_sda(desc_.index, target_sda, true);
             last_intended_sda_ = target_sda;
         } else {
-            // Slave idle  release SDA so master (or external master) can drive the bus
+            // Slave idle or awaiting master ACK/NACK — release SDA so master can drive the bus
             port_mux_->drive_twi_sda(desc_.index, PinLevel::high, false);
         }
 
@@ -159,6 +162,10 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
                 }
  else if (slave_phase_ == TwiSlavePhase::ack_setup) {
                     slave_phase_ = TwiSlavePhase::ack_pulse;
+                    if ((sstatus_ & SSTATUS_DIR) && !address_ack_) {
+                        if (sda == PinLevel::high) sstatus_ |= SSTATUS_RXACK;
+                        else sstatus_ &= ~SSTATUS_RXACK;
+                    }
                 } else if (slave_phase_ == TwiSlavePhase::ack_pulse) {
                     if (sstatus_ & SSTATUS_DIR) {
                         if (sda == PinLevel::high) sstatus_ |= SSTATUS_RXACK;

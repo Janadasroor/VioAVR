@@ -339,10 +339,14 @@ bool CanBus::consume_interrupt_request(InterruptRequest& request) noexcept {
 }
 
 void CanBus::evaluate_error_state() noexcept {
+    const bool was_boff = (cangsta_ & 0x02U) != 0U;
     cangsta_ &= ~0x07U; // Clear ENFG (bit 2), BOFF (bit 1), ERRP (bit 0)
     if (cantec_ >= 255U) {
         cangsta_ |= 0x02U; // BOFF (bit 1)
         cangcon_ &= ~0x02U; // Disable CAN (bus off)
+        if (!was_boff) {
+            cangit_ |= 0x40U; // BOFFIT (bit 6)
+        }
     } else {
         if (cangcon_ & 0x02U) {
             cangsta_ |= 0x04U; // ENFG (bit 2)

@@ -220,6 +220,7 @@ u8 Adc8x::read(u16 address) noexcept {
         res_latch_valid_ = true;
         intflags_ &= ~0x01U;
         sync_bus_data();
+        update_interrupt_state();
     }
     else if (address == desc_.res_address + 1) val = static_cast<u8>((desc_.is_tiny2 ? (res_latch_valid_ ? result32_latch_ : result32_) : static_cast<u32>(res_latch_valid_ ? res_latch_ : res_)) >> 8);
     else if (desc_.is_tiny2 && address == desc_.res_address + 2) val = static_cast<u8>((res_latch_valid_ ? result32_latch_ : result32_) >> 16);

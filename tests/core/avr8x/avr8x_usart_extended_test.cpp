@@ -86,6 +86,9 @@ TEST_CASE("Uart8x — TXCIE completes transaction and pending interrupt") {
     CHECK(f.uart.pending_interrupt_request(req));
     CHECK(req.vector_index == D.tx_vector_index);
     CHECK(f.uart.consume_interrupt_request(req));
+    // TXCIF is NOT auto-cleared by interrupt vector execution; cleared by W1C on STATUS.
+    CHECK(f.uart.pending_interrupt_request(req));
+    f.uart.write(D.status_address, 0x40U); // W1C TXCIF
     CHECK_FALSE(f.uart.pending_interrupt_request(req));
 }
 

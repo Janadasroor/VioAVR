@@ -385,8 +385,8 @@ bool Uart8x::pending_interrupt_request(InterruptRequest& request) const noexcept
 }
 
 bool Uart8x::consume_interrupt_request(InterruptRequest& request) noexcept {
+    // AVR8X TXCIF is W1C only; do not auto-clear on interrupt vector dispatch.
     if (!pending_interrupt_request(request)) return false;
-    if (request.vector_index == desc_.tx_vector_index) status_ &= ~STATUS_TXCIF;
     update_interrupt_state();
     return true;
 }

@@ -162,6 +162,7 @@ void AdcEa::complete_conversion() noexcept {
             double vpos = signal_bank_->voltage(muxpos_ & 0x3F);
             double vneg = signal_bank_->voltage(muxneg_ & 0x3F);
             double vin = (vpos - vneg) * gain;
+            if (!std::isfinite(vin)) vin = 0.0;
             if (vin > vref) vin = vref;
             if (vin < -vref) vin = -vref;
             const i32 half_scale = 1 << (resolution - 1);
@@ -174,6 +175,7 @@ void AdcEa::complete_conversion() noexcept {
         } else {
             double vin = signal_bank_->voltage(muxpos_ & 0x3F);
             vin *= gain;
+            if (!std::isfinite(vin)) vin = 0.0;
             if (vin > vref) vin = vref;
             if (vin < 0.0) vin = 0.0;
             u16 max_val = (1 << resolution) - 1;

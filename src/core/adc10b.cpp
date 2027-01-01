@@ -1,5 +1,6 @@
 #include "vioavr/core/adc10b.hpp"
 #include "vioavr/core/analog_signal_bank.hpp"
+#include <cmath>
 
 namespace vioavr::core {
 
@@ -122,6 +123,7 @@ void Adc10b::complete_conversion() noexcept {
             default: vref = 5.0; break;
         }
         double vin = signal_bank_->voltage(muxpos_);
+        if (!std::isfinite(vin)) vin = 0.0;
         if (vin > vref) vin = vref;
         if (vin < 0.0) vin = 0.0;
         raw = static_cast<u16>((vin / vref) * 1023.0 + 0.5);
