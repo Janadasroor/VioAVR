@@ -866,7 +866,7 @@ void Machine::initialize_peripherals()
         else if (base >= 0x0B00U && base < 0x0C00U) port_letter = 'F';
         const std::string hires_name = port_letter ? (std::string("HIRES") + port_letter) : ("HIRES" + std::to_string(i));
         auto hires = std::make_unique<Hires>(hires_name, device_.hires[i]);
-        for (u8 t = 0; t < tc_ptrs.size(); ++t) {
+        for (std::size_t t = 0; t < tc_ptrs.size(); ++t) {
             const u16 tc_base = device_.timers_tc[t].ctrla_address;
             char tc_port = static_cast<char>(device_.timers_tc[t].port_letter);
             if (!tc_port) {
