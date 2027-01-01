@@ -82,6 +82,7 @@ private:
     bool general_call_matched_ {false};
     bool sla_acked_ {true};
     bool master_target_self_ {false};
+    bool holding_scl_ {false};
     
     std::vector<u8> rx_buffer_ {};
     std::size_t rx_idx_ {0};

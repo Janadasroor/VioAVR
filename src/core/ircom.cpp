@@ -6,16 +6,17 @@ namespace vioavr::core {
 Ircom::Ircom(std::string_view name, const IrcomDescriptor& desc) noexcept
     : name_(name), desc_(desc)
 {
-    u16 base = desc_.ctrl_address ? desc_.ctrl_address : desc_.txplctrl_address;
-    u16 end = base;
-    if (desc_.ctrl_address && desc_.ctrl_address > end) end = desc_.ctrl_address;
-    if (desc_.txplctrl_address && desc_.txplctrl_address > end) end = desc_.txplctrl_address;
-    if (desc_.rxplctrl_address && desc_.rxplctrl_address > end) end = desc_.rxplctrl_address;
-    if (end > base) {
+    u16 base = 0xFFFFU;
+    u16 end = 0U;
+    const u16 addrs[3] = {desc_.ctrl_address, desc_.txplctrl_address, desc_.rxplctrl_address};
+    for (u16 a : addrs) {
+        if (a != 0U) {
+            if (a < base) base = a;
+            if (a > end) end = a;
+        }
+    }
+    if (end >= base) {
         ranges_[0] = {base, end};
-        num_ranges_ = 1;
-    } else if (base) {
-        ranges_[0] = {base, base};
         num_ranges_ = 1;
     }
 }

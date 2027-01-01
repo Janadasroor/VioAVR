@@ -98,8 +98,8 @@ void CanBus::tick(u64 elapsed_cycles) noexcept {
     if (power_reduction_enabled()) return;
 
     if (cangsta_ & 0x02U) { // BOFF: recover after 128 * 11 recessive bit times
-        const u32 cycles_per_bit = std::max<u32>(1U, compute_cycles_per_bit());
-        boff_bit_cycles_ += static_cast<u32>(elapsed_cycles);
+        const u64 cycles_per_bit = std::max<u64>(1U, compute_cycles_per_bit());
+        boff_bit_cycles_ += elapsed_cycles;
         while (boff_bit_cycles_ >= cycles_per_bit) {
             boff_bit_cycles_ -= cycles_per_bit;
             if (++boff_recovery_bits_ >= 128U * 11U) {
@@ -107,7 +107,9 @@ void CanBus::tick(u64 elapsed_cycles) noexcept {
                 boff_bit_cycles_ = 0U;
                 cantec_ = 0U;
                 canrec_ = 0U;
+                cangcon_ |= 0x02U; // Re-enable ENASTB after 128x11 recessive bits
                 cangsta_ &= ~0x03U; // Clear BOFF & ERRP
+                evaluate_error_state();
                 evaluate_interrupts();
                 break;
             }
@@ -428,9 +430,15 @@ void CanBus::receive_message(const CanMessage& msg) noexcept {
         // Mode must be Receiver (10) or Frame Listen (11)
         if (conmob != 0x02U && conmob != 0x03U) continue;
 
-        // Check IDE consistency
-        bool mob_ide = (mob.cancdmob & 0x10U); // IDE
-        if (mob_ide != msg.ide) continue;
+        // Check IDE consistency only when IDEMSK (CANIDM4 bit 0) is set
+        const bool idemsk = (mob.canidmasks[0] & 0x01U) != 0U;
+        const bool mob_ide = (mob.cancdmob & 0x10U) != 0U; // IDE
+        if (idemsk && mob_ide != msg.ide) continue;
+
+        // Check RTR consistency when RTRMSK (CANIDM4 bit 2) is set
+        const bool rtrmsk = (mob.canidmasks[0] & 0x04U) != 0U;
+        const bool mob_rtr = (mob.canidtags[0] & 0x04U) != 0U; // RTRTAG
+        if (rtrmsk && mob_rtr != msg.rtr) continue;
 
         // ID Comparison
         bool match = true;

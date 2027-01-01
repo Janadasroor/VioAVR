@@ -99,6 +99,8 @@ private:
     char name_[HC05_NAME_MAX + 1];
     char pin_code_[16];
     u32 baud_;
+    u8 uart_stop_bits_;
+    u8 uart_parity_;
     u8 role_;    // 0=slave, 1=master
     u8 cmode_;   // 0=fixed address, 1=any
     u8 address_[3];

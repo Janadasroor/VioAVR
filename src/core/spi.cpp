@@ -456,7 +456,7 @@ bool Spi::sample_miso_wire(u8 wire_pos) noexcept
     if (pin_mux_ && desc_.miso_pin_address != 0U) {
         const PinState state =
             pin_mux_->get_state_by_address(desc_.miso_pin_address, desc_.miso_pin_bit);
-        if (state.is_output && state.owner != PinOwner::spi) {
+        if (state.is_output) {
             return state.drive_level;
         }
     }

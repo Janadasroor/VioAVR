@@ -1,6 +1,7 @@
 #include "vioavr/core/vcd_writer.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <cstdint>
@@ -108,7 +109,10 @@ void VcdWriter::update_real_signal(const std::string& id, double value) {
     auto it = signals_.find(id);
     if (it == signals_.end() || !it->second.is_real) return;
 
-    if (!it->second.has_value || it->second.last_real_value != value) {
+    const bool same_value = it->second.has_value &&
+        ((std::isnan(it->second.last_real_value) && std::isnan(value)) ||
+         it->second.last_real_value == value);
+    if (!same_value) {
         file_ << "r" << std::setprecision(16) << value << " " << id << "\n";
         it->second.last_real_value = value;
         it->second.has_value = true;

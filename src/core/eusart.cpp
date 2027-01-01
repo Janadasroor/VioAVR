@@ -203,7 +203,11 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
 
     // --- RX Logic ---
     if (eucsrb_ & desc_.eus_en_mask) {
-        bool current_rx = (bus_ && bus_->pin_mux()) ? bus_->pin_mux()->get_state_by_address(desc_.rxd_pin_address, desc_.rxd_pin_bit).drive_level : true;
+        bool current_rx = true;
+        if (bus_ && bus_->pin_mux()) {
+            const PinState st = bus_->pin_mux()->get_state_by_address(desc_.rxd_pin_address, desc_.rxd_pin_bit);
+            current_rx = (st.is_output || st.pullup_enabled) ? st.drive_level : true;
+        }
         
         if (manchester) {
             // Manchester RX path
@@ -425,8 +429,11 @@ void Eusart::tick(u64 elapsed_cycles) noexcept {
 void Eusart::store_received_word(u32 word) noexcept {
     if (shared_usart_ != nullptr) {
         // UDR holds the low byte, EUDR the high byte; RXC goes to UCSRA.
-        shared_usart_->set_rx_word(static_cast<u16>(word));
+        shared_usart_->set_rx_word(static_cast<u16>(word & 0xFFFFU));
         rx_temp_ = static_cast<u8>((word >> 8U) & 0xFFU);
+        if ((word & (1U << 16U)) != 0U) {
+            eucsrc_ |= desc_.f1617_mask;
+        }
     } else {
         // Without a paired USART there is no UCSRA to hold RXC. EUCSRA is
         // UTxS/URxS only (datasheet 18.6.3), so there is no bit to set.

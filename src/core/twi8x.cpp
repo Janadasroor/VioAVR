@@ -107,17 +107,19 @@ void Twi8x::tick(u64 elapsed_cycles) noexcept {
 
         // Slave Monitor
         if (sctrla_ & 0x01U) {
-            if (scl == PinLevel::high && last_intended_sda_ == PinLevel::high) {
+            const bool slave_driving_sda =
+                (slave_phase_ == TwiSlavePhase::tx_data) ||
+                (!slave_tx_ack && (slave_phase_ == TwiSlavePhase::ack_setup || slave_phase_ == TwiSlavePhase::ack_pulse));
+            if (scl == PinLevel::high && last_intended_sda_ == PinLevel::high && !slave_driving_sda) {
                 if (prev_sda_ == PinLevel::high && sda == PinLevel::low) {
-                    if (slave_phase_ == TwiSlavePhase::idle) {
-                        slave_phase_ = TwiSlavePhase::addr;
-                        slave_bits_left_ = 7;
-                        slave_shift_register_ = 0;
-                        address_ack_ = false;
-                        sstatus_ |= SSTATUS_AP;
-                        sstatus_ &= ~(SSTATUS_DIF | SSTATUS_CLKHOLD | SSTATUS_RXACK | SSTATUS_DIR | SSTATUS_COLL | SSTATUS_BUSERR);
-                        Logger::debug("TWI8X Slave START");
-                    }
+                    const bool is_repeated = (slave_phase_ != TwiSlavePhase::idle);
+                    slave_phase_ = TwiSlavePhase::addr;
+                    slave_bits_left_ = 7;
+                    slave_shift_register_ = 0;
+                    address_ack_ = false;
+                    sstatus_ |= SSTATUS_AP;
+                    sstatus_ &= ~(SSTATUS_DIF | SSTATUS_CLKHOLD | SSTATUS_RXACK | SSTATUS_DIR | SSTATUS_COLL | SSTATUS_BUSERR);
+                    Logger::debug(is_repeated ? "TWI8X Slave Repeated START" : "TWI8X Slave START");
                 }
                 else if (prev_sda_ == PinLevel::low && sda == PinLevel::high) {
                     if (slave_phase_ != TwiSlavePhase::idle) {
@@ -250,8 +252,13 @@ void Twi8x::tick_master_core() noexcept {
     bool sda_enabled = true;
     
     if (bits_left_ >= 2U && bits_left_ <= 9U) {
-        bool sda_bit = (shift_register_ >> (bits_left_ - 2U)) & 1U;
-        sda_level = sda_bit ? PinLevel::high : PinLevel::low;
+        if (host_phase_ == TwiPhase::read_data) {
+            // Release SDA so slave can drive read data bits
+            sda_enabled = false;
+        } else {
+            bool sda_bit = (shift_register_ >> (bits_left_ - 2U)) & 1U;
+            sda_level = sda_bit ? PinLevel::high : PinLevel::low;
+        }
     } else if (host_phase_ == TwiPhase::read_data) {
         bool nack = (mctrlb_ & MCTRLB_ACKACT);
         sda_level = nack ? PinLevel::high : PinLevel::low;
@@ -513,6 +520,7 @@ void Twi8x::inject_bus_address(u8 address) noexcept {
         if (address & 0x01) sstatus_ |= SSTATUS_DIR;
         else sstatus_ &= ~SSTATUS_DIR;
         slave_phase_ = TwiSlavePhase::ack_setup;
+        address_ack_ = true;
     } else {
         slave_phase_ = TwiSlavePhase::idle;
         sstatus_ &= ~SSTATUS_AP;

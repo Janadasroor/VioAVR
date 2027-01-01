@@ -297,7 +297,7 @@ void Usb::write(u16 address, u8 value) noexcept {
         if (in_commit) {
             auto& current_bank = ep.banks[ep.cpu_bank];
             // Direction: OUT for non-IN endpoints, or EP0/control when RXOUTI was pending (USB-04).
-            const bool is_ctrl = (ep_idx == 0U) || (((ep.config0 >> 6U) & 0x03U) == 0x01U);
+            const bool is_ctrl = (ep_idx == 0U) || (((ep.config0 >> 6U) & 0x03U) == 0x00U);
             const bool out_phase = fifocon_cleared &&
                 (!is_in_endpoint(ep) || (is_ctrl && (old_flags & desc_.ueintx_rxouti_mask)));
             if (!out_phase) {
@@ -339,8 +339,8 @@ void Usb::write(u16 address, u8 value) noexcept {
         }
         if (cleared_bits & desc_.ueintx_rxouti_mask) {
             ep.banks[ep.cpu_bank].busy = false;
-            // Gate TXINI assertion on control-stage transition (EP0 or EPTYPE=01) (USB-04).
-            if (ep_idx == 0U || ((ep.config0 >> 6U) & 0x03U) == 0x01U) {
+            // Gate TXINI assertion on control-stage transition (EP0 or EPTYPE=00) (USB-04).
+            if (ep_idx == 0U || ((ep.config0 >> 6U) & 0x03U) == 0x00U) {
                 ep.interrupt_flags |= desc_.ueintx_txini_mask;
             }
         }
@@ -395,15 +395,9 @@ void Usb::update_ueint() noexcept {
 
 bool Usb::is_in_endpoint(const Endpoint& ep) const noexcept {
     // ATmega32U4 UECFG0X bit layout: EPTYPE=bits[7:6], EPDIR=bit[0]
+    // 00 = Control (bidirectional), 01 = Isochronous, 10 = Bulk, 11 = Interrupt
     u8 eptype = (ep.config0 >> 6) & 0x03U;
-    if (eptype == 0x01U) return true; // Control: bidirectional
-    if (eptype == 0x00U) {
-        // No type configured: EP0 is always control, others are disabled
-        ptrdiff_t idx = &ep - endpoints_.data();
-        if (idx >= 0 && static_cast<size_t>(idx) < endpoints_.size() && static_cast<size_t>(idx) == 0)
-            return true;
-        return false;
-    }
+    if (eptype == 0x00U) return true; // Control: bidirectional
     return (ep.config0 & 0x01U) != 0; // EPDIR = bit 0
 }
 
@@ -499,6 +493,7 @@ void Usb::simulate_setup_packet(const SetupPacket& setup) noexcept {
     bank.write_idx = 8;
     bank.byte_count = 8;
     bank.busy = false; // Don't set busy here — SIE→CPU direction. busy=true means CPU has data for SIE.
+    ep.control &= static_cast<u8>(~desc_.ueconx_stallrq_mask);
     ep.interrupt_flags |= desc_.ueintx_rxstpi_mask; // RXSTPI
     ep.interrupt_flags &= ~desc_.ueintx_txini_mask;  // cleared by hardware on SETUP
     ep.interrupt_flags &= ~desc_.ueintx_rxouti_mask; // cleared by hardware on SETUP
@@ -528,6 +523,11 @@ void Usb::simulate_out_packet(u8 ep_idx, bool data1_pid, std::span<const u8> dat
         } else return; // Single bank busy
     }
 
+    if (data1_pid != ep.data_toggle) {
+        // Duplicate OUT PID: ignore without overwriting bank or re-raising RXOUTI
+        return;
+    }
+
     auto& bank = ep.banks[target_bank];
     size_t to_copy = std::min(data.size(), bank.fifo.size());
     for (size_t i = 0; i < to_copy; ++i) {
@@ -540,9 +540,7 @@ void Usb::simulate_out_packet(u8 ep_idx, bool data1_pid, std::span<const u8> dat
     
     ep.sie_bank = (target_bank + 1) % ep.bank_count;
     ep.interrupt_flags |= desc_.ueintx_rxouti_mask; // RXOUTI
-    if (data1_pid == ep.data_toggle) {
-        ep.data_toggle = !ep.data_toggle;
-    }
+    ep.data_toggle = !ep.data_toggle;
     update_ueint();
     if (bus_) bus_->set_interrupts_dirty();
 }
@@ -583,6 +581,7 @@ void Usb::simulate_in_token(u8 ep_idx) noexcept {
         // This prevents stale TXINI=1 from falsely triggering is_ep_response_ready
         // for subsequent control transfers.
         last_in_data_.clear(); // ZLP — no data
+        ep.data_toggle = !ep.data_toggle;
         ep.interrupt_flags &= ~desc_.ueintx_txini_mask; // consumed
         ep.interrupt_flags |= desc_.ueintx_txini_mask;  // SIE re-asserts (instant)
         // Note: the re-assertion is intentional. The firmware needs TXINI=1 to load

@@ -15,6 +15,8 @@ Hc05::Hc05()
     , ext_rx_tail_(0)
     , ext_rx_count_(0)
     , baud_(9600)
+    , uart_stop_bits_(0)
+    , uart_parity_(0)
     , role_(0)
     , cmode_(1)
     , state_(State::AT_MODE)
@@ -175,7 +177,17 @@ void Hc05::process_at_command() {
         cmd++;
 
         if (std::strcmp(cmd, "RESET") == 0) {
-            reset();
+            // Preserve pairing and config across AT+RESET (hc05.reset() still unpairs for HC05-03).
+            at_buffer_pos_ = 0;
+            at_was_terminated_ = false;
+            at_escape_count_ = 0;
+            tx_fifo_head_ = 0;
+            tx_fifo_tail_ = 0;
+            tx_fifo_count_ = 0;
+            ext_rx_head_ = 0;
+            ext_rx_tail_ = 0;
+            ext_rx_count_ = 0;
+            state_ = State::AT_MODE;
             send_response("OK");
             return;
         }
@@ -226,7 +238,7 @@ void Hc05::process_at_command() {
             cmd += 4;
             if (*cmd == '?') {
                 char resp[64];
-                std::snprintf(resp, sizeof(resp), "+UART:%u,0,0", baud_);
+                std::snprintf(resp, sizeof(resp), "+UART:%u,%u,%u", baud_, uart_stop_bits_, uart_parity_);
                 send_response(resp);
                 return;
             }
@@ -235,6 +247,8 @@ void Hc05::process_at_command() {
                 int b = 0, s = 0, p = 0;
                 if (std::sscanf(cmd, "%d,%d,%d", &b, &s, &p) >= 1 && b > 0) {
                     baud_ = static_cast<u32>(b);
+                    uart_stop_bits_ = static_cast<u8>(s);
+                    uart_parity_ = static_cast<u8>(p);
                     send_response("OK");
                     return;
                 }

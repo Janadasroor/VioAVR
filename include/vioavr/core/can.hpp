@@ -83,7 +83,7 @@ private:
     u64 tx_wait_cycles_ {0};
     int current_tx_mob_ {-1};
     u32 boff_recovery_bits_ {0U};
-    u32 boff_bit_cycles_ {0U};
+    u64 boff_bit_cycles_ {0U};
 
     void evaluate_interrupts() noexcept;
     void evaluate_error_state() noexcept;

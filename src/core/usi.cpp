@@ -79,8 +79,10 @@ void Usi::tick(u64 elapsed_cycles) noexcept {
         bool cur_sda = false;
         bool cur_scl = false;
         if (has_pins) {
-            cur_sda = pm->get_state_by_address(desc_.sda_pin_address, desc_.sda_pin_bit).drive_level;
-            cur_scl = pm->get_state_by_address(desc_.scl_pin_address, desc_.scl_pin_bit).drive_level;
+            const PinState sda_st = pm->get_state_by_address(desc_.sda_pin_address, desc_.sda_pin_bit);
+            const PinState scl_st = pm->get_state_by_address(desc_.scl_pin_address, desc_.scl_pin_bit);
+            cur_sda = (sda_st.is_output || sda_st.pullup_enabled) ? sda_st.drive_level : true;
+            cur_scl = (scl_st.is_output || scl_st.pullup_enabled) ? scl_st.drive_level : true;
 
             if (is_twowire()) {
                 if (prev_scl_ && cur_scl && prev_sda_ && !cur_sda) {
@@ -204,13 +206,19 @@ void Usi::write(u16 address, u8 value) noexcept {
         if (toggle_clock) {
             if (desc_.scl_pin_address != 0 && bus_ && bus_->pin_mux()) {
                 auto* pm = bus_->pin_mux();
-                bool cur = pm->get_state_by_address(desc_.scl_pin_address, desc_.scl_pin_bit).drive_level;
-                pm->update_pin_by_address(desc_.scl_pin_address, desc_.scl_pin_bit, PinOwner::timer, true, !cur);
+                const PinState scl_st = pm->get_state_by_address(desc_.scl_pin_address, desc_.scl_pin_bit);
+                const bool cur = (scl_st.is_output || scl_st.pullup_enabled) ? scl_st.drive_level : true;
+                const bool next = !cur;
+                pm->claim_pin_by_address(desc_.scl_pin_address, desc_.scl_pin_bit, PinOwner::timer);
+                pm->update_pin_by_address(desc_.scl_pin_address, desc_.scl_pin_bit, PinOwner::timer, true, next);
+                const PinState after_st = pm->get_state_by_address(desc_.scl_pin_address, desc_.scl_pin_bit);
+                prev_scl_ = (after_st.is_output || after_st.pullup_enabled) ? after_st.drive_level : true;
             }
             if (ext_clock_enabled && !clock_strobe) {
-                bool sda_level = false;
+                bool sda_level = true;
                 if (bus_ && bus_->pin_mux()) {
-                    sda_level = bus_->pin_mux()->get_state_by_address(desc_.sda_pin_address, desc_.sda_pin_bit).drive_level;
+                    const PinState sda_st = bus_->pin_mux()->get_state_by_address(desc_.sda_pin_address, desc_.sda_pin_bit);
+                    sda_level = (sda_st.is_output || sda_st.pullup_enabled) ? sda_st.drive_level : true;
                 }
                 shift_clock(sda_level);
             }
