@@ -81,6 +81,20 @@ void BridgeShmClient::load_hex(const std::string& path) {
 void BridgeShmClient::signal_and_wait() {
     if (!shm_) return;
     sem_post(&shm_->sem_req);
+#if defined(__APPLE__)
+    // macOS does not provide sem_timedwait; poll with sem_trywait up to 5 seconds.
+    for (int elapsed_ms = 0; elapsed_ms < 5000; ++elapsed_ms) {
+        if (sem_trywait(&shm_->sem_ack) == 0) {
+            return;
+        }
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN) return;
+        if (shm_->status.load() != BridgeStatus::Running) {
+            return;
+        }
+        usleep(1000);
+    }
+#else
     struct timespec ts {};
     if (clock_gettime(CLOCK_REALTIME, &ts) == -1) {
         return;
@@ -97,6 +111,7 @@ void BridgeShmClient::signal_and_wait() {
         }
         break;
     }
+#endif
 }
 
 void BridgeShmClient::step(double delta_time_seconds) {

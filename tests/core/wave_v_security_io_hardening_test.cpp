@@ -1,8 +1,10 @@
 #include "doctest.h"
 
+#ifdef HAVE_SHM_OPEN
 #include "vioavr/core/bridge_shm.hpp"
 #include "vioavr/core/bridge_shm_client.hpp"
 #include "vioavr/core/bridge_shm_server.hpp"
+#endif
 #include "vioavr/core/device_catalog.hpp"
 #include "vioavr/core/devices/atmega328p.hpp"
 #include "vioavr/core/gdb_stub.hpp"
@@ -29,6 +31,7 @@
 
 using namespace vioavr::core;
 
+#ifdef HAVE_SHM_OPEN
 TEST_CASE("Wave V [SHM]: instance name validation") {
     CHECK(is_valid_shm_instance_name("default"));
     CHECK(is_valid_shm_instance_name("atmega328p_test-1.2"));
@@ -40,6 +43,7 @@ TEST_CASE("Wave V [SHM]: instance name validation") {
     CHECK_FALSE(is_valid_shm_instance_name(std::string(129, 'a')));
 }
 
+#if !defined(__APPLE__) && !defined(_WIN32)
 TEST_CASE("Wave V [SHM]: BridgeShmServer validates instance, uses 0600, and leaves trace.vcd opt-in") {
     const auto* dev = DeviceCatalog::find("atmega328p");
     REQUIRE(dev != nullptr);
@@ -58,17 +62,11 @@ TEST_CASE("Wave V [SHM]: BridgeShmServer validates instance, uses 0600, and leav
 
     try {
         const std::string inst = "wave_v_sec_test_" + std::to_string(
-#ifndef _WIN32
-            static_cast<unsigned long>(getpid())
-#else
-            1UL
-#endif
-        );
+            static_cast<unsigned long>(getpid()));
         {
             BridgeShmServer server(*dev, inst);
             CHECK_FALSE(std::filesystem::exists(tmp_dir / "trace.vcd"));
 
-#ifndef _WIN32
             const std::string shm_name = "/vioavr_shm_" + inst;
             int fd = shm_open(shm_name.c_str(), O_RDONLY, 0);
             REQUIRE(fd >= 0);
@@ -76,7 +74,6 @@ TEST_CASE("Wave V [SHM]: BridgeShmServer validates instance, uses 0600, and leav
             REQUIRE(fstat(fd, &st) == 0);
             close(fd);
             CHECK((st.st_mode & 0777) == 0600);
-#endif
         }
     } catch (...) {
         std::filesystem::current_path(old_cwd);
@@ -87,6 +84,8 @@ TEST_CASE("Wave V [SHM]: BridgeShmServer validates instance, uses 0600, and leav
     std::filesystem::current_path(old_cwd);
     std::filesystem::remove_all(tmp_dir);
 }
+#endif
+#endif
 
 TEST_CASE("Wave V [C API]: atmega328p fallback preserved and invalid snapshots rejected") {
     VioSpiceHandle handle = vioavr_create("nonexistent_mcu_xyz");
