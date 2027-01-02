@@ -1,0 +1,356 @@
+name: Co-Sim Standalone Bundle (VioAVR + VioMATRIXC)
+
+on:
+  push:
+    tags: ['cosim-v*']
+  workflow_dispatch:
+    inputs:
+      vioavr_tag:
+        type: string
+        required: false
+        default: ''
+        description: VioAVR release tag (blank = latest v* release)
+      viomatrixc_tag:
+        type: string
+        required: false
+        default: ''
+        description: VioMATRIXC release tag (blank = latest)
+
+jobs:
+  resolve:
+    name: Resolve Release Tags
+    runs-on: ubuntu-latest
+    outputs:
+      vioavr_tag: ${{ steps.tags.outputs.vioavr_tag }}
+      viomatrixc_tag: ${{ steps.tags.outputs.viomatrixc_tag }}
+      bundle_version: ${{ steps.tags.outputs.bundle_version }}
+    steps:
+      - id: tags
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VIOAVR_TAG="${{ inputs.vioavr_tag }}"
+          if [ -z "$VIOAVR_TAG" ]; then
+            VIOAVR_TAG=$(gh release list -R Janadasroor/VioAVR --limit 25 --json tagName \
+              --jq '[.[] | select(.tagName | startswith("v"))][0].tagName')
+          fi
+          if [ -z "$VIOAVR_TAG" ] || [ "$VIOAVR_TAG" = "null" ]; then
+            echo "ERROR: Could not resolve VioAVR v* release tag" >&2
+            exit 1
+          fi
+          VIOMATRIXC_TAG="${{ inputs.viomatrixc_tag }}"
+          if [ -z "$VIOMATRIXC_TAG" ]; then
+            VIOMATRIXC_TAG=$(gh release view -R Janadasroor/VioMATRIXC --json tagName --jq .tagName)
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/cosim-* ]]; then
+            BUNDLE_VER="${GITHUB_REF_NAME#cosim-}"
+          else
+            BUNDLE_VER="${VIOAVR_TAG}"
+          fi
+          echo "vioavr_tag=${VIOAVR_TAG}" >> "$GITHUB_OUTPUT"
+          echo "viomatrixc_tag=${VIOMATRIXC_TAG}" >> "$GITHUB_OUTPUT"
+          echo "bundle_version=${BUNDLE_VER}" >> "$GITHUB_OUTPUT"
+          echo "Resolved: VioAVR=${VIOAVR_TAG}, VioMATRIXC=${VIOMATRIXC_TAG}, Bundle=vioavr-cosim-${BUNDLE_VER}"
+
+  bundle-linux:
+    name: Bundle (${{ matrix.label }})
+    needs: [resolve]
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x86_64
+            runner: ubuntu-24.04
+            arch: linux-x86_64
+          - label: Linux arm64
+            runner: ubuntu-24.04-arm
+            arch: linux-arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble, Build viospice.cm & Smoke-Test Bundle
+        env:
+          VIOAVR_TAG: ${{ needs.resolve.outputs.vioavr_tag }}
+          VIOMATRIXC_TAG: ${{ needs.resolve.outputs.viomatrixc_tag }}
+          BUNDLE_VER: ${{ needs.resolve.outputs.bundle_version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          PKG="vioavr-cosim-${BUNDLE_VER}-${ARCH}"
+          mkdir -p "${PKG}" work_avr work_mx
+
+          curl -fSL -o avr.tar.gz "https://github.com/Janadasroor/VioAVR/releases/download/${VIOAVR_TAG}/vioavr-${VIOAVR_TAG}-${ARCH}.tar.gz"
+          curl -fSL -o mx.tar.gz  "https://github.com/Janadasroor/VioMATRIXC/releases/download/${VIOMATRIXC_TAG}/viomatrixc-${ARCH}.tar.gz"
+
+          tar -xzf avr.tar.gz -C work_avr
+          tar -xzf mx.tar.gz  -C work_mx
+
+          AVR_DIR=$(find work_avr -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          mkdir -p "${PKG}/bin" "${PKG}/lib" "${PKG}/cm" "${PKG}/include"
+          cp -a "${AVR_DIR}/." "${PKG}/"
+          for sub in bin lib cm include; do
+            if [ -d "work_mx/${sub}" ]; then
+              cp -a "work_mx/${sub}/." "${PKG}/${sub}/"
+            fi
+          done
+
+          # Build viospice.cm (AVR analog bridge XSPICE codemodel) against VioMATRIXC headers + config.h
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Janadasroor/VioMATRIXC.git .viomatrixc
+          git -C .viomatrixc sparse-checkout set src/include/ngspice
+          gcc -O2 -shared -fPIC \
+            -I"${PWD}/.viomatrixc/src/include" \
+            -I"${PWD}/work_mx/include" \
+            cosim/avr_analog_bridge/ifspec.c \
+            cosim/avr_analog_bridge/cfunc.c \
+            cosim/avr_analog_bridge/dlmain.c \
+            -ldl -lm \
+            -o "${PKG}/cm/viospice.cm"
+          cp -f "${PKG}/cm/viospice.cm" "${PKG}/cm/avr_adc_bridge.cm"
+          rm -rf .viomatrixc
+
+          # Include a ready-to-run closed-loop co-sim example
+          mkdir -p "${PKG}/examples/01_sync_buck_pi_5v"
+          cp -a examples/cosim_96/01_sync_buck_pi_5v/{README.md,firmware.c,firmware.hex,circuit.cir} \
+            "${PKG}/examples/01_sync_buck_pi_5v/"
+          sed -i 's|../../../build/cosim/libavr_cosim.so|../../lib/libavr_cosim.so|g' \
+            "${PKG}/examples/01_sync_buck_pi_5v/circuit.cir"
+
+          cat > "${PKG}/bin/vioavr-spice" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+          export LD_LIBRARY_PATH="${ROOT}/lib:${LD_LIBRARY_PATH:-}"
+          export VIOAVR_SHIM="${ROOT}/lib/libavr_cosim.so"
+          TMPINIT=$(mktemp -d)
+          trap 'rm -rf "$TMPINIT"' EXIT
+          for cm in analog digital spice2poly tlines xtradev xtraevt viospice; do
+            [ -f "${ROOT}/cm/${cm}.cm" ] && echo "codemodel ${ROOT}/cm/${cm}.cm" >> "${TMPINIT}/spinit"
+          done
+          export SPICE_SCRIPTS="${TMPINIT}"
+          "${ROOT}/bin/ngspice" "$@"
+          EOF
+          chmod +x "${PKG}/bin/vioavr-spice"
+
+          cat > "${PKG}/README_COSIM_BUNDLE.txt" <<EOF
+          VioAVR + VioMATRIXC Standalone Co-Simulation Bundle (${ARCH})
+          =============================================================
+          VioAVR:     ${VIOAVR_TAG}
+          VioMATRIXC: ${VIOMATRIXC_TAG}
+
+          Usage:
+            ./bin/vioavr list-devices
+            ./bin/vioavr-spice -b your_circuit.cir
+
+          Quickstart (closed-loop 24V->5V synchronous buck with ATmega328P PI control):
+            cd examples/01_sync_buck_pi_5v
+            ../../bin/vioavr-spice -b circuit.cir
+
+          In your SPICE netlist, point d_cosim to:
+            simulation="<bundle-root>/lib/libavr_cosim.so"
+          EOF
+
+          # Smoke tests
+          "${PKG}/bin/vioavr" list-devices | grep -q "ATmega328P"
+          "${PKG}/bin/vioavr-spice" --version
+          test -f "${PKG}/lib/libavr_cosim.so"
+          test -f "${PKG}/cm/viospice.cm"
+          if ldd "${PKG}/lib/libavr_cosim.so" | grep -q "not found"; then
+            ldd "${PKG}/lib/libavr_cosim.so"
+            exit 1
+          fi
+          if ldd "${PKG}/cm/viospice.cm" | grep -q "not found"; then
+            ldd "${PKG}/cm/viospice.cm"
+            exit 1
+          fi
+
+          # Live end-to-end closed-loop co-simulation smoke test
+          (
+            cd "${PKG}/examples/01_sync_buck_pi_5v"
+            ../../bin/vioavr-spice -b circuit.cir | tee /tmp/cosim_smoke.log
+            grep -q "vout_ss_avg" /tmp/cosim_smoke.log
+          )
+
+          tar -czf "${PKG}.tar.gz" "${PKG}/"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vioavr-cosim-${{ matrix.arch }}
+          path: vioavr-cosim-*-${{ matrix.arch }}.tar.gz
+
+  bundle-windows:
+    name: Bundle (Windows x64)
+    needs: [resolve]
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            zip
+            unzip
+
+      - name: Assemble & Build viospice.cm
+        env:
+          VIOAVR_TAG: ${{ needs.resolve.outputs.vioavr_tag }}
+          VIOMATRIXC_TAG: ${{ needs.resolve.outputs.viomatrixc_tag }}
+          BUNDLE_VER: ${{ needs.resolve.outputs.bundle_version }}
+        run: |
+          set -euo pipefail
+          PKG="vioavr-cosim-${BUNDLE_VER}-windows-x64"
+          mkdir -p "${PKG}" work_avr work_mx
+
+          curl -fSL -o avr.zip "https://github.com/Janadasroor/VioAVR/releases/download/${VIOAVR_TAG}/vioavr-${VIOAVR_TAG}-windows-x64.zip"
+          curl -fSL -o mx.zip  "https://github.com/Janadasroor/VioMATRIXC/releases/download/${VIOMATRIXC_TAG}/viomatrixc-windows-x86_64.zip"
+
+          unzip -q avr.zip -d work_avr
+          unzip -q mx.zip  -d work_mx
+
+          AVR_DIR=$(find work_avr -mindepth 1 -maxdepth 1 -type d | head -n 1)
+          mkdir -p "${PKG}/bin" "${PKG}/lib" "${PKG}/cm" "${PKG}/include"
+          cp -a "${AVR_DIR}/." "${PKG}/"
+          for sub in bin lib cm include; do
+            if [ -d "work_mx/${sub}" ]; then
+              cp -a "work_mx/${sub}/." "${PKG}/${sub}/"
+            fi
+          done
+
+          # Build viospice.cm against VioMATRIXC headers + Windows config.h
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Janadasroor/VioMATRIXC.git .viomatrixc
+          git -C .viomatrixc sparse-checkout set src/include/ngspice
+          gcc -O2 -shared \
+            -I"${PWD}/.viomatrixc/src/include" \
+            -I"${PWD}/work_mx/include" \
+            cosim/avr_analog_bridge/ifspec.c \
+            cosim/avr_analog_bridge/cfunc.c \
+            cosim/avr_analog_bridge/dlmain.c \
+            -lpsapi -lm \
+            -o "${PKG}/cm/viospice.cm"
+          cp -f "${PKG}/cm/viospice.cm" "${PKG}/cm/avr_adc_bridge.cm"
+          rm -rf .viomatrixc
+
+          # Include a ready-to-run closed-loop co-sim example
+          mkdir -p "${PKG}/examples/01_sync_buck_pi_5v"
+          cp -a examples/cosim_96/01_sync_buck_pi_5v/{README.md,firmware.c,firmware.hex,circuit.cir} \
+            "${PKG}/examples/01_sync_buck_pi_5v/"
+          sed -i 's|../../../build/cosim/libavr_cosim.so|../../lib/libavr_cosim.dll|g' \
+            "${PKG}/examples/01_sync_buck_pi_5v/circuit.cir"
+
+          cat > "${PKG}/bin/vioavr-spice.cmd" <<'EOF'
+          @echo off
+          setlocal
+          for %%I in ("%~dp0..") do set "ROOT=%%~fI"
+          set "PATH=%ROOT%\lib;%ROOT%\bin;%PATH%"
+          set "TMPINIT=%TEMP%\vioavr_spiceinit_%RANDOM%%RANDOM%"
+          mkdir "%TMPINIT%" >nul 2>&1
+          (
+            for %%C in (analog digital spice2poly tlines xtradev xtraevt viospice) do (
+              if exist "%ROOT%\cm\%%C.cm" echo codemodel %ROOT:\=/%/cm/%%C.cm
+            )
+          ) > "%TMPINIT%\spinit"
+          set "SPICE_SCRIPTS=%TMPINIT%"
+          "%ROOT%\bin\ngspice.exe" %*
+          set "RC=%ERRORLEVEL%"
+          rmdir /s /q "%TMPINIT%" >nul 2>&1
+          exit /b %RC%
+          EOF
+
+          cat > "${PKG}/README_COSIM_BUNDLE.txt" <<EOF
+          VioAVR + VioMATRIXC Standalone Co-Simulation Bundle (Windows x64)
+          =================================================================
+          VioAVR:     ${VIOAVR_TAG}
+          VioMATRIXC: ${VIOMATRIXC_TAG}
+
+          Usage:
+            bin\vioavr.exe list-devices
+            bin\vioavr-spice.cmd -b your_circuit.cir
+
+          Quickstart (closed-loop 24V->5V synchronous buck with ATmega328P PI control):
+            cd examples\01_sync_buck_pi_5v
+            ..\..\bin\vioavr-spice.cmd -b circuit.cir
+
+          In your SPICE netlist, point d_cosim to:
+            simulation="<bundle-root>/lib/libavr_cosim.dll"
+          EOF
+
+          zip -qr "${PKG}.zip" "${PKG}/"
+
+      - name: Smoke Test Windows Bundle (clean PATH)
+        shell: pwsh
+        env:
+          BUNDLE_VER: ${{ needs.resolve.outputs.bundle_version }}
+        run: |
+          $pkg = "vioavr-cosim-$env:BUNDLE_VER-windows-x64"
+          $dest = Join-Path $env:RUNNER_TEMP "vioavr-cosim-smoke"
+          if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
+          Expand-Archive -Path "$pkg.zip" -DestinationPath $dest
+          $root = Join-Path $dest $pkg
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+
+          $out = & "$root\bin\vioavr.exe" list-devices
+          if ($LASTEXITCODE -ne 0) { throw "vioavr.exe list-devices failed" }
+          if (-not ($out -match "ATmega328P")) { throw "ATmega328P missing from list-devices" }
+
+          foreach ($rel in @("lib\libavr_cosim.dll", "cm\viospice.cm", "cm\analog.cm", "cm\digital.cm")) {
+            if (-not (Test-Path (Join-Path $root $rel))) { throw "Missing $rel" }
+          }
+
+          # Live end-to-end closed-loop co-sim smoke test on clean PATH
+          Push-Location (Join-Path $root "examples\01_sync_buck_pi_5v")
+          try {
+            $simOut = & "$root\bin\vioavr-spice.cmd" -b circuit.cir 2>&1
+            $simOut | Write-Host
+            if ($LASTEXITCODE -ne 0) { throw "vioavr-spice.cmd failed with exit code $LASTEXITCODE" }
+            if (-not ($simOut -match "vout_ss_avg")) { throw "Expected vout_ss_avg measurement in output" }
+          } finally {
+            Pop-Location
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vioavr-cosim-windows-x64
+          path: vioavr-cosim-*-windows-x64.zip
+
+  publish:
+    name: Publish Standalone Co-Sim Release
+    needs: [resolve, bundle-linux, bundle-windows]
+    runs-on: ubuntu-latest
+    if: always() && startsWith(github.ref, 'refs/tags/cosim-v') && needs.bundle-linux.result == 'success' && needs.bundle-windows.result == 'success'
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+
+      - name: Generate Checksums
+        run: |
+          sha256sum vioavr-cosim-* > cosim-checksums.txt
+          {
+            echo "### Standalone Co-Sim Bundle Checksums (SHA-256)"
+            echo ""
+            echo "- VioAVR: \`${{ needs.resolve.outputs.vioavr_tag }}\`"
+            echo "- VioMATRIXC: \`${{ needs.resolve.outputs.viomatrixc_tag }}\`"
+            echo '```'
+            cat cosim-checksums.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          make_latest: false
+          generate_release_notes: true
+          files: |
+            vioavr-cosim-*
+            cosim-checksums.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

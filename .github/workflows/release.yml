@@ -11,8 +11,18 @@ env:
 
 jobs:
   linux:
-    name: Package (Linux x86_64)
-    runs-on: ubuntu-latest
+    name: Package (${{ matrix.label }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: Linux x86_64
+            runner: ubuntu-24.04
+            arch: linux-x86_64
+          - label: Linux arm64
+            runner: ubuntu-24.04-arm
+            arch: linux-arm64
     steps:
       - uses: actions/checkout@v4
 
@@ -20,14 +30,14 @@ jobs:
         uses: actions/cache@v4
         with:
           path: avr-pack/
-          key: dfp-linux-${{ hashFiles('CMakeLists.txt') }}
+          key: dfp-${{ matrix.arch }}-${{ hashFiles('CMakeLists.txt') }}
 
       - name: Cache ccache
         uses: actions/cache@v4
         with:
           path: .ccache
-          key: ccache-release-linux-${{ github.sha }}
-          restore-keys: ccache-release-linux-
+          key: ccache-release-${{ matrix.arch }}-${{ github.sha }}
+          restore-keys: ccache-release-${{ matrix.arch }}-
 
       - name: Install dependencies
         run: |
@@ -37,9 +47,16 @@ jobs:
             gcc-avr avr-libc binutils-avr \
             python3
 
+      - name: Fetch VioMATRIXC cosim headers
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Janadasroor/VioMATRIXC.git .viomatrixc
+          git -C .viomatrixc sparse-checkout set src/include/ngspice
+
       - name: Configure & Build
         run: |
-          cmake --preset ci-release
+          cmake --preset ci-release \
+            -DVIOAVR_BUILD_COSIM=ON \
+            -DVioMATRIXC_INCLUDE_DIR="${PWD}/.viomatrixc/src/include"
           cmake --build --preset ci-release
 
       - name: Test
@@ -48,14 +65,15 @@ jobs:
       - name: Install & Archive
         run: |
           VERSION="${GITHUB_REF_NAME//\//-}"
-          PKG_DIR="vioavr-${VERSION}-linux-x86_64"
+          PKG_DIR="vioavr-${VERSION}-${{ matrix.arch }}"
           cmake --install build --prefix "${PKG_DIR}"
+          test -f "${PKG_DIR}/lib/libavr_cosim.so"
           tar -czf "${PKG_DIR}.tar.gz" "${PKG_DIR}/"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: vioavr-linux-x64
-          path: vioavr-*-linux-x86_64.tar.gz
+          name: vioavr-${{ matrix.arch }}
+          path: vioavr-*-${{ matrix.arch }}.tar.gz
 
   macos:
     name: Package (macOS arm64)
@@ -82,12 +100,19 @@ jobs:
           brew install ninja ccache
           brew install avr-gcc 2>/dev/null || true
 
+      - name: Fetch VioMATRIXC cosim headers
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Janadasroor/VioMATRIXC.git .viomatrixc
+          git -C .viomatrixc sparse-checkout set src/include/ngspice
+
       - name: Configure & Build
         env:
           CC: clang
           CXX: clang++
         run: |
-          cmake --preset ci-release
+          cmake --preset ci-release \
+            -DVIOAVR_BUILD_COSIM=ON \
+            -DVioMATRIXC_INCLUDE_DIR="${PWD}/.viomatrixc/src/include"
           cmake --build --preset ci-release
 
       - name: Test
@@ -98,6 +123,7 @@ jobs:
           VERSION="${GITHUB_REF_NAME//\//-}"
           PKG_DIR="vioavr-${VERSION}-macos-arm64"
           cmake --install build --prefix "${PKG_DIR}"
+          test -f "${PKG_DIR}/lib/libavr_cosim.dylib"
           tar -czf "${PKG_DIR}.tar.gz" "${PKG_DIR}/"
 
       - uses: actions/upload-artifact@v4
@@ -133,9 +159,16 @@ jobs:
           path: ${{ github.workspace }}/avr-pack/
           key: dfp-windows-${{ hashFiles('CMakeLists.txt') }}
 
+      - name: Fetch VioMATRIXC cosim headers
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Janadasroor/VioMATRIXC.git .viomatrixc
+          git -C .viomatrixc sparse-checkout set src/include/ngspice
+
       - name: Configure & Build
         run: |
-          cmake --preset ci-release
+          cmake --preset ci-release \
+            -DVIOAVR_BUILD_COSIM=ON \
+            -DVioMATRIXC_INCLUDE_DIR="${PWD}/.viomatrixc/src/include"
           cmake --build --preset ci-release
 
       - name: Test
@@ -146,6 +179,7 @@ jobs:
           VERSION="${GITHUB_REF_NAME//\//-}"
           PKG_DIR="vioavr-${VERSION}-windows-x64"
           cmake --install build --prefix "${PKG_DIR}"
+          test -f "${PKG_DIR}/lib/libavr_cosim.dll"
           bash tools/package_windows.sh "${PKG_DIR}" /ucrt64/bin
           for exe in $(find "${PKG_DIR}" -name '*.exe'); do
             echo "== ${exe}"
@@ -163,6 +197,8 @@ jobs:
           Expand-Archive -Path $zip -DestinationPath $dest
           $exe = Get-ChildItem -Path $dest -Recurse -Filter "vioavr.exe" | Select-Object -First 1 -ExpandProperty FullName
           if (-not $exe) { throw "vioavr.exe not found in $zip" }
+          $dll = Get-ChildItem -Path $dest -Recurse -Filter "libavr_cosim.dll" | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dll) { throw "libavr_cosim.dll not found in $zip" }
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
           $out = & $exe list-devices
           if ($LASTEXITCODE -ne 0) { throw "vioavr.exe list-devices failed with exit code $LASTEXITCODE" }

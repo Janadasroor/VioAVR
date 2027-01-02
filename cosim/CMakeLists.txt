@@ -35,6 +35,11 @@ if(VIOAVR_BUILD_COSIM)
         LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/cosim"
         RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/cosim"
     )
+    include(GNUInstallDirs)
+    install(TARGETS avr_cosim
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    )
 
     # ------------------------------------------------------------------
     # viospice.cm — VioAVR XSPICE code model library (analog bridges)
@@ -91,6 +96,12 @@ if(VIOAVR_BUILD_COSIM)
                 "$<TARGET_FILE:viospice_cm>"
                 "${CMAKE_BINARY_DIR}/cosim/avr_adc_bridge.cm"
             COMMENT "Copying viospice.cm to cosim/avr_adc_bridge.cm alias"
+        )
+        install(TARGETS viospice_cm
+            LIBRARY DESTINATION cm
+        )
+        install(FILES "${CMAKE_BINARY_DIR}/cosim/avr_adc_bridge.cm"
+            DESTINATION cm
         )
     else()
         message(STATUS
