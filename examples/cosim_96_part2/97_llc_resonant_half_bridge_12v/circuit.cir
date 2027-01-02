@@ -1,0 +1,89 @@
+* Example 97: LLC Resonant Half-Bridge DC-DC Converter (48V -> 12V)
+* Variable-Frequency PFM Regulation (VioAVR ATmega328P @ 16 MHz + VioMATRIXC)
+
+.title 48V to 12V LLC Resonant Half-Bridge Converter with PFM Regulation
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* 48V DC Input Bus
+V_in vin 0 DC 48.0
+
+* DAC bridges: PB1 (do9, SW_HS) and PB2 (do10, SW_LS) -> 0..5V gate signals
+A_dac_hs [do9] [g_hs] dac_bridge_m
+A_dac_ls [do10] [g_ls] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=15n t_fall=15n)
+
+* Complementary Half-Bridge Switches with anti-parallel body diodes
+.model S_HB sw(vt=2.5 vh=0.5 ron=0.05 roff=1meg)
+.model D_BODY d(is=1e-7 n=1.1 rs=0.05)
+
+SW_HS vin sw_node g_hs 0 S_HB
+D_hs_body sw_node vin D_BODY
+SW_LS sw_node 0 g_ls 0 S_HB
+D_ls_body 0 sw_node D_BODY
+
+* Zero-volt source to measure resonant tank current
+V_sense sw_node tank_in DC 0
+
+* LLC Resonant Tank: Lr = 15 uH, Cr = 47 nF (fr = 189.6 kHz), Lm = 60 uH (fm = 84.8 kHz)
+R_tank tank_in tank_r 0.1
+Lr tank_r tank_c 15u
+Cr tank_c pri_p 47n
+
+* 2:1 Center-Tapped Transformer (Lp = Lm = 60 uH, Ls1 = Ls2 = 15 uH, K = 0.999)
+Lp pri_p 0 60u
+Ls1 sec1 0 15u
+Ls2 0 sec2 15u
+K1 Lp Ls1 0.999
+K2 Lp Ls2 0.999
+K3 Ls1 Ls2 0.999
+
+* Full-Wave Schottky Rectifier
+.model D_SCH d(is=1e-6 n=1.05 rs=0.03)
+D_r1 sec1 vout D_SCH
+D_r2 sec2 vout D_SCH
+
+* Output Filter Capacitor (100 uF with 0.05 ohm ESR) + 12 ohm Load (1.0A @ 12V)
+C_out vout vout_c 100u
+R_esr vout_c 0 0.05
+R_load vout 0 12
+
+* Feedback Voltage Divider (Vfb = Vout / 4.0 -> 12.0V maps to 3.0V)
+R_fb1 vout vfb 30k
+R_fb2 vfb 0 10k
+
+* ADC Bridge: inject Vfb into ATmega328P ADC0 (PC0 = channel 16, chip 0)
+A_adc0 vfb adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 500n 6m 0 1u uic
+
+.control
+run
+meas tran vout_avg AVG v(vout) FROM=3.5m TO=6m
+meas tran vout_min MIN v(vout) FROM=3.5m TO=6m
+meas tran vout_max MAX v(vout) FROM=3.5m TO=6m
+meas tran ir_rms RMS i(V_sense) FROM=3.5m TO=6m
+meas tran vfb_avg AVG v(vfb) FROM=3.5m TO=6m
+echo "SUMMARY: vout_avg=$&vout_avg V, vout_min=$&vout_min V, vout_max=$&vout_max V, ir_rms=$&ir_rms A, vfb_avg=$&vfb_avg V"
+quit 0
+.endc
+
+.end

@@ -1,0 +1,78 @@
+* Automotive Rain-Sensing Windshield Wiper & Auto-Park Limit Switch Controller
+.title Automotive Wiper Motor & Auto-Park Co-Simulation
+
+* 12V Automotive Battery Supply
+V_sup sup 0 DC 12.0
+
+* Wiper Motor Armature (L = 500 uH, R = 3 ohm)
+L_mot sup mot_n 500u
+R_mot mot_n sw_n 3.0
+
+* Freewheeling Diode
+D_fw sw_n sup D_FW
+.model D_FW d(is=1e-6 n=1.05 rs=0.05)
+
+* Low-Side MOSFET Switch driven by PB1 (OC1A / do9)
+S_mos sw_n 0 gate_an 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.05 roff=1meg)
+
+* Optical Rain Sensor: dry 0.5V (0..4ms), heavy rain 4.0V (4..12ms), dry 0.5V (12..20ms)
+V_rain v_rain 0 PWL(0 0.5 3.99m 0.5 4.0m 4.0 11.99m 4.0 12.0m 0.5 20m 0.5)
+
+* Blade Crank Angle Integrator (0..5V per full wipe cycle)
+B_ang 0 v_angle I = 1.3e-4 * I(L_mot)
+C_ang v_angle 0 1u
+R_ang_leak v_angle 0 100meg
+.ic v(v_angle)=0.0
+
+* Park-Position Limit Switch (HIGH = 5V near 0V or >= 5.0V full cycle)
+B_park v_park 0 V = (v(v_angle) < 0.25) ? 5.0 : ((v(v_angle) >= 5.0) ? 5.0 : 0.0)
+R_park_load v_park 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): optical rain sensor
+A_adc0 v_rain adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* DAC bridge: PB1 (do9) -> 50 kHz PWM gate drive
+A_dac_pwm [do9] [gate_an] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=30n t_fall=30n)
+
+* Digital input bridge: park switch -> PD2 (di26)
+A_park_in [v_park] [di26] park_adc_m
+.model park_adc_m adc_bridge(in_low=2.0 in_high=3.0 rise_delay=100n fall_delay=100n)
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 20m 0 10u uic
+
+.control
+run
+meas tran imot_dry      AVG i(L_mot) from=1m to=3.5m
+meas tran imot_rain     AVG i(L_mot) from=6m to=11.5m
+meas tran imot_post     AVG i(L_mot) from=17m to=20m
+meas tran t_park_trip   WHEN v(v_angle)=5.0 RISE=1
+meas tran park_final    AVG v(v_park) from=17m to=20m
+print imot_dry imot_rain imot_post t_park_trip park_final
+quit 0
+.endc
+.end

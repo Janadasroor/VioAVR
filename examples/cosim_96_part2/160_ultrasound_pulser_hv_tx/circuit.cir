@@ -1,0 +1,80 @@
+* Medical Diagnostic Ultrasound Bipolar HV Pulser & Echo Time-of-Flight Receiver
+* VioAVR + VioMATRIXC Co-Simulation Example 160 (ATmega328P @ 16 MHz)
+
+* Bipolar ±24V Ultrasound Pulser Rails
+V_pos vp 0 24
+V_neg vn 0 -24
+
+* Bipolar HV Half-Bridge Switches (TX_P PB0/do8, TX_N PB1/do9) + Catch Diodes
+.model SW_HV SW(Ron=1.0 Roff=1e7 Vt=2.5 Vh=0.2)
+.model D_HV  D(Is=1e-12 Rs=0.2 N=1.2)
+S_txp vp   xdcr gate_p 0 SW_HV
+D_txp xdcr vp   D_HV
+S_txn xdcr vn   gate_n 0 SW_HV
+D_txn vn   xdcr D_HV
+R_damp xdcr 0 1k
+
+* Butterworth-Van Dyke (BVD) Piezo Transducer Model (f0 ~ 50.3 kHz)
+Ls xdcr  m1 500u ic=0
+Cs m1    m2 20n  ic=0
+Rs m2    0  20
+C0 xdcr  0  10n  ic=0
+
+* Diode-Clamped Receiver Front-End Protection
+R_lim xdcr rx_cl 10k
+.model D_CL D(Is=1e-12 Rs=0.1 N=1.05)
+D_cl1 rx_cl 0     D_CL
+D_cl2 0     rx_cl D_CL
+
+* Simulated Acoustic Tissue Echo arriving at t = 3.5 ms + Mid-Rail LNA Output
+B_echo rx_sig 0 V = (time > 3.5m && time < 3.65m) ? (1.6 * exp(-15000 * (time - 3.5m)) * sin(2 * 3.14159265 * 50000 * (time - 3.5m))) : 0
+B_lna  v_echo 0 V = max(0.05, min(4.95, 2.5 + 0.5 * v(rx_cl) + v(rx_sig)))
+
+* Analog-to-AVR ADC0 (PC0) Bridge
+A_adc0 v_echo adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* Digital-to-Analog Bridges (PB0=TX_P, PB1=TX_N, PB2=ECHO_DET, PB3=DEPTH_PWM)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=20e-9 t_fall=20e-9)
+A_dac_p   [do8]  [gate_p]    dac_m
+A_dac_n   [do9]  [gate_n]    dac_m
+A_dac_det [do10] [echo_det]  dac_m
+A_dac_dep [do11] [depth_pwm] dac_m
+
+R_gp  gate_p    0 100k
+R_gn  gate_n    0 100k
+R_det echo_det  0 100k
+R_dep depth_pwm 0 100k
+
+* ATmega328P MCU Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 1u 6m 0 2u uic
+
+.control
+run
+* TX bipolar transducer voltage burst (0.9m..1.5m)
+meas tran tx_pos_pk    MAX v(xdcr)      FROM=0.9m TO=1.5m
+meas tran tx_neg_pk    MIN v(xdcr)      FROM=0.9m TO=1.5m
+
+* Echo receiver signal peak (3.3m..4.0m)
+meas tran echo_max_v   MAX v(v_echo)    FROM=3.3m TO=4.0m
+meas tran echo_min_v   MIN v(v_echo)    FROM=3.3m TO=4.0m
+
+* Echo detection trigger time and depth PWM average post-detection
+meas tran echo_det_t   WHEN v(echo_det)=2.5 RISE=1
+meas tran depth_pwm_hi AVG v(depth_pwm) FROM=4.0m TO=5.9m
+
+print tx_pos_pk tx_neg_pk echo_max_v echo_min_v echo_det_t depth_pwm_hi
+quit 0
+.endc
+.end

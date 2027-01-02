@@ -1,0 +1,79 @@
+* RF Power Amplifier Envelope-Tracking (ET) Dynamic Buck Supply Modulator
+* VioAVR + VioMATRIXC Co-Simulation Example 183 (ATmega328P @ 16 MHz)
+.title RF PA Envelope-Tracking Buck Supply Modulator (1.5V..7.5V @ 150 Hz)
+
+* 12V Input Supply
+V_in vin 0 DC 12.0
+
+* High-Side Buck Switch (PB1 / do9, 62.5 kHz PWM) + Schottky Freewheeling Diode
+SW_BUCK vin sw_node gate_buck 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.05 roff=10meg)
+D_fw 0 sw_node D_SCH
+.model D_SCH d(is=1e-6 n=1.05 rs=0.05)
+
+* Output Filter (L = 47 uH, C_out = 10 uF) + RF PA Drain Load (10 ohm)
+L1 sw_node l_mid 47u
+R_l1 l_mid v_dd_pa 0.2
+C_out v_dd_pa c_esr 10u ic=4.5
+R_esr c_esr 0 0.1
+R_pa v_dd_pa 0 10
+
+* Feedback Divider: 20k / 10k -> V_dd_pa / 3.0
+R_fb_top v_dd_pa v_fb 20k
+R_fb_bot v_fb    0    10k
+
+* Baseband RF Transmit Envelope: 1.5V + 1.0V * sin(2*pi*150*t) (0.5V..2.5V)
+B_env v_rf_env 0 V = 1.5 + 1.0 * sin(6.28318530717959 * 150.0 * time)
+R_env v_rf_env 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): PA drain rail feedback V_dd_pa / 3
+A_adc0 v_fb adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* ADC1 (PC1 = channel 17): RF envelope reference v_rf_env
+A_adc1 v_rf_env adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+* DAC Bridge on PB1 (do9): 62.5 kHz buck gate drive
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e-12 t_rise=25n t_fall=25n)
+A_dac_buck [do9] [gate_buck] dac_m
+R_gbuck gate_buck 0 100k
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=0.003 abstol=1e-6 vntol=1e-4 trtol=7
+.tran 2u 16m 0 4u uic
+
+.control
+run
+let v_target = 3.0 * v(v_rf_env)
+let track_err = v(v_dd_pa) - v_target
+meas tran vdd_max     MAX v(v_dd_pa) from=4m to=16m
+meas tran vdd_min     MIN v(v_dd_pa) from=4m to=16m
+meas tran vdd_avg     AVG v(v_dd_pa) from=4m to=16m
+meas tran tgt_avg     AVG v_target   from=4m to=16m
+meas tran err_rms     RMS track_err  from=4m to=16m
+print vdd_max vdd_min vdd_avg tgt_avg err_rms
+quit 0
+.endc
+.end

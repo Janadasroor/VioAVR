@@ -1,0 +1,58 @@
+* Example 169: Analog Synthesizer ADSR Envelope Generator (VCO/VCA Voice)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+
+.title Analog Synthesizer ADSR Envelope Generator + VCO/VCA Voice
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* Digital NOTE_GATE pulse (HIGH from 2ms .. 12ms) -> PD2 (di26)
+V_gate note_gate 0 PULSE(0 5 2m 5u 5u 10m 30m)
+A_adc_gate [note_gate] [di26] adc_bridge_m
+.model adc_bridge_m adc_bridge(in_low=1.0 in_high=3.5 rise_delay=20n fall_delay=20n)
+
+* DAC bridges: PB1 (do9, ADSR PWM), PB0 (do8, ENV_ACTIVE)
+A_dac_env [do9] [env_pwm]    dac_bridge_m
+A_dac_act [do8] [env_active] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+* RC Envelope Reconstruction Filter (tau = 1k * 150n = 150 us)
+R_env env_pwm v_env 1k
+C_env v_env 0 150n IC=0
+
+* 500 Hz Synth VCO Tone (1.0 Vpk sine wave)
+V_vco v_vco 0 SIN(0 1.0 500 0 0 0)
+
+* Analog Behavioral VCA: multiplies 500 Hz tone by normalized envelope (v_env / 5.0)
+B_vca v_audio 0 V = V(v_vco) * (V(v_env) / 5.0)
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 5u 20m 0 10u uic
+
+.control
+run
+meas tran env_atk_peak MAX v(v_env) FROM=3.5m TO=5m
+meas tran env_sus_avg AVG v(v_env) FROM=7m TO=11.5m
+meas tran env_rel_avg AVG v(v_env) FROM=17m TO=20m
+meas tran audio_sus_rms RMS v(v_audio) FROM=7m TO=11.5m
+meas tran act_sus AVG v(env_active) FROM=7m TO=11.5m
+meas tran act_rel AVG v(env_active) FROM=17m TO=20m
+echo "SUMMARY: atk_peak=$&env_atk_peak V, sus_avg=$&env_sus_avg V, rel_avg=$&env_rel_avg V, audio_sus_rms=$&audio_sus_rms V, act_sus=$&act_sus V, act_rel=$&act_rel V"
+quit 0
+.endc
+
+.end

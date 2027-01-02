@@ -1,0 +1,79 @@
+* Photoelectric Smoke Detector (Pulsed IR LED Chamber Sampling + 3.2 kHz Piezo Horn)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 134
+*
+* Optical chamber:
+*   - IR_LED pulsed by PB0 (do8)
+*   - Ambient background offset: 0.25V
+*   - Smoke enters at t=6ms (scattered signal rises from 0.30V to 3.20V during IR pulse)
+*   - Photodiode TIA output (v_photo) -> avr_adc_bridge(channel=16 chip=0) -> PC0/ADC0
+* Alarm outputs:
+*   - 3.2 kHz piezo horn on PB1 (OC1A / do9)
+*   - Latched ALARM_OUT on PB2 (do10) after 2 consecutive smoke detections
+
+.title Photoelectric Smoke Detector (ATmega328P Co-Sim)
+
+* ===================================================================
+* Optical Smoke Chamber & Transimpedance Amplifier (TIA)
+* ===================================================================
+* Smoke scattering coefficient: 0.06 (clean air) -> 0.64 (smoke @ t>=6ms)
+* During 5.0V IR pulse: scattered delta = 0.30V (clean) -> 3.20V (smoke)
+B_smoke smoke_k 0 V = 0.06 + 0.58 * (0.5 + 0.5 * tanh((time - 6m) / 0.2m))
+
+* Ambient background (0.25V) + scattered IR signal
+B_tia tia_raw 0 V = 0.25 + v(ir_led) * v(smoke_k)
+R_tia tia_raw v_photo 1k
+C_tia v_photo 0 10n IC=0.25
+
+* Piezo horn acoustic load model (high-impedance capacitive element)
+R_piezo buzzer_out 0 10k
+C_piezo buzzer_out 0 2.2n IC=0
+
+* Alarm indicator load
+R_alarm alarm_out 0 1k
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac [do8 do9 do10] [ir_led buzzer_out alarm_out] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_adc0 v_photo adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB0=do8, PB1=do9, PB2=do10), PORTC=16..23 (PC0=16), PORTD=24..31
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=5e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 5u 16m 0 10u uic
+
+.control
+run
+meas tran vphoto_clean_pk MAX v(v_photo) from=0 to=5.5m
+meas tran vphoto_smoke_pk MAX v(v_photo) from=6.5m to=16m
+meas tran vphoto_ambient MIN v(v_photo) from=6.5m to=16m
+meas tran alarm_trig_t WHEN v(alarm_out)=2.5 RISE=1
+meas tran buzzer_rms RMS v(buzzer_out) from=12m to=16m
+meas tran alarm_final AVG v(alarm_out) from=12m to=16m
+print vphoto_clean_pk vphoto_smoke_pk vphoto_ambient alarm_trig_t buzzer_rms alarm_final
+quit 0
+.endc
+
+.end

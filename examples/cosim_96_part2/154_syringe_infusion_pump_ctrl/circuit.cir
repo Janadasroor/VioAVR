@@ -1,0 +1,71 @@
+* Medical Syringe Infusion Pump Controller (Constant Flow-Rate Motor + Occlusion Shutoff)
+.title Medical Syringe Infusion Pump Controller (ATmega328P @ 16 MHz)
+
+* -----------------------------------------------------------------------------
+* 12 V Lead-Screw Infusion DC Motor (R = 6 ohm, L = 500 uH)
+* -----------------------------------------------------------------------------
+V_sup   v12   0     12
+R_m     v12   m_r   6
+V_sense m_r   m_l   0
+L_m     m_l   mot_n 500u
+
+* Low-side PWM MOSFET & freewheeling diode (PB1 / do9 -> gate_an)
+.model SW_MOT SW(Ron=0.1 Roff=1e6 Vt=2.5 Vh=0.2)
+.model D_FW   D(Is=1e-7 N=1.05 Rs=0.05)
+S_mot   mot_n 0   gate_an 0 SW_MOT
+D_fw    mot_n v12 D_FW
+
+* Flow tachometer (5 V/A through 1 ms mechanical filter -> target 2.5 V @ 0.5 A)
+B_tach  tach_in 0      V = max(0, min(5, 5.0 * i(V_sense)))
+R_t     tach_in v_flow 1k
+C_t     v_flow  0      1u
+
+* Line occlusion pressure sensor: 1.0 V normal (0..10 ms), 4.2 V blocked IV line (10..16 ms)
+V_occ   v_occ 0 PWL(0 1.0 9.95m 1.0 10.05m 4.2 16m 4.2)
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Bridges
+* -----------------------------------------------------------------------------
+* Digital PB1 (do9) -> gate_an, PB0 (do8 = OCCLUSION_ALM) -> alm_an
+A_dac_pwm [do9] [gate_an] dac_m
+A_dac_alm [do8] [alm_an]  dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+R_gate gate_an 0 100k
+R_alm  alm_an  0 100k
+
+* ADC0 (channel=16): flow tachometer v_flow
+A_adc0 v_flow adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+* ADC1 (channel=17): occlusion pressure sensor v_occ
+A_adc1 v_occ adc1_dummy adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dummy adc1_dummy 0 1k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 16m 0 10u uic
+
+.control
+run
+meas tran vflow_pre_avg   AVG  v(v_flow)  FROM=5m  TO=9.5m
+meas tran imot_pre_avg    AVG  i(V_sense) FROM=5m  TO=9.5m
+meas tran imot_post_avg   AVG  i(V_sense) FROM=12m TO=15.5m
+meas tran t_occlusion_alm WHEN v(alm_an)=2.5 RISE=1
+meas tran alm_post_avg    AVG  v(alm_an)  FROM=12m TO=15.5m
+quit 0
+.endc
+.end

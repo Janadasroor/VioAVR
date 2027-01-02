@@ -1,0 +1,79 @@
+* Inverted Pendulum Cart-Pole Digital PD/LQR Upright Stabilizer
+.title Inverted Pendulum Cart-Pole Digital PD/LQR Stabilizer (ATmega328P @ 16 MHz)
+
+* -----------------------------------------------------------------------------
+* Disturbance Bump Impulse at t = 12 ms (0.5 ms push)
+* -----------------------------------------------------------------------------
+V_bump bump 0 PWL(0 0 11.9m 0 12.0m 40000 12.4m 40000 12.5m 0 30m 0)
+
+* -----------------------------------------------------------------------------
+* Linearized Unstable Inverted Pendulum Plant
+*   d(theta)/dt = omega
+*   d(omega)/dt = +omega0^2 * theta - k * u_cart + bump
+*   omega0 = 250 rad/s (omega0^2 = 62500), k = 80000, omega_s = 0.02 * omega
+*   Initial tilt offset: theta0 = +0.15 V
+* -----------------------------------------------------------------------------
+C_th   theta_err 0 1u IC=0.15
+R_th   theta_err 0 1G
+B_dth  0 theta_err I = 1u * (v(omega_s) / 0.02)
+
+C_om   omega_s 0 1u IC=0
+R_om   omega_s 0 1G
+B_dom  0 omega_s I = 1u * 0.02 * (62500 * v(theta_err) - 80000 * v(u_cart) + v(bump))
+
+* Sensor outputs centered around 2.5 V (clamped 0..5 V for ADC)
+B_th_v theta_v 0 V = max(0, min(5, 2.5 + v(theta_err)))
+B_om_v omega_v 0 V = max(0, min(5, 2.5 + v(omega_s)))
+
+* -----------------------------------------------------------------------------
+* Bidirectional H-Bridge PWM -> Filtered Bipolar Cart Drive u_cart
+* -----------------------------------------------------------------------------
+A_dac_p [do9]  [up_pwm] dac_m
+A_dac_n [do10] [un_pwm] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+
+R_up up_pwm u_pos_f 1k
+C_up u_pos_f 0      100n
+R_un un_pwm u_neg_f 1k
+C_un u_neg_f 0      100n
+
+B_ucart u_cart 0 V = v(u_pos_f) - v(u_neg_f)
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC ADC Bridges
+* -----------------------------------------------------------------------------
+* ADC0 (channel=16): pendulum angle theta
+A_adc0 theta_v adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+* ADC1 (channel=17): angular velocity omega
+A_adc1 omega_v adc1_dummy adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dummy adc1_dummy 0 1k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 30m 0 10u uic
+
+.control
+run
+meas tran theta_init       FIND v(theta_v) AT=10u
+meas tran theta_settle_avg AVG  v(theta_v) FROM=7m  TO=11.5m
+meas tran theta_bump_max   MAX  v(theta_v) FROM=12m TO=20m
+meas tran theta_recov_avg  AVG  v(theta_v) FROM=22m TO=30m
+quit 0
+.endc
+.end

@@ -1,0 +1,81 @@
+* Smart Digital Energy Meter (Real-Time Instantaneous Power & Wh Pulse Integrator)
+* VioAVR + VioMATRIXC Co-Simulation Example 112 (ATmega328P @ 16 MHz)
+
+* 50 Hz AC Mains Source (12 Vpk = 8.485 Vrms)
+V_ac ac_hot 0 SIN(0 12 50)
+
+* Stepped Resistive Load: 12 ohm (~6 W) during 0..30 ms, 4 ohm (~18 W) during 30..60 ms
+R_load1 ac_hot load_ret 12
+V_step_ctrl step_ctrl 0 PWL(0 0 29.99m 0 30.00m 5 60m 5)
+S_step ac_hot step_n step_ctrl 0 SW_LOAD
+R_load2 step_n load_ret 6
+.model SW_LOAD SW(Ron=0.01 Roff=1e6 Vt=2.5 Vh=0.2)
+
+* Current Sensing Shunt (0.2 ohm low-side return)
+R_shunt load_ret 0 0.2
+
+* Level-Shifted Voltage & Current Sense Conditioning (centered at 2.5 V)
+* V_sense: 2.5 V + 0.15 * V_ac  (±12 Vpk -> 0.70..4.30 V)
+* I_sense: 2.5 V + 3.00 * V_shunt (0.6 V/A -> ~1.91..3.09 V @ 6W, ~0.79..4.21 V @ 18W)
+B_vsense v_sense 0 V = max(0.1, min(4.9, 2.5 + 0.15 * v(ac_hot)))
+B_isense i_sense 0 V = max(0.1, min(4.9, 2.5 + 3.00 * v(load_ret)))
+
+* Analog-to-AVR ADC Bridges (ADC0=channel 16, ADC1=channel 17)
+A_adc0 v_sense adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+A_adc1 i_sense adc1_dummy adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dummy adc1_dummy 0 1k
+
+* Digital-to-Analog Bridges (PB0=do8 PULSE_OUT, PB1=do9 P_DAC PWM)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_pulse [do8] [pulse_out] dac_m
+A_dac_pwm   [do9] [p_pwm]     dac_m
+R_pulse pulse_out 0 100k
+
+* RC Low-Pass Filter on P_DAC PWM Output (tau = 4.7 ms -> smooth average power voltage)
+R_dac p_pwm p_dac 4.7k
+C_dac p_dac 0     1u ic=0
+
+* ATmega328P MCU Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 20u 60m 0 40u uic
+
+.control
+run
+meas tran pdac_low_avg  AVG v(p_dac) FROM=10m TO=28m
+meas tran pdac_high_avg AVG v(p_dac) FROM=40m TO=58m
+
+* Count PULSE_OUT rising edges in low-load (0..30 ms) vs high-load (30..60 ms) halves
+let v_p = v(pulse_out)
+let t_v = time
+let n_pts = length(v_p)
+let pulses_low = 0
+let pulses_high = 0
+let idx = 1
+while idx < n_pts
+  if (v_p[idx] > 2.5) & (v_p[idx - 1] <= 2.5)
+    if t_v[idx] < 30m
+      let pulses_low = pulses_low + 1
+    else
+      let pulses_high = pulses_high + 1
+    end
+  end
+  let idx = idx + 1
+end
+
+print pdac_low_avg pdac_high_avg pulses_low pulses_high
+quit 0
+.endc
+.end

@@ -1,0 +1,84 @@
+* Controlled Analog Peak-and-Hold Capture Circuit with AVR Reset & Windowed Acquisition
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 118
+*
+* Input: Two 300us transient pulses: 2.2V peak at t=2ms, 3.8V peak at t=8ms
+* Detector: Precision behavioral op-amp + low-leakage diode + Chold=100nF
+* Reset: AVR-controlled MOSFET switch (RST_SW, PB0 / do8) discharging Chold to 0V
+* Feedback: Vhold -> avr_adc_bridge(channel=16 chip=0) -> PC0/ADC0
+* Readout: PEAK_DAC (PB1 / do9) Fast PWM -> RC filter (1k / 100nF) -> vdac_filt
+
+.title Controlled Analog Peak-and-Hold Capture Circuit (ATmega328P Co-Sim)
+
+* ===================================================================
+* Fast Transient Pulse Train (2.2V @ 2ms, 3.8V @ 8ms, 300us wide)
+* ===================================================================
+V_p1 vin_1 0 PULSE(0 2.2 2m 10u 10u 280u 20m)
+V_p2 vin vin_1 PULSE(0 3.8 8m 10u 10u 280u 20m)
+
+* ===================================================================
+* Precision Op-Amp / Diode Peak Detector (Chold = 100nF)
+* ===================================================================
+B_op op_out 0 V = 2.5 + 2.5*tanh((v(vin) - v(vhold))*400)
+R_chg op_out pk_a 20
+D_pk pk_a vhold D_LOWLEAK
+.model D_LOWLEAK D(IS=1e-12 N=1.05 RS=0.5 CJO=5p)
+
+C_hold vhold 0 100n IC=0
+R_leak vhold 0 10Meg
+
+* AVR-Controlled Reset MOSFET Switch (PB0 / do8)
+S_rst vhold 0 rst_g 0 SW_RST
+.model SW_RST SW(Vt=2.5 Vh=0.3 Ron=10 Roff=1e9)
+
+* ===================================================================
+* PEAK_DAC Reconstruction Filter (PB1 / do9 Fast PWM -> Analog)
+* ===================================================================
+R_dac dac_pwm vdac_filt 1k
+C_dac vdac_filt 0 100n IC=0
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac [do8 do9] [rst_g dac_pwm] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_adc0 vhold adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB0=do8, PB1=do9), PORTC=16..23 (PC0=16), PORTD=24..31
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=2e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 2u 14m 0 4u uic
+
+.control
+run
+meas tran vhold_pk1 AVG v(vhold) from=2.2m to=3.5m
+meas tran vhold_rst AVG v(vhold) from=5m to=6.5m
+meas tran vhold_pk2 AVG v(vhold) from=8.2m to=9.5m
+meas tran dac_pk1 AVG v(vdac_filt) from=5m to=6.5m
+meas tran dac_pk2 AVG v(vdac_filt) from=11m to=14m
+let dac_step = dac_pk2 - dac_pk1
+print vhold_pk1 vhold_rst vhold_pk2 dac_pk1 dac_pk2 dac_step
+quit 0
+.endc
+
+.end

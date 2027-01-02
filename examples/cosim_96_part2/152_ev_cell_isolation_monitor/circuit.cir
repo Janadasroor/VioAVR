@@ -1,0 +1,76 @@
+* EV HV Battery Insulation Monitoring Device (IMD) Chassis-Leakage Resistance Detector
+* VioAVR + VioMATRIXC Co-Simulation Example 152 (ATmega328P @ 16 MHz)
+
+* Balanced Floating 400V HV Battery (+200V to -200V around chassis node 0)
+V_hv_p hv_p   hv_mid 200
+V_hv_n hv_mid hv_n   200
+
+* Symmetric parasitic chassis leakage paths (1 Meg each)
+R_par_p hv_p 0 1Meg
+R_par_n hv_n 0 1Meg
+
+* Insulation Resistance R_iso (HV+ to chassis): 2 Meg healthy -> 50k fault at t = 8 ms
+R_iso_base hv_p 0 2Meg
+V_flt_ctrl flt_ctrl 0 PWL(0 0 7.99m 0 8.00m 5 16m 5)
+S_flt hv_p flt_n flt_ctrl 0 SW_INJ
+R_flt flt_n 0 51.3k
+
+* Active Bridge Injection Switches (SW_POS PB0/do8, SW_NEG PB1/do9, 200k branches)
+.model SW_INJ SW(Ron=10 Roff=1e9 Vt=2.5 Vh=0.2)
+S_pos hv_p pos_n gate_pos 0 SW_INJ
+R_inj_p pos_n 0 200k
+
+S_neg hv_n neg_n gate_neg 0 SW_INJ
+R_inj_n neg_n 0 200k
+
+* IMD Sense Conditioning: v_imd = |V(HV-)| / 100 (0..400V -> 0..4.00V)
+B_imd v_imd 0 V = max(0, min(4.95, abs(v(hv_n)) / 100))
+
+* Analog-to-AVR ADC0 (PC0) Bridge
+A_adc0 v_imd adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* Digital-to-Analog Bridges (PB0=SW_POS, PB1=SW_NEG, PB2=ISO_FAULT, PB3=HV_OK)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_pos  [do8]  [gate_pos]  dac_m
+A_dac_neg  [do9]  [gate_neg]  dac_m
+A_dac_flt  [do10] [iso_fault] dac_m
+A_dac_hvok [do11] [hv_ok]     dac_m
+
+R_gp   gate_pos  0 100k
+R_gn   gate_neg  0 100k
+R_flt_o iso_fault 0 100k
+R_hvok hv_ok     0 100k
+
+* ATmega328P MCU Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 16m 0 10u uic
+
+.control
+run
+* Healthy window (2m..7.5m, R_iso = 2M ohm)
+meas tran vimd_hlth_avg  AVG v(v_imd)     FROM=2m  TO=7.5m
+meas tran vimd_hlth_min  MIN v(v_imd)     FROM=2m  TO=7.5m
+meas tran flt_hlth_avg   AVG v(iso_fault) FROM=2m  TO=7.5m
+meas tran hvok_hlth_avg  AVG v(hv_ok)     FROM=2m  TO=7.5m
+
+* Fault window (10m..15.5m, R_iso = 50k ohm)
+meas tran vimd_flt_avg   AVG v(v_imd)     FROM=10m TO=15.5m
+meas tran vimd_flt_min   MIN v(v_imd)     FROM=10m TO=15.5m
+meas tran flt_post_avg   AVG v(iso_fault) FROM=10m TO=15.5m
+meas tran hvok_post_avg  AVG v(hv_ok)     FROM=10m TO=15.5m
+
+print vimd_hlth_avg vimd_hlth_min flt_hlth_avg hvok_hlth_avg vimd_flt_avg vimd_flt_min flt_post_avg hvok_post_avg
+quit 0
+.endc
+.end

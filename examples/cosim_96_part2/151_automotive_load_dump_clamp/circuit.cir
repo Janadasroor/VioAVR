@@ -1,0 +1,77 @@
+* ISO 7637-2 Automotive Load-Dump Surge Protector (Active Pass-FET Clamp)
+* VioAVR + VioMATRIXC Co-Simulation Example 151 (ATmega328P @ 16 MHz)
+.title ISO 7637-2 60V Load-Dump Surge Protector (ECU Survival < 24V)
+
+* 12V Automotive Rail (13.5V nominal) with 60V Load-Dump Surge (t=4ms..12ms, Rs=2 ohm)
+V_src v_src 0 PWL(0 13.5 3.9m 13.5 4.1m 60.0 5.0m 60.0 11.8m 13.5 18.0m 13.5)
+R_s   v_src v_in 2.0
+
+* Series Pass MOSFET (SW_PASS driven by PB1 / do9)
+SW_PASS v_in v_ecu gate_pass 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.05 roff=10meg)
+
+* Protected ECU Rail (C_ecu = 100uF, R_ecu = 24 ohm)
+C_ecu v_ecu 0 100u ic=12.44
+R_ecu v_ecu 0 24
+
+* Input Voltage Divider: 150k / 10k -> V_in / 16 (13.5V -> 0.84V, 60V -> 3.75V)
+R_in_top v_in  fb_in 150k
+R_in_bot fb_in 0     10k
+
+* ECU Voltage Divider: 70k / 10k -> V_ecu / 8 (12.4V -> 1.55V, 24V -> 3.00V)
+R_ecu_top v_ecu  fb_ecu 70k
+R_ecu_bot fb_ecu 0      10k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): divided input rail V_in / 16
+A_adc0 fb_in adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* ADC1 (PC1 = channel 17): divided ECU rail V_ecu / 8
+A_adc1 fb_ecu adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+* Digital-to-Analog Bridges: PB0 (do8) -> SURGE_FAULT, PB1 (do9) -> SW_PASS gate
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e-12 t_rise=50n t_fall=50n)
+A_dac_flt  [do8] [surge_flt] dac_m
+A_dac_pass [do9] [gate_pass] dac_m
+R_flt surge_flt 0 100k
+R_gpass gate_pass 0 100k
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=0.003 abstol=1e-6 vntol=1e-4 trtol=7
+.tran 2u 18m 0 4u uic
+
+.control
+run
+meas tran vin_pk       MAX v(v_in)      from=0m  to=18m
+meas tran vecu_pk      MAX v(v_ecu)     from=0m  to=18m
+meas tran vecu_pre_avg AVG v(v_ecu)     from=1m  to=3.8m
+meas tran vecu_rec_avg AVG v(v_ecu)     from=14m to=17.8m
+meas tran flt_surge    MAX v(surge_flt) from=4m  to=12m
+meas tran flt_pre      AVG v(surge_flt) from=1m  to=3.8m
+meas tran flt_rec      AVG v(surge_flt) from=14m to=17.8m
+print vin_pk vecu_pk vecu_pre_avg vecu_rec_avg flt_surge flt_pre flt_rec
+quit 0
+.endc
+.end

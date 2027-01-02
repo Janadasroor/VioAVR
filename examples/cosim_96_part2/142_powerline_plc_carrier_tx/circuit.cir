@@ -1,0 +1,91 @@
+* Power-Line Communication (PLC) 50 kHz Carrier Coupler Over 50 Hz AC Mains
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 142
+*
+* Mains: 50 Hz AC, 12Vpk + 50 ohm line impedance
+* TX Coupler: ATmega328P Timer1 50 kHz burst (PB1 / do9) -> C_tx=100nF -> plc_bus
+* RX Filter: Buffered 2nd-order high-pass filter (fc ~ 15.9 kHz, ~100 dB @ 50 Hz)
+* Detector: Schottky rectifier + RC envelope detector (v_plc_rx -> ADC0 channel=16)
+* Output: PLC_RX_VALID on PB0 (do8)
+
+.title Power-Line Communication 50 kHz Carrier Coupler (ATmega328P Co-Sim)
+
+* ===================================================================
+* 50 Hz AC Power Line (12 Vpk, 50 ohm Line Impedance)
+* ===================================================================
+V_ac vac_src 0 SIN(0 12.0 50)
+R_line vac_src plc_bus 50
+
+* ===================================================================
+* TX Capacitive Coupler (50 kHz PLC Carrier onto AC Line)
+* ===================================================================
+C_tx plc_tx_drv plc_bus 100n IC=0
+
+* ===================================================================
+* RX 2nd-Order High-Pass Coupling Filter (Rejects 50 Hz Mains)
+* ===================================================================
+C_rx1 plc_bus rx_hp1 10n IC=0
+R_rx1 rx_hp1 0 1k
+
+E_buf rx_buf 0 rx_hp1 0 1.0
+
+C_rx2 rx_buf rx_hp2 10n IC=0
+R_rx2 rx_hp2 0 1k
+
+* ===================================================================
+* Envelope Detector (50 kHz Burst -> DC Envelope v_plc_rx)
+* ===================================================================
+D_env rx_hp2 v_plc_rx D_SCH
+.model D_SCH D(IS=1e-6 N=1.05 RS=1.0 CJO=5p)
+C_env v_plc_rx 0 22n IC=0
+R_env v_plc_rx 0 4.7k
+
+* Status indicator load
+R_valid plc_rx_valid 0 1k
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac [do8 do9] [plc_rx_valid plc_tx_drv] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_adc0 v_plc_rx adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB0=do8, PB1=do9), PORTC=16..23 (PC0=16), PORTD=24..31
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 2u 20m 0 4u uic
+
+.control
+run
+meas tran rx_off_avg AVG v(v_plc_rx) from=1m to=4.5m
+meas tran rx_on_avg AVG v(v_plc_rx) from=7m to=14m
+meas tran rx_on_pk MAX v(v_plc_rx) from=5m to=15m
+meas tran valid_off_avg AVG v(plc_rx_valid) from=1m to=4.5m
+meas tran valid_on_avg AVG v(plc_rx_valid) from=7m to=14m
+meas tran valid_rise_t WHEN v(plc_rx_valid)=2.5 RISE=1
+meas tran valid_fall_t WHEN v(plc_rx_valid)=2.5 FALL=1
+print rx_off_avg rx_on_avg rx_on_pk valid_off_avg valid_on_avg valid_rise_t valid_fall_t
+quit 0
+.endc
+
+.end

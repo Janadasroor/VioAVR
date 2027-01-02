@@ -1,0 +1,80 @@
+* DDS Function Generator (Mode-Switched Sine, Triangle & Sawtooth via 6-Bit R-2R Ladder)
+* VioAVR + VioMATRIXC Co-Simulation Example 120 (ATmega328P @ 16 MHz)
+
+* Mode-Select Voltage on ADC0: 0.5V (Sine) -> 2.5V (Triangle) -> 4.5V (Sawtooth)
+V_mode v_mode 0 PWL(0 0.5 5.99m 0.5 6.00m 2.5 11.99m 2.5 12.00m 4.5 18m 4.5)
+
+* Analog-to-AVR ADC0 (PC0) Bridge
+A_adc0 v_mode adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* Digital-to-Analog Bridges for 6-Bit R-2R Ladder (PB0..PB5 = do8..do13)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=20e-9 t_fall=20e-9)
+A_d0 [do8]  [b0] dac_m
+A_d1 [do9]  [b1] dac_m
+A_d2 [do10] [b2] dac_m
+A_d3 [do11] [b3] dac_m
+A_d4 [do12] [b4] dac_m
+A_d5 [do13] [b5] dac_m
+
+* 6-Bit R-2R Resistor Ladder DAC (R = 10k, 2R = 20k, R_th = 10k at node n5)
+R_2r0  b0 n0 20k
+R_term n0 0  20k
+R_r0   n0 n1 10k
+
+R_2r1  b1 n1 20k
+R_r1   n1 n2 10k
+
+R_2r2  b2 n2 20k
+R_r2   n2 n3 10k
+
+R_2r3  b3 n3 20k
+R_r3   n3 n4 10k
+
+R_2r4  b4 n4 20k
+R_r4   n4 n5 10k
+
+R_2r5  b5 n5 20k
+
+* 2nd-Order RC Reconstruction Low-Pass Filter (fc ~ 4.82 kHz per stage)
+* Stage 1 uses the R-2R ladder Thevenin resistance (10k) with C_f1 = 3.3 nF
+C_f1  n5     0      3.3n ic=2.5
+E_buf buf_n  0      n5 0 1
+R_f2  buf_n  v_wave 1k
+C_f2  v_wave 0      33n ic=2.5
+
+* ATmega328P MCU Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 2u 18m 0 4u uic
+
+.control
+run
+* Window 1: 500 Hz Sine (2m..5.8m)
+meas tran sine_avg AVG v(v_wave) FROM=2m TO=5.8m
+meas tran sine_rms RMS v(v_wave) FROM=2m TO=5.8m
+meas tran sine_pp  PP  v(v_wave) FROM=2m TO=5.8m
+
+* Window 2: 500 Hz Triangle (8m..11.8m)
+meas tran tri_avg  AVG v(v_wave) FROM=8m TO=11.8m
+meas tran tri_rms  RMS v(v_wave) FROM=8m TO=11.8m
+meas tran tri_pp   PP  v(v_wave) FROM=8m TO=11.8m
+
+* Window 3: 500 Hz Sawtooth (14m..17.8m)
+meas tran saw_avg  AVG v(v_wave) FROM=14m TO=17.8m
+meas tran saw_rms  RMS v(v_wave) FROM=14m TO=17.8m
+meas tran saw_pp   PP  v(v_wave) FROM=14m TO=17.8m
+
+print sine_pp sine_avg sine_rms tri_pp tri_avg tri_rms saw_pp saw_avg saw_rms
+quit 0
+.endc
+.end

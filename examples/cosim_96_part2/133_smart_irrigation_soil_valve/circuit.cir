@@ -1,0 +1,72 @@
+* Smart Irrigation Solenoid Valve Controller (Soil Moisture Loop + Peak-and-Hold)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* 12 V solenoid (L_sol = 5 mH, R_sol = 12 ohm) with freewheeling diode and
+* low-side MOSFET driven by PB1 (OC1A / do9, 10 kHz Fast PWM).
+* Soil moisture plant starts dry at 0.8 V; waters at 0.30 V/ms while valve open.
+* Pull-in: 100% duty for 2 ms; Hold: 40% duty until v_soil >= 3.5 V; then shutoff.
+
+.title Smart Irrigation Solenoid Valve Controller (Peak-and-Hold)
+
+* 12 V Solenoid Supply
+V_sol vsol 0 DC 12.0
+
+* Power Device Models
+.model SW_MOS SW(Ron=0.05 Roff=1e6 Vt=2.5 Vh=0.2)
+.model D_FW   D(Is=1e-7 N=1.05 Rs=0.05)
+.model dac_m  dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+* Solenoid Coil + Freewheeling Diode + Low-Side MOSFET (PB1 / do9)
+A_dac_pwm [do9] [gate_an] dac_m
+R_gate_pd gate_an 0 100k
+
+L_sol  vsol   sol_r 5m
+R_sol  sol_r  sw_n  12
+D_fw   sw_n   vsol  D_FW
+S_mos  sw_n   0     gate_an 0 SW_MOS
+
+* RC-Modeled Soil Moisture Plant (starts dry at 0.8 V; waters when I(L_sol) > 0.2 A)
+B_water 0 v_soil I = (I(L_sol) > 0.2 ? 0.30e-3 : 0.0)
+C_soil  v_soil 0 1u IC=0.8
+R_evap  v_soil 0 100meg
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 v_soil adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & Valve Measurements
+* -----------------------------------------------------------------------------
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 20m 0 10u uic
+
+.control
+run
+meas tran i_pull_avg  AVG i(L_sol)  from=0.5m to=2m
+meas tran i_pull_max  MAX i(L_sol)  from=0m   to=3m
+meas tran i_hold_avg  AVG i(L_sol)  from=4m   to=8m
+meas tran i_off_avg   AVG i(L_sol)  from=14m  to=19m
+meas tran vsoil_final AVG v(v_soil) from=14m  to=19m
+echo "SUMMARY: i_pull_avg=" $&i_pull_avg " i_hold_avg=" $&i_hold_avg " i_off_avg=" $&i_off_avg " vsoil_final=" $&vsoil_final
+quit 0
+.endc
+.end

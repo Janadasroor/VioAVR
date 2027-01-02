@@ -1,0 +1,59 @@
+* Precision Reciprocal Digital Frequency Counter (Schmitt Trigger + F-to-V PWM DAC)
+* VioAVR + VioMATRIXC Co-Simulation Example 119 (ATmega328P @ 16 MHz)
+.title Reciprocal Digital Frequency Counter (1.0 kHz -> 2.5 kHz)
+
+* Analog 5V supply
+V_cc vcc 0 DC 5.0
+
+* Phase-continuous sine wave: 1.0 kHz (0..10ms) -> 2.5 kHz (10ms..20ms), 2.5V +/- 2.0V
+B_sig sig_in 0 V = 2.5 + 2.0 * sin(6.28318530717959 * ((time < 10m) ? (1000.0 * time) : (2500.0 * (time - 10m))))
+R_sig sig_in 0 100k
+
+* Schmitt Trigger Comparator Squaring Stage (hysteresis 2.0V .. 3.0V -> 0..5V logic)
+S_schm schm_out 0 sig_in 0 SW_SCHM
+.model SW_SCHM sw(vt=2.5 vh=0.5 ron=10 roff=10meg)
+R_schm_pu vcc schm_out 1k
+
+* Analog-to-Digital Bridge into ATmega328P PD2 / INT0 (di26)
+A_dig_in [schm_out] [di26] adc_dig_m
+.model adc_dig_m adc_bridge(in_low=1.5 in_high=3.5 rise_delay=10e-9 fall_delay=10e-9)
+
+* Digital-to-Analog Bridges: PB0 (do8) -> HI_FREQ, PB1 (do9) -> 5 kHz PWM DAC
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e-12 t_rise=50n t_fall=50n)
+A_dac_hi  [do8] [hi_freq] dac_m
+A_dac_pwm [do9] [pwm_out] dac_m
+R_hi hi_freq 0 100k
+
+* RC Low-Pass Filter for Linear Frequency-to-Voltage Readout (1.0 V / kHz, tau = 1.0 ms)
+R_filt pwm_out v_freq 1k
+C_filt v_freq  0      1.0u
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=0.003 abstol=1e-6 vntol=1e-4 trtol=7
+.tran 2u 20m 0 4u uic
+
+.control
+run
+meas tran vfreq_1k   AVG v(v_freq)  from=4m  to=9.5m
+meas tran vfreq_2p5k AVG v(v_freq)  from=14m to=19.5m
+meas tran hi_1k      AVG v(hi_freq) from=4m  to=9.5m
+meas tran hi_2p5k    AVG v(hi_freq) from=14m to=19.5m
+print vfreq_1k vfreq_2p5k hi_1k hi_2p5k
+quit 0
+.endc
+.end

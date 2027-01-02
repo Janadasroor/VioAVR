@@ -1,0 +1,93 @@
+* Precision Voice-Coil Linear Actuator Position Servo (HDD / Autofocus Lens)
+* VioAVR + VioMATRIXC Co-Simulation Example 127 (ATmega328P @ 16 MHz)
+.title Voice-Coil Linear Actuator PID Position Servo (1.5V -> 3.5V)
+
+* 12V H-Bridge Supply
+V_bus vbus 0 DC 12.0
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.1 roff=10meg)
+
+* FWD half-bridge leg (PB1 / do9)
+S_fh vbus va gate_fwd 0 SW_MOS
+S_fl va   0  n_fwd    0 SW_MOS
+B_nfwd n_fwd 0 V = 5.0 - v(gate_fwd)
+
+* REV half-bridge leg (PB2 / do10)
+S_rh vbus vb gate_rev 0 SW_MOS
+S_rl vb   0  n_rev    0 SW_MOS
+B_nrev n_rev 0 V = 5.0 - v(gate_rev)
+
+* Voice-Coil Motor Electrical Model (R=4 ohm, L=400 uH, back-EMF)
+R_coil va   v_c1   4.0
+L_coil v_c1 v_bemf 400u
+B_bemf v_bemf vb V = 0.002 * v(vel)
+
+* Mechanical 2nd-Order Spring-Mass-Damper (centered at 2.5V, +1.0V/A steady state)
+*   m_eff = 2e-6, b_damp = 1.4e-3 (R_damp = 714 ohm), k_spring = 1.0
+B_force 0 vel I = i(L_coil) - 1.0 * v(x_pos)
+C_mass vel 0 2u ic=0
+R_damp vel 0 714
+
+B_int_x 0 x_pos I = 1e-3 * v(vel)
+C_pos x_pos 0 1m ic=0
+R_pos_leak x_pos 0 1meg
+
+* Optical Position Sensor Output (0..5V, centered at 2.50V)
+B_vpos v_pos 0 V = min(max(2.5 + v(x_pos), 0.0), 5.0)
+R_vpos v_pos 0 100k
+
+* Target Position Command: steps from 1.5V (0..10ms) to 3.5V (10..22ms)
+V_cmd v_cmd 0 PWL(0 1.5 9.99m 1.5 10.0m 3.5 22.0m 3.5)
+R_cmd v_cmd 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): optical position feedback v_pos
+A_adc0 v_pos adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* ADC1 (PC1 = channel 17): target position command v_cmd
+A_adc1 v_cmd adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+* Digital-to-Analog Gate Bridges: PB1 (do9) -> FWD, PB2 (do10) -> REV
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e-12 t_rise=50n t_fall=50n)
+A_dac_fwd [do9]  [gate_fwd] dac_m
+A_dac_rev [do10] [gate_rev] dac_m
+R_gf gate_fwd 0 100k
+R_gr gate_rev 0 100k
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=0.003 abstol=1e-6 vntol=1e-4 trtol=7
+.tran 5u 22m 0 10u uic
+
+.control
+run
+meas tran pos_s1_avg AVG v(v_pos) from=6m  to=9.5m
+meas tran pos_s1_min MIN v(v_pos) from=0m  to=9.5m
+meas tran pos_s2_avg AVG v(v_pos) from=17m to=21.5m
+meas tran pos_s2_max MAX v(v_pos) from=10m to=21.5m
+let os_s1 = 1.5 - pos_s1_min
+let os_s2 = pos_s2_max - 3.5
+print pos_s1_avg pos_s1_min os_s1 pos_s2_avg pos_s2_max os_s2
+quit 0
+.endc
+.end

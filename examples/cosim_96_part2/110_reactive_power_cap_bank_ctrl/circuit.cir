@@ -1,0 +1,109 @@
+* Automatic Power-Factor Correction (APFC) 3-Step Switched Capacitor Bank Controller
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 110
+*
+* Source: 50 Hz AC, 24Vpk (16.97Vrms)
+* Load: Inductive motor R=10 ohm, L=40mH (X_L=12.57 ohm, PF~0.62 lagging)
+* PFC Bank: C1=100uF (PB0/do8), C2=200uF (PB1/do9), C3=400uF (PB2/do10)
+*           switched via bidirectional AC switches (1 ohm ESR/damping)
+* Zero-crossing comparators: V_ZC -> PD2 (di26), I_ZC -> PD3 (di27)
+* Auxiliary voltage monitor -> avr_adc_bridge(channel=16 chip=0) -> PC0/ADC0
+
+.title APFC 3-Step Switched Capacitor Bank Controller (ATmega328P Co-Sim)
+
+* ===================================================================
+* 50 Hz AC Supply & Current Sense Shunt
+* ===================================================================
+V_ac vac 0 SIN(0 24.0 50)
+R_sense vac line_n 0.2
+
+* ===================================================================
+* Inductive Motor Load (R=10 ohm, L=40mH -> PF ~ 0.62 @ 50 Hz)
+* ===================================================================
+R_motor line_n mot_mid 10.0
+L_motor mot_mid 0 40m IC=0
+
+* ===================================================================
+* 3-Step Binary-Weighted Switched PFC Capacitor Bank
+* ===================================================================
+.model SW_AC SW(Vt=2.5 Vh=0.3 Ron=0.1 Roff=1e6)
+
+* Stage 1: C1 = 100uF (PB0 / do8)
+S_c1 line_n c1_n sw_c1_g 0 SW_AC
+R_c1 c1_n c1_c 1.0
+C1 c1_c 0 100u IC=0
+
+* Stage 2: C2 = 200uF (PB1 / do9)
+S_c2 line_n c2_n sw_c2_g 0 SW_AC
+R_c2 c2_n c2_c 1.0
+C2 c2_c 0 200u IC=0
+
+* Stage 3: C3 = 400uF (PB2 / do10)
+S_c3 line_n c3_n sw_c3_g 0 SW_AC
+R_c3 c3_n c3_c 1.0
+C3 c3_c 0 400u IC=0
+
+* ===================================================================
+* Zero-Crossing Comparators (smooth tanh for robust convergence)
+* ===================================================================
+B_vzc vzc_an 0 V = 2.5 + 2.5*tanh(v(vac)*20)
+B_izc izc_an 0 V = 2.5 + 2.5*tanh((v(vac)-v(line_n))*200)
+
+* Scaled DC-offset line monitor for ADC0 (channel=16)
+B_vsense vsense 0 V = 2.5 + 0.08*v(vac)
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac [do8 do9 do10] [sw_c1_g sw_c2_g sw_c3_g] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_adc_zc [vzc_an izc_an] [di26 di27] zc_m
+.model zc_m adc_bridge(in_low=2.0 in_high=3.0 rise_delay=50n fall_delay=50n)
+
+A_adc0 vsense adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB0..2=do8..10), PORTC=16..23, PORTD=24..31 (PD2..3=di26..27)
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-5"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 20u 100m 0 40u uic
+
+.control
+run
+let i_line = (v(vac) - v(line_n)) / 0.2
+meas tran i_uncomp_rms RMS i_line from=5m to=25m
+meas tran i_comp_rms RMS i_line from=70m to=100m
+meas tran v_rms RMS v(vac) from=70m to=100m
+let p_uncomp_wf = v(vac) * i_line
+meas tran p_uncomp_avg AVG p_uncomp_wf from=5m to=25m
+meas tran p_comp_avg AVG p_uncomp_wf from=70m to=100m
+let v_uncomp_rms = 24.0 / sqrt(2)
+let pf_uncomp = p_uncomp_avg / (v_uncomp_rms * i_uncomp_rms)
+let pf_comp = p_comp_avg / (v_rms * i_comp_rms)
+meas tran c1_sw_avg AVG v(sw_c1_g) from=70m to=100m
+meas tran c2_sw_avg AVG v(sw_c2_g) from=70m to=100m
+meas tran c3_sw_avg AVG v(sw_c3_g) from=70m to=100m
+print i_uncomp_rms i_comp_rms pf_uncomp pf_comp c1_sw_avg c2_sw_avg c3_sw_avg
+quit 0
+.endc
+
+.end

@@ -1,0 +1,80 @@
+* Active Noise Cancellation (ANC) Feedforward Anti-Noise Inverter
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 174
+*
+* Noise: 200 Hz cabin engine hum v_noise = 1.0V * sin(2*pi*200*t)
+* Reference mic: v_ref = 2.5V + v_noise -> avr_adc_bridge(channel=16 chip=0) -> PC0/ADC0
+* Anti-noise: PB1 (OC1A / do9) 62.5 kHz PWM -> RC filter (1k / 33nF) -> AC-coupled inverter
+* Enable gate: ANC_ON (PB0 / do8), OFF during 0..10ms, ON during 10..25ms
+* Earcup node: v_ear = v_noise + v_anti
+
+.title Active Noise Cancellation Feedforward Inverter (ATmega328P Co-Sim)
+
+* ===================================================================
+* 200 Hz Cabin Engine Hum & Reference Microphone
+* ===================================================================
+V_noise v_noise 0 SIN(0 1.0 200)
+B_ref v_ref 0 V = 2.5 + v(v_noise)
+
+* ===================================================================
+* Anti-Noise PWM Speaker Filter & AC-Coupled Enable Gate
+* ===================================================================
+R_spk1 spk_pwm spk_f1 1k
+C_spk1 spk_f1 0 47n IC=2.5
+E_spk_buf spk_b1 0 spk_f1 0 1.0
+R_spk2 spk_b1 spk_filt 1k
+C_spk2 spk_filt 0 47n IC=2.5
+
+* Remove DC midscale bias (AC coupling) and gate via ANC_ON (PB0 / do8)
+B_ac spk_ac 0 V = v(spk_filt) - 2.5
+S_anc spk_ac v_anti anc_on 0 SW_ANC
+.model SW_ANC SW(Vt=2.5 Vh=0.3 Ron=1.0 Roff=1e6)
+R_anti_gnd v_anti 0 10k
+
+* Earcup acoustic summing node
+B_ear v_ear 0 V = v(v_noise) + v(v_anti)
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac [do8 do9] [anc_on spk_pwm] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_adc0 v_ref adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB0=do8, PB1=do9), PORTC=16..23 (PC0=16), PORTD=24..31
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=2e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 5u 25m 0 10u uic
+
+.control
+run
+meas tran ear_off_rms RMS v(v_ear) from=2m to=9.5m
+meas tran ear_on_rms RMS v(v_ear) from=15m to=24.5m
+meas tran anc_on_t WHEN v(anc_on)=2.5 RISE=1
+let cancel_ratio = ear_off_rms / ear_on_rms
+let cancel_db = 20 * log10(cancel_ratio)
+print ear_off_rms ear_on_rms anc_on_t cancel_ratio cancel_db
+quit 0
+.endc
+
+.end

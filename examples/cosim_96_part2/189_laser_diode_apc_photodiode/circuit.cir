@@ -1,0 +1,75 @@
+* Laser Diode Automatic Power Control (APC) Closed-Loop Photodiode Driver
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* 62.5 kHz PWM (PB1 / OC1A / do9) -> 2nd-order RC filter -> v_ctl (0..5 V)
+* -> voltage-controlled laser current source (I_ld = 20 mA/V * v_ctl).
+* At t = 10 ms, thermal drift drops laser slope efficiency by 30%.
+* Integrated monitor photodiode + TIA feeds v_opt (2.5 V = 5 mW) to ADC0 (ch 16).
+
+.title Laser Diode Automatic Power Control (APC) Driver
+
+* -----------------------------------------------------------------------------
+* PWM DAC Filter (PB1 / do9 -> 2nd-order RC, fc ~ 339 Hz)
+* -----------------------------------------------------------------------------
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=25n t_fall=25n)
+A_dac_pwm [do9] [pwm_an] dac_m
+
+R_f1   pwm_an f1_n  1k
+C_f1   f1_n   0     470n
+R_f2   f1_n   v_ctl 1k
+C_f2   v_ctl  0     470n
+
+* Voltage-Controlled Laser Diode Current Source (20 mA/V, 0..100 mA)
+.model D_LASER D(Is=1e-12 N=2.0 Rs=2.0)
+B_ld    0    v_ld  I = 0.02 * min(max(V(v_ctl), 0.0), 5.0)
+V_ld_s  v_ld ld_a  DC 0
+D_ld    ld_a 0     D_LASER
+
+* Monitor Photodiode + TIA (Ith = 10 mA; 30% slope efficiency drop at t = 10 ms)
+* Nominal: 50 V/A (2.5 V = 5 mW @ 60 mA); Drifted: 35 V/A (2.5 V @ 81.4 mA)
+B_opt   v_opt 0 V = min(max((time < 10m ? 50.0 : 35.0) * max(I(V_ld_s) - 0.010, 0.0), 0.0), 5.0)
+R_opt   v_opt 0 100k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 v_opt adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & APC Measurements
+* -----------------------------------------------------------------------------
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 22m 0 10u uic
+
+.control
+run
+* Before thermal drift (5m..9.5m)
+meas tran vopt_pre AVG v(v_opt)   from=5m  to=9.5m
+meas tran ild_pre  AVG i(V_ld_s)  from=5m  to=9.5m
+
+* After 30% thermal drift (16m..21.5m)
+meas tran vopt_post AVG v(v_opt)  from=16m to=21.5m
+meas tran ild_post  AVG i(V_ld_s) from=16m to=21.5m
+
+echo "SUMMARY: vopt_pre=" $&vopt_pre " ild_pre=" $&ild_pre " vopt_post=" $&vopt_post " ild_post=" $&ild_post
+quit 0
+.endc
+.end

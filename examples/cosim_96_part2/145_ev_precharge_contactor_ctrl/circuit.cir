@@ -1,0 +1,72 @@
+* Example 145: EV High-Voltage Battery Precharge & Main Contactor Sequencer
+* Inrush-Safe 400V DC-Link Bus (VioAVR ATmega328P @ 16 MHz + VioMATRIXC)
+
+.title EV 400V Battery Precharge & Main Contactor Sequencer
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* 400V EV Battery Pack
+V_bat v_bat 0 DC 400.0
+
+* DAC bridges: PB0 (do8, SW_PRE), PB1 (do9, SW_MAIN), PB2 (do10, HV_READY)
+A_dac_pre  [do8]  [cmd_pre]  dac_bridge_m
+A_dac_main [do9]  [cmd_main] dac_bridge_m
+A_dac_rdy  [do10] [hv_ready] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+* Contactors (SW_PRE + R_pre=47 ohm, SW_MAIN Ron=0.05 ohm)
+.model S_CONT sw(vt=2.5 vh=0.5 ron=0.05 roff=10meg)
+
+SW_PRE v_bat pre_a cmd_pre 0 S_CONT
+R_pre pre_a v_bus 47
+
+SW_MAIN v_bat v_bus cmd_main 0 S_CONT
+
+* Inverter DC-Link Capacitor (200 uF) + Bleed/Idle Load (2 kOhm)
+C_bus v_bus 0 200u IC=0
+R_inv v_bus 0 2k
+
+* Monitor precharge current via resistor drop
+B_ipre i_pre 0 V = (V(pre_a) - V(v_bus)) / 47.0
+
+* Scaled bus voltage feedback: V_fb = V_bus / 100.0 (400V -> 4.00V, 360V -> 3.60V)
+R_fb1 v_bus vfb 99k
+R_fb2 vfb 0 1k
+
+* ADC Bridge (2-pin syntax + dummy resistor)
+A_adc0 vfb adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 5u 25m 0 10u uic
+
+.control
+run
+meas tran ipre_peak MAX v(i_pre) FROM=0 TO=25m
+meas tran t_pre_close WHEN v(cmd_pre)=2.5 RISE=1
+meas tran t_main_close WHEN v(cmd_main)=2.5 RISE=1
+meas tran t_hv_ready WHEN v(hv_ready)=2.5 RISE=1
+meas tran vbus_final AVG v(v_bus) FROM=24m TO=25m
+meas tran hv_ready_final AVG v(hv_ready) FROM=24m TO=25m
+meas tran pre_final AVG v(cmd_pre) FROM=24m TO=25m
+echo "SUMMARY: ipre_peak=$&ipre_peak A, t_pre_close=$&t_pre_close s, t_main_close=$&t_main_close s, t_hv_ready=$&t_hv_ready s, vbus_final=$&vbus_final V, pre_final=$&pre_final V, hv_ready=$&hv_ready_final V"
+quit 0
+.endc
+
+.end

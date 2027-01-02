@@ -1,0 +1,74 @@
+* Electrochromic Smart-Tint Window Driver (Bipolar +/-1.5V Tint/Clear H-Bridge & Glare Sensor)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 190
+*
+* Panel: Reversible ion-intercalation capacitor (C_ec=100uF, R_ser=20 ohm)
+* Drive: Bipolar H-bridge (+/-2.5V equivalent) from TINT_DRV (PB1/do9) & CLEAR_DRV (PB2/do10)
+* Feedback: Level-shifted 2.5V + 0.5*V_ec -> avr_adc_bridge(channel=16 chip=0) -> PC0/ADC0
+* Glare sensor: v_glare (4.0V bright 0..10ms -> 1.0V overcast 10..22ms) -> ADC1 (channel=17)
+
+.title Electrochromic Smart-Tint Window Driver (ATmega328P Co-Sim)
+
+* ===================================================================
+* Bipolar H-Bridge & Electrochromic Glass Panel (C_ec=100uF, R_ser=20 ohm)
+* ===================================================================
+B_ec_drv ec_p ec_n V = 0.5 * (v(tint_drv) - v(clear_drv))
+R_ser ec_p ec_c 20.0
+C_ec ec_c ec_n 100u IC=0
+R_leak ec_c ec_n 10k
+R_ref_n ec_n 0 1m
+
+* Level-shifted differential panel feedback for ADC0 (2.5V + 0.5 * V_ec)
+B_fb v_ec_fb 0 V = 2.5 + 0.5 * (v(ec_c) - v(ec_n))
+
+* Sun glare sensor (bright 4.0V -> overcast 1.0V at t=10ms)
+V_glare v_glare 0 PWL(0 4.0 10m 4.0 10.1m 1.0 22m 1.0)
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac [do9 do10] [tint_drv clear_drv] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_adc0 v_ec_fb adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+A_adc1 v_glare adc1_dummy adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dummy adc1_dummy 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB1=do9, PB2=do10), PORTC=16..23 (PC0=16, PC1=17), PORTD=24..31
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=2e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 5u 22m 0 10u uic
+
+.control
+run
+let v_ec = v(ec_c) - v(ec_n)
+meas tran vec_tint_avg AVG v_ec from=6m to=9.5m
+meas tran vec_clear_avg AVG v_ec from=17m to=21.5m
+meas tran vec_tint_pk MAX v_ec from=6m to=9.5m
+meas tran vec_clear_min MIN v_ec from=17m to=21.5m
+print vec_tint_avg vec_tint_pk vec_clear_avg vec_clear_min
+quit 0
+.endc
+
+.end

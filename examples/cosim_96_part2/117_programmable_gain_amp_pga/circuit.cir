@@ -1,0 +1,109 @@
+* Auto-Ranging Programmable Gain Amplifier (PGA 1x / 4x / 16x)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* 1 kHz AC sensor input steps across 3 decades:
+*   0..6 ms:   50 mVpk  -> Gain 16x (PB0 / do8)  -> 1.60 Vpp
+*   6..12 ms:  250 mVpk -> Gain 4x  (PB1 / do9)  -> 2.00 Vpp
+*   12..18 ms: 1.2 Vpk  -> Gain 1x  (PB2 / do10) -> 2.40 Vpp
+* Centered around 2.5 V virtual ground; feeds ADC0 (PC0, channel 16, chip 0).
+
+.title Auto-Ranging Programmable Gain Amplifier (PGA 1x/4x/16x)
+
+* Stepped 1 kHz AC sensor signal
+B_vin vin_ac 0 V = (time < 6m ? 0.05 : (time < 12m ? 0.25 : 1.2)) * sin(6.283185307179586 * 1000 * time)
+
+* Biased non-inverting input centered at 2.5 V virtual ground
+V_ref  vref  0 DC 2.5
+B_vinp vin_p 0 V = 2.5 + V(vin_ac)
+
+* -----------------------------------------------------------------------------
+* Switched-Feedback Non-Inverting PGA (Rail-to-Rail Clamped [0.05, 4.95 V])
+* -----------------------------------------------------------------------------
+.model SW_AN SW(Ron=1.0 Roff=10meg Vt=2.5 Vh=0.2)
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+* Gain-select DAC bridges: G_16 (PB0/do8), G_4 (PB1/do9), G_1 (PB2/do10)
+A_dac_g16 [do8]  [g16_an] dac_m
+A_dac_g4  [do9]  [g4_an]  dac_m
+A_dac_g1  [do10] [g1_an]  dac_m
+R_g16_pd  g16_an 0 100k
+R_g4_pd   g4_an  0 100k
+R_g1_pd   g1_an  0 100k
+
+* Op-amp behavioral stage (open-loop gain = 1000, dominant pole, clamped 0.05..4.95 V)
+B_op      pga_drv 0 V = min(max(2.5 + 1000.0 * (V(vin_p) - V(pga_fb)), 0.05), 4.95)
+R_op_int  pga_drv pga_out 100
+C_op_int  pga_out 0       10n
+R_out_ld  pga_out 0       100k
+
+* Gain-setting resistor to virtual ground
+R_g       pga_fb  vref 1k
+
+* Switched feedback branches: G = 1 + Rf / Rg
+S_g16     pga_out fb_16 g16_an 0 SW_AN
+R_f16     fb_16   pga_fb 15k
+
+S_g4      pga_out fb_4  g4_an  0 SW_AN
+R_f4      fb_4    pga_fb 3k
+
+S_g1      pga_out pga_fb g1_an 0 SW_AN
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 pga_out adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & Per-Window Measurements
+* -----------------------------------------------------------------------------
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 18m 0 10u uic
+
+.control
+run
+* Window 1: 50 mVpk input (3m..5.5m) -> expect 16x
+meas tran w1_max MAX v(pga_out) from=3m to=5.5m
+meas tran w1_min MIN v(pga_out) from=3m to=5.5m
+let w1_vpp = w1_max - w1_min
+meas tran w1_g16 AVG v(g16_an) from=3m to=5.5m
+meas tran w1_g4  AVG v(g4_an)  from=3m to=5.5m
+meas tran w1_g1  AVG v(g1_an)  from=3m to=5.5m
+
+* Window 2: 250 mVpk input (9m..11.5m) -> expect 4x
+meas tran w2_max MAX v(pga_out) from=9m to=11.5m
+meas tran w2_min MIN v(pga_out) from=9m to=11.5m
+let w2_vpp = w2_max - w2_min
+meas tran w2_g16 AVG v(g16_an) from=9m to=11.5m
+meas tran w2_g4  AVG v(g4_an)  from=9m to=11.5m
+meas tran w2_g1  AVG v(g1_an)  from=9m to=11.5m
+
+* Window 3: 1.2 Vpk input (15m..17.5m) -> expect 1x
+meas tran w3_max MAX v(pga_out) from=15m to=17.5m
+meas tran w3_min MIN v(pga_out) from=15m to=17.5m
+let w3_vpp = w3_max - w3_min
+meas tran w3_g16 AVG v(g16_an) from=15m to=17.5m
+meas tran w3_g4  AVG v(g4_an)  from=15m to=17.5m
+meas tran w3_g1  AVG v(g1_an)  from=15m to=17.5m
+
+echo "SUMMARY: w1_vpp=" $&w1_vpp " w2_vpp=" $&w2_vpp " w3_vpp=" $&w3_vpp
+quit 0
+.endc
+.end

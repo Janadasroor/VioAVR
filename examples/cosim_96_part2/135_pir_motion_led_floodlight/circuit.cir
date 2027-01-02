@@ -1,0 +1,78 @@
+* PIR Motion-Activated Soft-Fade LED Floodlight with Ambient Dusk Interlock
+* VioAVR + VioMATRIXC Co-Simulation Example 135 (ATmega328P @ 16 MHz)
+.title PIR Motion-Activated Soft-Fade LED Floodlight
+
+* 12V LED Floodlight Supply
+V_led v_sup 0 DC 12.0
+
+* 4x Series LEDs + 10 ohm current-limiting resistor + low-side MOSFET (PB1 / do9)
+.model D_LED d(is=1e-12 n=3.0 rs=0.2)
+D_led1 v_sup led_1 D_LED
+D_led2 led_1 led_2 D_LED
+D_led3 led_2 led_3 D_LED
+D_led4 led_3 led_4 D_LED
+R_lim  led_4 mos_d 10
+
+SW_LED mos_d 0 gate_led 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.1 roff=10meg)
+
+* PIR Pyroelectric Bandpass Output (centered at 2.5V, bipolar 1.0V..4.0V swing at t=4ms..7ms)
+B_pir v_pir 0 V = 2.5 + ((time >= 4m && time <= 7m) ? 1.5 * sin(6.28318530717959 * (time - 4m) / 3m) : 0.0)
+R_pir v_pir 0 100k
+
+* LDR Ambient Dusk Sensor (4.0V = night)
+V_dark v_dark 0 DC 4.0
+R_dark v_dark 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): PIR motion sensor
+A_adc0 v_pir adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* ADC1 (PC1 = channel 17): LDR ambient dusk sensor
+A_adc1 v_dark adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+* Digital-to-Analog Bridges: PB0 (do8) -> ACTIVE, PB1 (do9) -> 62.5 kHz LED MOSFET gate
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e-12 t_rise=25n t_fall=25n)
+A_dac_act [do8] [active_v] dac_m
+A_dac_led [do9] [gate_led] dac_m
+R_act active_v 0 100k
+R_g_led gate_led 0 100k
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=0.003 abstol=1e-6 vntol=1e-4 trtol=7
+.tran 5u 20m 0 10u uic
+
+.control
+run
+let i_led = -i(V_led)
+meas tran iled_pre_avg  AVG i_led from=0m  to=3.5m
+meas tran iled_hold_avg AVG i_led from=8m  to=12m
+meas tran iled_post_avg AVG i_led from=17m to=20m
+meas tran act_hold_avg  AVG v(active_v) from=8m  to=12m
+meas tran act_post_avg  AVG v(active_v) from=17m to=20m
+print iled_pre_avg iled_hold_avg iled_post_avg act_hold_avg act_post_avg
+quit 0
+.endc
+.end

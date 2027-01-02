@@ -1,0 +1,71 @@
+* Example 180: Aerospace Dual-Redundant 28V Avionics Bus OR-ing & Fault Isolator
+.title Avionics Dual-Redundant 28V Bus Ideal-Diode OR-ing
+
+* Primary Bus A: 28V nominal, fails/shorts to 5V at t=6ms..12ms, recovers at t=12ms
+V_busA busA 0 PWL(0 28 5.9m 28 6.1m 5 11.9m 5 12.1m 28 18m 28)
+* Backup Bus B: steady 27.5V redundant bus
+V_busB busB 0 DC 27.5
+
+* Ideal-diode MOSFET OR-ing switches controlled by ATmega328P
+S_busA busA v_load swA_ctrl 0 SW_MOS
+S_busB busB v_load swB_ctrl 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.05 roff=1e6)
+
+* Critical Avionics Load (28V / 28 ohm = 1.0A) + holdup capacitance
+C_load v_load 0 100u ic=27.8
+R_load v_load 0 28
+
+* Voltage dividers (1/10) to ADC0, ADC1, ADC2
+R_a1 busA vfb_a 90k
+R_a2 vfb_a 0 10k
+R_b1 busB vfb_b 90k
+R_b2 vfb_b 0 10k
+R_l1 v_load vfb_l 90k
+R_l2 vfb_l 0 10k
+
+* Unused digital inputs tied low via adc_bridge
+V_lo vlo 0 DC 0
+.model adc_dig adc_bridge(in_low=1.0 in_high=2.5)
+A_dig_in [vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo
++ vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo vlo]
++ [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15
++ di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31] adc_dig
+
+* VioAVR ATmega328P Co-Simulation
+.model avr_m d_cosim(simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15
++ di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15
++ do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31] avr_m
+
+.model adc_m0 avr_adc_bridge(channel=16 chip=0)
+.model adc_m1 avr_adc_bridge(channel=17 chip=0)
+.model adc_m2 avr_adc_bridge(channel=18 chip=0)
+
+A_adc0 vfb_a adc_d0 adc_m0
+R_ad0 adc_d0 0 1k
+A_adc1 vfb_b adc_d1 adc_m1
+R_ad1 adc_d1 0 1k
+A_adc2 vfb_l adc_d2 adc_m2
+R_ad2 adc_d2 0 1k
+
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e-12 t_rise=50n t_fall=50n)
+A_dac [do8 do9 do10] [swA_ctrl swB_ctrl busA_fault] dac_m
+R_fa busA_fault 0 100k
+
+.tran 5u 18m 0 10u uic
+
+.control
+run
+meas tran vload_norm avg v(v_load) from=2m to=5.5m
+meas tran vload_fault_min min v(v_load) from=5.8m to=12m
+meas tran vload_backup avg v(v_load) from=7.5m to=11.5m
+meas tran vload_recov avg v(v_load) from=14m to=17.5m
+meas tran fault_hi avg v(busA_fault) from=7.5m to=11.5m
+meas tran swB_active avg v(swB_ctrl) from=7.5m to=11.5m
+quit 0
+.endc
+.end

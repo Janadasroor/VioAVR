@@ -1,0 +1,99 @@
+* Example 188: Smart Thermoelectric (Peltier) Mini-Fridge Controller
+* Closed-loop ATmega328P + VioMATRIXC SPICE electro-thermal co-simulation
+
+.title Smart Thermoelectric Fridge Controller (VioAVR + VioMATRIXC)
+
+* 12V DC supply & ground reference for unused AVR inputs
+Vdd vdd 0 DC 12
+Vlo vlo 0 DC 0
+
+* Tie unused digital inputs low via adc_bridge
+A_lo [vlo] [dlo] vlo_adc
+.model vlo_adc adc_bridge(in_low=0.5 in_high=2.5)
+
+* VioAVR ATmega328P digital co-sim core
+* Pin mapping: PB0=do8 (Fan), PB1=do9 (OC1A TEC PWM), PB2=do10 (COLD_OK), PB3=do11 (OC_LIMIT)
+A_avr [dlo dlo dlo dlo dlo dlo dlo dlo
++      dlo dlo dlo dlo dlo dlo dlo dlo
++      dlo dlo dlo dlo dlo dlo dlo dlo
++      dlo dlo dlo dlo dlo dlo dlo dlo]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31] avr_m
+
+.model avr_m d_cosim simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9
+
+* Digital-to-analog bridges for AVR outputs
+A_dac [do9 do8 do10 do11] [vpwm vfan vcold voc] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 t_rise=50n t_fall=50n)
+
+R_fan  vfan  0 10k
+R_cold vcold 0 10k
+R_oc   voc   0 10k
+
+* LC-filtered Buck-style TEC Power Stage (12V -> smooth DC on Peltier element)
+* Behavioral switch controlled by PD6 PWM
+S_buck vdd vsw vpwm 0 sw_m
+.model sw_m sw(vt=2.5 vh=0.2 ron=0.08 roff=1Meg)
+D_fw 0 vsw d_schottky
+.model d_schottky d(is=1e-7 n=1.05 rs=0.05)
+
+L_tec vsw vtec 470u
+C_tec vtec 0 47u ic=0
+
+* Peltier TEC electrical load (R_tec = 3.6 ohm -> max ~3.3A at 12V) + current sense shunt
+R_tec vtec vsense 3.6
+R_shunt vsense 0 0.1
+
+* Current sense amplifier (10x gain -> 1.0 V/A, clamped 0..4.9V)
+B_isense visense 0 V = min(4.9, max(0.0, 10.0 * v(vsense)))
+R_isense visense 0 10k
+
+* Electro-Thermal Cabinet Plant Model (100 mV = 1 C; accelerated thermal mass for ms-scale co-sim)
+* Initial cabinet temperature = 20 C (2.00 V), Ambient = 25 C (2.50 V), Target = 5 C (0.50 V)
+V_amb vamb 0 DC 2.50
+R_insul vamb vtemp 100
+C_cab vtemp 0 12u ic=2.00
+
+* Peltier cooling flux (extracts heat proportional to TEC current, bounded above 0C)
+B_cool vtemp 0 I = 0.024 * (v(vtec) / 3.7) * (1 / (1 + exp(-20*(v(vtemp) - 0.15))))
+
+* Door-open warm heat load disturbance from 4.0ms to 5.5ms
+I_door 0 vtemp PULSE(0 0.015 4.0m 50u 50u 1.5m 20m)
+
+* Temperature sensor buffer (clamped 0..4.9V) -> ADC0 (PC0, channel 16)
+B_tsens vtsens 0 V = min(4.9, max(0.0, v(vtemp)))
+R_tsens vtsens 0 10k
+
+* Analog-to-AVR ADC bridges (ADC0 = channel 16, ADC1 = channel 17)
+A_adc0 vtsens adc0_d adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_d 0 1k
+
+A_adc1 visense adc1_d adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1 adc1_d 0 1k
+
+.options method=gear reltol=5e-3 abstol=1e-6 vntol=1e-3
+
+.tran 2u 8m uic
+
+.control
+run
+meas tran t_init    FIND v(vtemp) AT=0.1m
+meas tran t_reg     AVG  v(vtemp) FROM=2.8m TO=3.8m
+meas tran t_disturb MAX  v(vtemp) FROM=4.0m TO=5.8m
+meas tran t_recov   AVG  v(vtemp) FROM=7.0m TO=7.9m
+meas tran vpwm_max MAX v(vpwm) FROM=0.1m TO=3.8m
+meas tran vpwm_avg AVG v(vpwm) FROM=0.1m TO=3.8m
+meas tran vtec_reg  AVG  v(vtec)  FROM=2.8m TO=3.8m
+meas tran vtec_peak MAX  v(vtec)  FROM=4.2m TO=5.8m
+meas tran vfan_hi   MAX  v(vfan)  FROM=0.5m TO=7.9m
+meas tran vcold_ok  AVG  v(vcold) FROM=2.8m TO=3.8m
+quit 0
+.endc
+
+.end

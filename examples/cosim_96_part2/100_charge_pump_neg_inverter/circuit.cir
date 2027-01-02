@@ -1,0 +1,93 @@
+* Example 100: Switched-Capacitor Negative Rail Charge Pump (+5V -> -4.0V)
+* Co-simulation: VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC (ngspice)
+
+.title Switched-Capacitor Negative Rail Charge Pump (+5V to -4.0V)
+
+.options method=gear reltol=1e-3 vntol=1e-5 chgtol=1e-13
+
+* ===================================================================
+* +5V Supply & Push-Pull Charge-Pump Driver (PB1 / OC1A = do9)
+* ===================================================================
+V_dd vdd 0 DC 5.0
+
+A_pwm_dac [do9] [drv_in] pwm_dac_m
+.model pwm_dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+R_drv_in drv_in 0 100k
+
+* Complementary push-pull MOSFET/switch output stage from +5V rail
+* High-side switch closes when drv_in > 2.5V; low-side closes when drv_in < 2.5V
+S_hi vdd drv drv_in 0 SW_HI
+S_lo drv 0   drv_in 0 SW_LO
+.model SW_HI sw(vt=2.5 vh=0.2 ron=0.5 roff=1e7)
+.model SW_LO sw(vt=2.5 vh=0.2 ron=1e7 roff=0.5)
+
+* ===================================================================
+* Inverting Charge Pump: Cfly=4.7uF, Schottky D1/D2, Cout=22uF, Rload=200
+* ===================================================================
+R_cfly_esr drv drv_s 0.05
+C_fly drv_s fly_n 4.7u
+
+* D1 clamps fly_n near 0V during +5V phase (anode=fly_n, cathode=0)
+D1 fly_n 0 D_SCHOTTKY
+* D2 rectifies negative swing to vneg during 0V phase (anode=vneg, cathode=fly_n)
+D2 vneg fly_n D_SCHOTTKY
+.model D_SCHOTTKY d(is=1e-5 n=1.05 rs=0.05 cjo=50p)
+
+* Output reservoir capacitor and -20 mA op-amp rail load
+C_out vneg 0 22u
+R_load vneg 0 200
+
+* ===================================================================
+* Level-Shifted Feedback: Vfb = 2.5 + 0.5 * Vneg (0.50V at Vneg = -4.0V)
+* ===================================================================
+B_fb vfb 0 V = min(4.95, max(0.0, 2.5 + 0.5 * V(vneg)))
+R_fb vfb 0 100k
+
+* ADC0 bridge (PC0 = channel 16, chip 0)
+A_adc0 vfb adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* NEG_OK status output (PB0 = do8)
+A_ok_dac [do8] [neg_ok] ok_dac_m
+.model ok_dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+R_ok_load neg_ok 0 100k
+
+* ===================================================================
+* VioAVR ATmega328P MCU Co-Simulation Device
+* ===================================================================
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & Steady-State Regulation Measurements
+* ===================================================================
+.tran 2u 8m 0 4u uic
+
+.control
+run
+meas tran vneg_avg   AVG v(vneg)   from=4m to=8m
+meas tran vneg_min   MIN v(vneg)   from=4m to=8m
+meas tran vneg_max   MAX v(vneg)   from=4m to=8m
+meas tran vneg_pp    PP  v(vneg)   from=4m to=8m
+meas tran vfb_avg    AVG v(vfb)    from=4m to=8m
+meas tran neg_ok_avg AVG v(neg_ok) from=4m to=8m
+meas tran neg_ok_min MIN v(neg_ok) from=4m to=8m
+print vneg_avg vneg_min vneg_max vneg_pp vfb_avg neg_ok_avg neg_ok_min
+quit 0
+.endc
+
+.end

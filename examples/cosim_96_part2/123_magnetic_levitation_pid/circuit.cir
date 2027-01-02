@@ -1,0 +1,87 @@
+* Electromagnetic Levitation (MagLev) Steel-Ball Suspension PID Controller
+.title MagLev Steel-Ball Suspension PID Co-Simulation
+
+* 12V Electromagnet Coil Supply
+V_sup sup 0 DC 12.0
+V_lim v5_lim 0 DC 5.0
+
+* Electromagnet Coil (L = 2 mH, R = 4 ohm -> I_eq = 1.5 A at 50% duty)
+L_coil sup coil_n 2m ic=1.5
+R_coil coil_n sw_n 4.0
+
+* Freewheeling Diode across Coil
+D_fw sw_n sup D_FW
+.model D_FW d(is=1e-6 n=1.05 rs=0.05)
+
+* Low-Side MOSFET Switch driven by PB1 (OC1A / do9)
+S_mos sw_n 0 gate_an 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.05 roff=1meg)
+
+* Analog-Modeled Steel Ball Dynamics (unstable linearized MagLev plant)
+* z_pos = 0 V (touching coil), 2.5 V (setpoint), 5 V (fallen)
+* dv_z/dt = 1000*(I_eq - I_coil) + 150*(z_pos - 2.5) - 500*v_z
+* dz_pos/dt = 1000*v_z
+B_force 0 v_z I = 1e-3 * (1.5 - I(L_coil)) + 1.5e-4 * (V(z_pos) - 2.5)
+C_m v_z 0 1u
+R_damp v_z 0 2k
+
+B_pos 0 z_pos I = 1e-3 * V(v_z)
+C_p z_pos 0 1u
+R_pos_leak z_pos 0 1meg
+
+* Mechanical stops at coil face (0 V) and lower rest (5 V)
+.model D_STOP d(is=1e-6 n=1.05 rs=1.0)
+D_top 0 z_pos D_STOP
+D_bot z_pos v5_lim D_STOP
+
+* Initial condition: ball starts slightly below equilibrium (2.8 V)
+.ic v(z_pos)=2.8 v(v_z)=0.0
+
+* Load on LEV_LOCK status output (PB0 / do8)
+R_lock_load lev_lock 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): Optical/Hall gap sensor voltage V(z_pos)
+A_adc0 z_pos adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* DAC bridges: PB0 (do8)=LEV_LOCK, PB1 (do9)=OC1A 62.5 kHz PWM
+A_dac_lock [do8] [lev_lock] dac_m
+A_dac_pwm  [do9] [gate_an]  dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=30n t_fall=30n)
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 25m 0 10u uic
+
+.control
+run
+meas tran z_avg   AVG v(z_pos) from=15m to=25m
+meas tran z_min   MIN v(z_pos) from=15m to=25m
+meas tran z_max   MAX v(z_pos) from=15m to=25m
+let z_ripple = z_max - z_min
+meas tran i_coil_avg AVG i(L_coil) from=15m to=25m
+meas tran lock_avg   AVG v(lev_lock) from=15m to=25m
+print z_avg z_min z_max z_ripple i_coil_avg lock_avg
+quit 0
+.endc
+.end

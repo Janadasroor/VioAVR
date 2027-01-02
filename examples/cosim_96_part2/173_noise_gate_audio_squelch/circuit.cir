@@ -1,0 +1,77 @@
+* Studio Audio Noise Gate & Squelch (Hysteretic Envelope Detector + Mute Switch)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* Input: 50 mVpk hiss (0..6 ms, 14..20 ms) + 1.0 Vpk 500 Hz vocal burst (6..14 ms).
+* Diode envelope detector feeds ADC0 (PC0, channel 16, chip 0).
+* PB0 (do8) = GATE_OPEN controls the series analog mute switch feeding v_out.
+
+.title Studio Audio Noise Gate & Squelch
+
+* Audio Input: quiet hiss + vocal burst
+B_vin v_in 0 V = (time >= 6m && time < 14m) ? 1.0 * sin(6.283185307179586 * 500 * time) : 0.05 * sin(6.283185307179586 * 5000 * time)
+R_in  v_in 0 100k
+
+* Precision Rectifier & Diode Envelope Detector (tau_release ~ 1.03 ms)
+.model D_ENV D(Is=1e-5 N=1.0 Rs=10)
+B_rect v_rect 0 V = min(max(2.5 * abs(V(v_in)), 0.0), 5.0)
+D_env  v_rect v_env D_ENV
+C_env  v_env  0     470n
+R_env  v_env  0     2.2k
+
+* Series Analog Mute Switch (GATE_OPEN = PB0 / do8)
+.model SW_MUTE SW(Ron=10 Roff=10meg Vt=2.5 Vh=0.2)
+.model dac_m   dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_dac_gate [do8] [gate_an] dac_m
+R_gate_pd  gate_an 0 100k
+
+S_mute v_in  v_out gate_an 0 SW_MUTE
+R_out  v_out 0     10k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 v_env adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & Squelch Measurements
+* -----------------------------------------------------------------------------
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 20m 0 10u uic
+
+.control
+run
+* Window 1: Quiet hiss (1m..5.5m) -> muted
+meas tran vout_hiss_rms RMS v(v_out)   from=1m  to=5.5m
+meas tran gate_hiss_avg AVG v(gate_an) from=1m  to=5.5m
+
+* Window 2: Vocal burst (8m..13.5m) -> open
+meas tran vout_vox_rms  RMS v(v_out)   from=8m  to=13.5m
+meas tran gate_vox_avg  AVG v(gate_an) from=8m  to=13.5m
+
+* Window 3: Post-speech mute (17m..20m) -> muted again
+meas tran vout_mute_rms RMS v(v_out)   from=17m to=20m
+meas tran gate_mute_avg AVG v(gate_an) from=17m to=20m
+
+echo "SUMMARY: hiss=" $&vout_hiss_rms " vox=" $&vout_vox_rms " mute=" $&vout_mute_rms " g_hiss=" $&gate_hiss_avg " g_vox=" $&gate_vox_avg " g_mute=" $&gate_mute_avg
+quit 0
+.endc
+.end

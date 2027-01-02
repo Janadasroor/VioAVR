@@ -1,0 +1,74 @@
+* IEEE 802.3af PoE Powered-Device (PD) Detection, Classification & Hot-Swap Switch
+.title IEEE 802.3af PoE PD Controller Co-Simulation
+
+* PSE Supply Voltage PWL: Detection 8V (0..4ms), Class 18V (4..8ms), Full 48V (8..14ms)
+V_poe vpoe 0 PWL(0 8.0 3.99m 8.0 4.0m 18.0 7.99m 18.0 8.0m 48.0 14m 48.0)
+
+* IEEE 802.3af 25k Detection Signature Resistor
+R_sig vpoe 0 25k
+
+* Classification Current Sink (active only during 14..21V via SW_CLASS PB0 / do8)
+S_class vpoe cls_n class_an 0 SW_CLS
+.model SW_CLS sw(vt=2.5 vh=0.2 ron=1.0 roff=10meg)
+R_class cls_n 0 1k
+
+* Hot-Swap Load Pass MOSFET (SW_LOAD PB1 / do9) feeding 100 ohm PD Load
+S_load vpoe vload load_an 0 SW_PASS
+.model SW_PASS sw(vt=2.5 vh=0.2 ron=0.1 roff=10meg)
+R_load vload 0 100
+
+* Feedback Voltage Divider: 110k / 10k -> Vpoe / 12
+R_fb_top vpoe vfb 110k
+R_fb_bot vfb 0 10k
+
+* Load on POE_PG flag (PB2 / do10)
+R_pg_load poe_pg 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): Vpoe / 12
+A_adc0 vfb adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* DAC bridges: PB0 (do8)=SW_CLASS, PB1 (do9)=SW_LOAD, PB2 (do10)=POE_PG
+A_dac_cls  [do8]  [class_an] dac_m
+A_dac_load [do9]  [load_an]  dac_m
+A_dac_pg   [do10] [poe_pg]   dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 14m 0 10u uic
+
+.control
+run
+meas tran vload_det   AVG v(vload) from=1m to=3.5m
+meas tran sw_cls_det  AVG v(class_an) from=1m to=3.5m
+meas tran sw_cls_cls  AVG v(class_an) from=5m to=7.5m
+meas tran vload_cls   AVG v(vload) from=5m to=7.5m
+meas tran vload_pwr   AVG v(vload) from=10m to=13.5m
+meas tran sw_cls_pwr  AVG v(class_an) from=10m to=13.5m
+meas tran t_poe_pg    WHEN v(poe_pg)=2.5 RISE=1
+meas tran pg_pwr      AVG v(poe_pg) from=10m to=13.5m
+print vload_det sw_cls_det sw_cls_cls vload_cls vload_pwr sw_cls_pwr t_poe_pg pg_pwr
+quit 0
+.endc
+.end

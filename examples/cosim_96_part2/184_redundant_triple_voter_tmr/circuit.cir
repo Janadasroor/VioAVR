@@ -1,0 +1,65 @@
+* Flight-Critical Triple Modular Redundancy (TMR) Analog Sensor Voter & Fault Isolator
+* VioAVR + VioMATRIXC Co-Simulation Example 184 (ATmega328P @ 16 MHz)
+
+* Three Redundant Flight Altitude Sensors (2.5V +/- 0.5V @ 200 Hz)
+* Sensor 2 suffers a hard stuck-high radiation fault (4.9V) at t = 6.0 ms
+B_s1 s1 0 V = 2.52 + 0.5 * sin(2 * 3.14159265 * 200 * time)
+B_s2 s2 0 V = (time < 6m) ? (2.50 + 0.5 * sin(2 * 3.14159265 * 200 * time)) : 4.90
+B_s3 s3 0 V = 2.48 + 0.5 * sin(2 * 3.14159265 * 200 * time)
+
+* Analog-to-AVR ADC Bridges (S1=ADC0/16, S2=ADC1/17, S3=ADC2/18)
+A_adc0 s1 adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+A_adc1 s2 adc1_dummy adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dummy adc1_dummy 0 1k
+
+A_adc2 s3 adc2_dummy adc2_m
+.model adc2_m avr_adc_bridge(channel=18 chip=0)
+R_adc2_dummy adc2_dummy 0 1k
+
+* Digital-to-Analog Bridges (PB0=do8 S2_FAULT, PB1=do9 V_VOTED PWM)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_flt [do8] [s2_fault] dac_m
+A_dac_vot [do9] [v_pwm]    dac_m
+R_flt s2_fault 0 100k
+
+* RC Low-Pass Filter on V_VOTED PWM (tau = 1.0 ms -> clean voted altitude signal)
+R_vot v_pwm   v_voted 2k
+C_vot v_voted 0       0.5u ic=2.5
+
+* ATmega328P MCU Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 14m 0 10u uic
+
+.control
+run
+* Pre-fault window (2m..5.5m)
+meas tran vot_pre_avg  AVG v(v_voted) FROM=2m TO=5.5m
+meas tran s1_pre_avg   AVG v(s1)      FROM=2m TO=5.5m
+meas tran vot_pre_max  MAX v(v_voted) FROM=2m TO=5.5m
+
+* Fault window (8m..13.5m, S2 stuck at 4.9V)
+meas tran vot_flt_avg  AVG v(v_voted) FROM=8m TO=13.5m
+meas tran s1_flt_avg   AVG v(s1)      FROM=8m TO=13.5m
+meas tran vot_flt_max  MAX v(v_voted) FROM=8m TO=13.5m
+meas tran s2_flt_avg   AVG v(s2)      FROM=8m TO=13.5m
+
+* S2_FAULT trigger time
+meas tran s2_fault_t   WHEN v(s2_fault)=2.5 RISE=1
+
+print vot_pre_avg s1_pre_avg vot_pre_max vot_flt_avg s1_flt_avg vot_flt_max s2_flt_avg s2_fault_t
+quit 0
+.endc
+.end

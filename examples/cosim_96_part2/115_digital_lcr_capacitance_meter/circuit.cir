@@ -1,0 +1,66 @@
+* Digital Capacitance Meter (RC Time-Constant Charge/Discharge Timer & Readout)
+.title Digital Capacitance Meter (C_DUT=2.2uF, R_ref=1k) Co-Simulation
+
+* Precision Charge Resistor (1 kohm) driven by CHG_DRV (PB0 / do8)
+R_ref chg_an vcap 1k
+
+* Test Capacitor Under Test (2.2 uF -> tau = 1k * 2.2uF = 2.2 ms)
+C_DUT vcap 0 2.2u
+
+* Discharge Switch driven by DIS_SW (PB2 / do10)
+S_dis vcap 0 dis_an 0 SW_DIS
+.model SW_DIS sw(vt=2.5 vh=0.2 ron=10 roff=10meg)
+
+* RC Low-Pass Filter for PWM Capacitance Readout CAP_OUT (PB1 / do9)
+R_lpf cap_pwm cap_out 1k
+C_lpf cap_out 0 1u
+
+* Load resistor on MEAS_DONE (PB3 / do11)
+R_done_load meas_done 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): capacitor voltage V(vcap)
+A_adc0 vcap adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* DAC bridges: PB0 (do8)=CHG_DRV, PB1 (do9)=CAP_OUT PWM, PB2 (do10)=DIS_SW, PB3 (do11)=MEAS_DONE
+A_dac_chg  [do8]  [chg_an]    dac_m
+A_dac_pwm  [do9]  [cap_pwm]   dac_m
+A_dac_dis  [do10] [dis_an]    dac_m
+A_dac_done [do11] [meas_done] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=30n t_fall=30n)
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 15m 0 10u uic
+
+.control
+run
+meas tran t_vcap_tau WHEN v(vcap)=3.16 RISE=1
+meas tran t_meas_done WHEN v(meas_done)=2.5 RISE=1
+meas tran cap_out_avg AVG v(cap_out) from=10m to=15m
+meas tran cap_out_min MIN v(cap_out) from=10m to=15m
+meas tran cap_out_max MAX v(cap_out) from=10m to=15m
+print t_vcap_tau t_meas_done cap_out_avg cap_out_min cap_out_max
+quit 0
+.endc
+.end

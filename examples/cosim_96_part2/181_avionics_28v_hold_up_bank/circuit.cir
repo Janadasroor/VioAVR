@@ -1,0 +1,100 @@
+* MIL-STD-704 Avionics 28V Bus Hold-Up Capacitor Bank Controller
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* 28 V aircraft main bus drops to 0 V during t = 6 ms..10 ms (4 ms interrupt).
+* 40 V precharged hold-up bank (C_hold = 470 uF) rides through the outage
+* when switched in by SW_DIS (PB0 / do8), asserting HOLDUP_ACT (PB2 / do10).
+* Avionics load: 28 ohm (1.0 A @ 28 V). Target: V_load > 22 V continuously.
+
+.title MIL-STD-704 Avionics 28V Bus Hold-Up Capacitor Bank
+
+* Aircraft 28 V Main Bus with 4 ms Power Interrupt (6 ms..10 ms)
+V_in v_in 0 PWL(0 28.0 5.99m 28.0 6.01m 0.0 9.99m 0.0 10.01m 28.0 14m 28.0)
+
+* Ideal Diode from Main Bus to Avionics Load Bus
+.model D_IDEAL D(Is=1e-6 N=0.15 Rs=0.05)
+D_in   v_in   v_load D_IDEAL
+
+* Avionics Load (28 ohm = 1.0 A @ 28 V) + Local Bus Decoupling Cap
+R_load v_load 0 28
+C_load v_load 0 100u IC=28
+
+* 40 V Hold-Up Capacitor Bank (470 uF, precharged in flight)
+C_hold v_hold 0 470u IC=39.5
+R_hld_lk v_hold 0 100meg
+
+* -----------------------------------------------------------------------------
+* Hold-Up Control DAC Bridges
+* -----------------------------------------------------------------------------
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_dac_dis [do8]  [dis_an] dac_m
+A_dac_chg [do9]  [chg_an] dac_m
+A_dac_act [do10] [act_an] dac_m
+R_dis_pd  dis_an 0 100k
+R_chg_pd  chg_an 0 100k
+R_act_pd  act_an 0 100k
+
+* Precharge Path (tops up C_hold toward 40 V during normal flight when SW_CHG = HIGH)
+B_chg 0 v_hold I = (V(chg_an) > 2.5 && V(v_in) > 20.0 && V(v_hold) < 40.0) ? min((40.0 - V(v_hold)) * 0.5, 0.5) : 0.0
+
+* Current-Limited Hold-Up Discharge Regulator (holds v_load ~ 26.8 V during outage)
+B_reg_out 0 v_load I = (V(dis_an) > 2.5 && V(v_hold) > V(v_load)) ? min(max((27.0 - V(v_load)) * 4.0, 0.0), 3.0) : 0.0
+B_reg_in  v_hold 0 I = (V(dis_an) > 2.5 && V(v_hold) > V(v_load)) ? min(max((27.0 - V(v_load)) * 4.0, 0.0), 3.0) : 0.0
+
+* Voltage Dividers (1/10 -> 28 V => 2.8 V on ADC0/ADC1)
+R_ld_top v_load vfb_load 90k
+R_ld_bot vfb_load 0      10k
+
+R_in_top v_in   vfb_in   90k
+R_in_bot vfb_in 0        10k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 vfb_load adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+A_adc1 vfb_in adc1_dummy adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dummy adc1_dummy 0 1k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & Hold-Up Measurements
+* -----------------------------------------------------------------------------
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 2u 14m 0 4u uic
+
+.control
+run
+* Precharge state just before dropout (4m..5.8m)
+meas tran vhold_pre  AVG v(v_hold) from=4m to=5.8m
+meas tran act_pre    AVG v(act_an) from=4m to=5.8m
+
+* During 4 ms main bus dropout (6m..10m)
+meas tran vload_min  MIN v(v_load) from=6m to=10m
+meas tran vload_avg  AVG v(v_load) from=6m to=10m
+meas tran vhold_end  MIN v(v_hold) from=6m to=10m
+meas tran act_drop   AVG v(act_an) from=6.2m to=9.9m
+
+echo "SUMMARY: vhold_pre=" $&vhold_pre " vload_min=" $&vload_min " vload_avg=" $&vload_avg " vhold_end=" $&vhold_end " act_drop=" $&act_drop
+quit 0
+.endc
+.end

@@ -1,0 +1,83 @@
+* 2-Series Supercapacitor Stack Active Inductive Charge-Shuttle Balancer
+* VioAVR + VioMATRIXC Co-Simulation Example 191 (ATmega328P @ 16 MHz)
+.title 2S Supercap Active Inductive Balancer (2.6V/1.4V -> Balanced 2.0V/2.0V)
+
+* 2S Supercapacitor Stack (initial imbalance: V_top_cell = 2.6V, V_bot_cell = 1.4V, total = 4.0V)
+C_top v_top v_mid 220u ic=2.6
+C_bot v_mid 0     220u ic=1.4
+
+* High-resistance leak paths for DC stability
+R_leak_t v_top v_mid 100k
+R_leak_b v_mid 0     100k
+
+* Active Inductive Charge-Shuttle Half-Bridge (20 kHz complementary, 1.0 us dead-time)
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.05 roff=10meg)
+.model D_BODY d(is=1e-9 n=1.15 rs=0.05)
+
+SW_TOP v_top   sw_node gate_top 0 SW_MOS
+D_top  sw_node v_top   D_BODY
+
+SW_BOT sw_node 0       gate_bot 0 SW_MOS
+D_bot  0       sw_node D_BODY
+
+* Charge-Shuttle Inductor (100 uH, 0.1 ohm DCR) from midpoint to switch node
+L_bal v_mid l_mid 100u
+R_lbal l_mid sw_node 0.1
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): midpoint voltage V_mid
+A_adc0 v_mid adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* ADC1 (PC1 = channel 17): stack top voltage V_top
+A_adc1 v_top adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+* Digital-to-Analog Bridges: PB0 (do8) -> BAL_DONE, PB1 (do9) -> SW_TOP, PB2 (do10) -> SW_BOT
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e-12 t_rise=30n t_fall=30n)
+A_dac_done [do8]  [bal_done] dac_m
+A_dac_top  [do9]  [gate_top] dac_m
+A_dac_bot  [do10] [gate_bot] dac_m
+R_done bal_done 0 100k
+R_gtop gate_top 0 100k
+R_gbot gate_bot 0 100k
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=0.003 abstol=1e-6 vntol=1e-4 trtol=7
+.tran 2u 14m 0 4u uic
+
+.control
+run
+let v_top_cell = v(v_top, v_mid)
+let v_bot_cell = v(v_mid)
+let imb = abs(v_top_cell - v_bot_cell)
+meas tran vtop_init    AVG v_top_cell  from=0u  to=40u
+meas tran vbot_init    AVG v_bot_cell  from=0u  to=40u
+meas tran vtop_fin     AVG v_top_cell  from=10m to=14m
+meas tran vbot_fin     AVG v_bot_cell  from=10m to=14m
+meas tran imb_fin      AVG imb         from=10m to=14m
+meas tran bal_done_fin AVG v(bal_done) from=10m to=14m
+print vtop_init vbot_init vtop_fin vbot_fin imb_fin bal_done_fin
+quit 0
+.endc
+.end

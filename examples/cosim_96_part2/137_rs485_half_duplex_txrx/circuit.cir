@@ -1,0 +1,79 @@
+* Example 137: RS-485 Half-Duplex Differential Bus Transceiver
+* 120-Ohm Terminated Line + Direction Enable (VioAVR ATmega328P @ 16 MHz + VioMATRIXC)
+
+.title RS-485 Half-Duplex Differential Bus Transceiver
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* DAC bridges: PB0 (do8, DE), PB1 (do9, TXD), PB2 (do10, TX_DONE)
+A_dac_de   [do8]  [cmd_de]  dac_bridge_m
+A_dac_tx   [do9]  [cmd_tx]  dac_bridge_m
+A_dac_done [do10] [tx_done] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+* Differential RS-485 Driver (tri-stated when DE = 0)
+B_drv_a drv_a_src 0 V = (V(cmd_tx) > 2.5) ? 4.0 : 1.0
+B_drv_b drv_b_src 0 V = (V(cmd_tx) > 2.5) ? 1.0 : 4.0
+
+.model S_DRV sw(vt=2.5 vh=0.5 ron=10 roff=1meg)
+S_de_a drv_a_src drv_a cmd_de 0 S_DRV
+S_de_b drv_b_src drv_b cmd_de 0 S_DRV
+
+* Twisted-pair RC line (2 symmetric segments)
+R_la1 drv_a mid_a 2
+C_la1 mid_a 0 500p
+R_la2 mid_a bus_a 2
+C_la2 bus_a 0 500p
+
+R_lb1 drv_b mid_b 2
+C_lb1 mid_b 0 500p
+R_lb2 mid_b bus_b 2
+C_lb2 bus_b 0 500p
+
+* 120-ohm termination resistor
+R_term bus_a bus_b 120
+
+* Fail-safe bias resistors (pulls bus_a - bus_b to ~+0.48 V when DE = 0)
+V_vcc vcc 0 DC 5.0
+R_pullup vcc bus_a 560
+R_pulldown bus_b 0 560
+
+* Differential bus voltage monitor
+B_vdiff vdiff 0 V = V(bus_a) - V(bus_b)
+
+* Differential Receiver Comparator -> RX_OUT (PD2 = di26)
+B_rx rx_out 0 V = ((V(bus_a) - V(bus_b)) > 0.1) ? 5.0 : 0.0
+A_adc_rx [rx_out] [di26] adc_bridge_m
+.model adc_bridge_m adc_bridge(in_low=1.0 in_high=3.5 rise_delay=20n fall_delay=20n)
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 2u 4m 0 4u uic
+
+.control
+run
+meas tran vdiff_tx_min MIN v(vdiff) FROM=0.3m TO=2.5m
+meas tran vdiff_tx_max MAX v(vdiff) FROM=0.3m TO=2.5m
+meas tran vdiff_idle AVG v(vdiff) FROM=3m TO=4m
+meas tran rx_idle AVG v(rx_out) FROM=3m TO=4m
+meas tran tx_done_idle AVG v(tx_done) FROM=3m TO=4m
+meas tran de_idle AVG v(cmd_de) FROM=3m TO=4m
+echo "SUMMARY: tx_vdiff=[$&vdiff_tx_min .. $&vdiff_tx_max] V, idle_vdiff=$&vdiff_idle V, rx_idle=$&rx_idle V, de_idle=$&de_idle V, tx_done=$&tx_done_idle V"
+quit 0
+.endc
+
+.end

@@ -1,0 +1,98 @@
+* Shunt Active Power Filter (3rd-Harmonic Current Canceller for Non-Linear Load)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* 50 Hz AC source (10 Vpk, R_line = 0.5 ohm) feeds a non-linear load drawing:
+*   1.0 A @ 50 Hz (fundamental) + 0.4 A @ 150 Hz (3rd harmonic, peaky waveform)
+* After 1 cycle (20 ms), PB0 (APF_EN / do8) goes HIGH and PB1 (OC1A / do9)
+* drives a 62.5 kHz PWM -> LC filter -> shunt current injector cancelling h3.
+
+.title Shunt Active Power Filter (3rd-Harmonic Current Canceller)
+
+* 50 Hz AC Source (10 Vpk) & Line Impedance (0.5 ohm)
+V_ac    vac  0   SIN(0 10.0 50)
+R_line  vac  pcc 0.5
+
+* 0V Sense Source for Non-Linear Load Current
+V_sense pcc  load_n DC 0
+
+* Distorting Load: 1.0 A @ 50 Hz + 0.4 A @ 150 Hz (peaky: 1.40 A uncompensated)
+I_fund  load_n 0 SIN(0  1.0 50)
+I_h3    load_n 0 SIN(0 -0.4 150)
+
+* Current-Sense Amplifier: 2.5 V midpoint, 1.0 V/A, clamped [0, 5 V]
+B_csense csense 0 V = min(max(2.5 + 1.0 * I(V_sense), 0.0), 5.0)
+R_csense csense 0 100k
+
+* -----------------------------------------------------------------------------
+* PWM Reconstruction Filter & Shunt Current Injector
+* -----------------------------------------------------------------------------
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=2.5 input_load=1e12 t_rise=25n t_fall=25n)
+
+* APF_EN (PB0 / do8): LOW for 0..20 ms, HIGH for t >= 20 ms
+A_dac_en  [do8] [en_an]  dac_m
+R_en_pd   en_an  0       100k
+
+* OC1A PWM (PB1 / do9, 62.5 kHz Fast PWM) -> 2nd-order LC filter (fc ≈ 1.64 kHz)
+A_dac_pwm [do9] [pwm_an] dac_m
+L_apf     pwm_an  apf_l  2m
+R_apf     apf_l   pwm_f  47
+C_apf     pwm_f   0      4.7u
+
+* Controlled Shunt Current Injector (0..5 V around 2.5 V -> +/- 1.0 A)
+* Injects -h3 into PCC (draws -h3 from PCC to GND) when APF_EN is HIGH
+B_inj     pcc 0 I = (V(en_an) > 2.5 ? -0.4 * (V(pwm_f) - 2.5) : 0.0)
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 csense adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & Distortion Measurements
+* -----------------------------------------------------------------------------
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 10u 60m 0 20u uic
+
+.control
+run
+* Uncompensated line current: 5m..20m
+meas tran iline_rms_off RMS i(V_ac) from=5m to=20m
+meas tran iline_max_off MAX i(V_ac) from=5m to=20m
+meas tran iline_min_off MIN i(V_ac) from=5m to=20m
+let iline_pk_off = max(abs(iline_max_off), abs(iline_min_off))
+
+* Compensated line current: 35m..55m (full 50 Hz cycle)
+meas tran iline_rms_on  RMS i(V_ac) from=35m to=55m
+meas tran iline_max_on  MAX i(V_ac) from=35m to=55m
+meas tran iline_min_on  MIN i(V_ac) from=35m to=55m
+meas tran pwmf_off_avg  AVG v(pwm_f) from=10m to=19m
+meas tran pwmf_max      MAX v(pwm_f) from=35m to=55m
+meas tran pwmf_min      MIN v(pwm_f) from=35m to=55m
+meas tran pwmf_avg_on   AVG v(pwm_f) from=35m to=55m
+meas tran cs_max        MAX v(csense) from=5m to=20m
+meas tran cs_min        MIN v(csense) from=5m to=20m
+let iline_pk_on = max(abs(iline_max_on), abs(iline_min_on))
+
+let pk_reduction = iline_pk_off - iline_pk_on
+echo "SUMMARY: rms_off=" $&iline_rms_off " pk_off=" $&iline_pk_off " rms_on=" $&iline_rms_on " pk_on=" $&iline_pk_on " pk_reduction=" $&pk_reduction
+quit 0
+.endc
+.end

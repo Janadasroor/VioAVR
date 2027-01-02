@@ -1,0 +1,72 @@
+* SAE J1772 EVSE Control Pilot 1 kHz PWM & Vehicle State A/B/C Handshake Controller
+.title SAE J1772 EVSE Control Pilot & State A/B/C Handshake (ATmega328P @ 16 MHz)
+
+* -----------------------------------------------------------------------------
+* EVSE +/-12 V Pilot Level Shifter & 1k Source Resistor (PB1 / do9 = 1 kHz PWM)
+* -----------------------------------------------------------------------------
+A_dac_cp  [do9] [cp_logic] dac_m
+A_dac_rel [do8] [relay_an] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+R_rel relay_an 0 100k
+
+B_drv cp_drv 0 V = (v(cp_logic) > 2.5) ? 12 : -12
+R_cp  cp_drv cp 1k
+
+* -----------------------------------------------------------------------------
+* EV Side: Diode + State A/B/C Resistor Network
+*   State A (0..4 ms)  : Open -> +12 V peak
+*   State B (4..9 ms)  : 2.74k -> ~+9 V peak
+*   State C (9..16 ms) : 2.74k || 1.3k = 882 ohm -> ~+6 V peak
+* -----------------------------------------------------------------------------
+.model D_CP  D(Is=1e-6 N=1.05 Rs=0.1)
+.model SW_EV SW(Ron=0.1 Roff=1e9 Vt=2.5 Vh=0.2)
+
+D_ev  cp   cp_d D_CP
+
+V_swb sw_b 0 PWL(0 0 3.99m 0 4.00m 5 16m 5)
+S_b   cp_d b_n sw_b 0 SW_EV
+R_b   b_n  0   2.74k
+
+V_swc sw_c 0 PWL(0 0 8.99m 0 9.00m 5 16m 5)
+S_c   cp_d c_n sw_c 0 SW_EV
+R_c   c_n  0   1.3k
+
+* Clamped positive pilot scaled by 1/4 for ADC0 (12V->3V, 9V->2.25V, 6V->1.5V)
+B_cp_pos cp_pos 0 V = max(0, v(cp))
+R_fb1    cp_pos vfb 30k
+R_fb2    vfb    0   10k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC ADC Bridge
+* -----------------------------------------------------------------------------
+A_adc0 vfb adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 16m 0 10u uic
+
+.control
+run
+meas tran vcp_state_a   MAX v(cp)       FROM=1m  TO=3.5m
+meas tran vcp_state_b   MAX v(cp)       FROM=5m  TO=8.5m
+meas tran vcp_state_c   MAX v(cp)       FROM=11m TO=15.5m
+meas tran relay_pre_avg AVG v(relay_an) FROM=0m  TO=9m
+meas tran t_relay_on    WHEN v(relay_an)=2.5 RISE=1
+meas tran relay_c_avg   AVG v(relay_an) FROM=11m TO=15.5m
+quit 0
+.endc
+.end

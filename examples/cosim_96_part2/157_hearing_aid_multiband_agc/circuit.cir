@@ -1,0 +1,80 @@
+* Digital Hearing Aid Automatic Gain Control (Soft-Knee Audio Compressor)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* 500 Hz speech input steps from quiet whisper (0.2 Vpk, 0..10 ms)
+* to loud shout (1.8 Vpk, 10..22 ms) into VCA (gain 0.2x..3.0x).
+* PB1 (OC1A / do9, 20 kHz Fast PWM) -> 2nd-order RC -> V_GAIN (0..5 V).
+* Envelope detector on v_ear feeds ADC0 (PC0, channel 16, chip 0).
+
+.title Digital Hearing Aid Automatic Gain Control (AGC)
+
+* 500 Hz Speech Input (0.2 Vpk whisper -> 1.8 Vpk shout at t = 10 ms)
+B_vin v_in 0 V = (time < 10m ? 0.2 : 1.8) * sin(6.283185307179586 * 500 * time)
+
+* -----------------------------------------------------------------------------
+* V_GAIN PWM Filter (PB1 / do9 -> 2nd-order RC, fc ~ 339 Hz)
+* -----------------------------------------------------------------------------
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=2.5 input_load=1e12 t_rise=25n t_fall=25n)
+A_dac_gain [do9] [vg_pwm] dac_m
+
+R_g1   vg_pwm vg_1   1k
+C_g1   vg_1   0      470n
+R_g2   vg_1   v_gain 1k
+C_g2   v_gain 0      470n
+
+* Voltage-Controlled Amplifier (0.2x at 0 V -> 3.0x at 5 V)
+B_ear  v_ear 0 V = (0.2 + 0.56 * min(max(V(v_gain), 0.0), 5.0)) * V(v_in)
+R_ear  v_ear 0 10k
+
+* Full-Wave Rectifier & Peak Envelope Detector (2.0x gain for strong ADC SNR)
+.model D_ENV D(Is=1e-5 N=1.0 Rs=10)
+B_rect v_rect 0 V = min(max(2.0 * abs(V(v_ear)), 0.0), 5.0)
+D_env  v_rect v_env D_ENV
+C_env  v_env  0     1u
+R_env  v_env  0     2.2k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 v_env adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & AGC Compression Measurements
+* -----------------------------------------------------------------------------
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 22m 0 10u uic
+
+.control
+run
+* Whisper interval (4m..9.5m, 0.2 Vpk input)
+meas tran vin_w_rms   RMS v(v_in)   from=4m to=9.5m
+meas tran vear_w_rms  RMS v(v_ear)  from=4m to=9.5m
+meas tran vgain_w_avg AVG v(v_gain) from=4m to=9.5m
+
+* Shout interval (15m..21.5m, 1.8 Vpk input)
+meas tran vin_s_rms   RMS v(v_in)   from=15m to=21.5m
+meas tran vear_s_rms  RMS v(v_ear)  from=15m to=21.5m
+meas tran vgain_s_avg AVG v(v_gain) from=15m to=21.5m
+
+echo "SUMMARY: vin_w=" $&vin_w_rms " vear_w=" $&vear_w_rms " vgain_w=" $&vgain_w_avg " vin_s=" $&vin_s_rms " vear_s=" $&vear_s_rms " vgain_s=" $&vgain_s_avg
+quit 0
+.endc
+.end

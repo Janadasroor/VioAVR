@@ -1,0 +1,89 @@
+* Example 177: CubeSat Electrical Power System (EPS)
+* Solar Battery Charge Regulator & Eclipse Shedding (VioAVR ATmega328P + VioMATRIXC)
+
+.title CubeSat EPS Solar BCR & Eclipse Shedding
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* Solar Array: 16V sunlight (0..6ms) -> 0V orbital eclipse (6..12ms)
+V_pv v_pv 0 PULSE(16.0 0.0 6m 20u 20u 10m 20m)
+
+* DAC bridges: PB1 (do9, SW_BCR), PB0 (do8, SW_PAY), PB2 (do10, SAFE_MODE)
+A_dac_bcr  [do9]  [gate_bcr]  dac_bridge_m
+A_dac_pay  [do8]  [sw_pay]    dac_bridge_m
+A_dac_safe [do10] [safe_mode] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=15n t_fall=15n)
+
+* Buck BCR stage (L=100uH, Schottky diode, C_bus=100uF)
+.model S_BCR sw(vt=2.5 vh=0.5 ron=0.06 roff=1meg)
+.model D_SCH d(is=1e-6 n=1.05 rs=0.03)
+
+S_bcr v_pv sw_node gate_bcr 0 S_BCR
+D_fw 0 sw_node D_SCH
+L_bcr sw_node l_out 100u
+R_dcr l_out v_bus 0.05
+C_bus v_bus v_bus_c 100u IC=0
+R_esr v_bus_c 0 0.05
+
+* 2S Li-Ion backup battery (reverse-biased during 8.4V sunlight, supports bus in eclipse)
+V_bat bat_int 0 DC 7.8
+R_bat bat_int bat_d 1.5
+D_bat bat_d v_bus D_SCH
+
+* Critical avionics load (always on, 40 ohm)
+R_avionics v_bus 0 40
+
+* Non-critical payload (12 ohm, controlled by SW_PAY PB0)
+.model S_PAY sw(vt=2.5 vh=0.5 ron=0.05 roff=1meg)
+S_pay v_bus pay_node sw_pay 0 S_PAY
+R_pay pay_node 0 12
+
+* Analog sensing:
+*   ADC0 (channel 16): V_bus / 3.0 (8.4V -> 2.80V, 7.4V -> 2.47V)
+*   ADC1 (channel 17): V_pv  / 4.0 (16V -> 4.00V, 0V -> 0V)
+R_vb1 v_bus vfb_bus 20k
+R_vb2 vfb_bus 0 10k
+
+R_vp1 v_pv vfb_pv 30k
+R_vp2 vfb_pv 0 10k
+
+* ADC Bridges (2-pin syntax + dummy resistor)
+A_adc0 vfb_bus adc_dummy0 adc_m0
+.model adc_m0 avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy0 adc_dummy0 0 1k
+
+A_adc1 vfb_pv adc_dummy1 adc_m1
+.model adc_m1 avr_adc_bridge(channel=17 chip=0)
+R_adc_dummy1 adc_dummy1 0 1k
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 2u 12m 0 4u uic
+
+.control
+run
+meas tran vbus_sun AVG v(v_bus) FROM=3m TO=5.5m
+meas tran pay_sun AVG v(sw_pay) FROM=3m TO=5.5m
+meas tran safe_sun AVG v(safe_mode) FROM=3m TO=5.5m
+meas tran vbus_ecl AVG v(v_bus) FROM=8m TO=11.5m
+meas tran pay_ecl AVG v(sw_pay) FROM=8m TO=11.5m
+meas tran safe_ecl AVG v(safe_mode) FROM=8m TO=11.5m
+echo "SUMMARY: sun(vbus=$&vbus_sun V, sw_pay=$&pay_sun V, safe_mode=$&safe_sun V) | ecl(vbus=$&vbus_ecl V, sw_pay=$&pay_ecl V, safe_mode=$&safe_ecl V)"
+quit 0
+.endc
+
+.end

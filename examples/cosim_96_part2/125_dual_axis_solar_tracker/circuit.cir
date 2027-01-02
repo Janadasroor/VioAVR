@@ -1,0 +1,83 @@
+* Closed-Loop Solar Azimuth Tracker (Dual-LDR Differential Bridge & H-Bridge Slew Drive)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* v_sun steps from 1.5 V (0..10 ms) to 3.5 V (10..24 ms).
+* Panel angle v_panel starts at 2.5 V and is integrated by H-bridge CW/CCW drive
+* (PB0 / do8 = CW, PB1 / do9 = CCW) at 400 V/s (0.4 V/ms).
+* PB2 (do10) = LOCKED when |v_east - v_west| is within deadband hysteresis.
+
+.title Closed-Loop Solar Azimuth Tracker (Dual-LDR Bridge)
+
+* Simulated Sun Azimuth Position (1.5 V -> 3.5 V step at t = 10 ms)
+V_sun v_sun 0 PWL(0 1.5 9.99m 1.5 10.01m 3.5 24m 3.5)
+
+* -----------------------------------------------------------------------------
+* H-Bridge Control DAC Bridges
+* -----------------------------------------------------------------------------
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_dac_cw  [do8]  [cw_an]     dac_m
+A_dac_ccw [do9]  [ccw_an]    dac_m
+A_dac_lck [do10] [locked_an] dac_m
+R_cw_pd   cw_an     0 100k
+R_ccw_pd  ccw_an    0 100k
+R_lck_pd  locked_an 0 100k
+
+* Motor Velocity Integrator (H-bridge -> +/- 0.4 mA into 1 uF => +/- 400 V/s)
+B_motor    0 v_panel I = (V(cw_an) > 2.5 ? 0.4e-3 : 0.0) - (V(ccw_an) > 2.5 ? 0.4e-3 : 0.0)
+C_pos      v_panel 0 1u IC=2.5
+R_pos_leak v_panel 0 100meg
+
+* East / West LDR Differential Bridge (clamped 0..5 V)
+B_east v_east 0 V = min(max(2.5 + (V(v_sun) - V(v_panel)), 0.0), 5.0)
+B_west v_west 0 V = min(max(2.5 - (V(v_sun) - V(v_panel)), 0.0), 5.0)
+R_east_ld v_east 0 100k
+R_west_ld v_west 0 100k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 v_east adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+A_adc1 v_west adc1_dummy adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dummy adc1_dummy 0 1k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & Tracking Measurements
+* -----------------------------------------------------------------------------
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 24m 0 10u uic
+
+.control
+run
+* Window 1: v_sun = 1.5 V (6m..9.5m)
+meas tran vp1_avg  AVG v(v_panel)   from=6m to=9.5m
+meas tran lck1_avg AVG v(locked_an) from=6m to=9.5m
+
+* Window 2: v_sun = 3.5 V (18m..23.5m)
+meas tran vp2_avg  AVG v(v_panel)   from=18m to=23.5m
+meas tran lck2_avg AVG v(locked_an) from=18m to=23.5m
+
+echo "SUMMARY: vp1_avg=" $&vp1_avg " lck1_avg=" $&lck1_avg " vp2_avg=" $&vp2_avg " lck2_avg=" $&lck2_avg
+quit 0
+.endc
+.end

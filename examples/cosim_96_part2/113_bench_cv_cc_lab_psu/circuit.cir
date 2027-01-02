@@ -1,0 +1,86 @@
+* Example 113: Programmable Bench Lab Power Supply
+* 12.0V CV / 1.0A CC Auto-Crossover (VioAVR ATmega328P @ 16 MHz + VioMATRIXC)
+
+.title Programmable Bench Lab PSU (12.0V CV / 1.0A CC Auto-Crossover)
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* 20V DC Input Supply
+V_in vin 0 DC 20.0
+
+* DAC bridges: PB1 (do9, Buck Gate PWM) and PB0 (do8, CC_MODE LED indicator)
+A_dac_pwm [do9] [gate] dac_bridge_m
+A_dac_cc  [do8] [cc_mode] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=15n t_fall=15n)
+
+* Buck Pass Stage: High-side switch + Schottky freewheel diode + L=100uH + Cout=100uF
+.model S_BUCK sw(vt=2.5 vh=0.5 ron=0.08 roff=1meg)
+.model D_SCH d(is=1e-6 n=1.05 rs=0.04)
+
+S_buck vin sw_node gate 0 S_BUCK
+D_fw 0 sw_node D_SCH
+L_buck sw_node l_out 100u
+R_dcr l_out vout 0.05
+C_out vout vout_c 100u
+R_esr vout_c 0 0.05
+
+* Switched Load: 24 ohm (0..6ms, CV 0.5A) -> 24 || 8 = 6 ohm (6..12ms, CC 1.0A)
+V_step load_ctl 0 PULSE(0 5 6m 5u 5u 10m 20m)
+.model S_LOAD sw(vt=2.5 vh=0.5 ron=0.02 roff=1meg)
+
+R_load1 vout load_ret 24
+R_load2 vout load_sw 8
+S_load2 load_sw load_ret load_ctl 0 S_LOAD
+
+* Low-side current sense shunt (0.2 ohm) + zero-volt current probe
+R_shunt load_ret 0 0.2
+
+* Analog sensing:
+*   ADC0 (channel 16): Vfb = Vout / 4.0 (12.0V -> 3.00V)
+*   ADC1 (channel 17): Isense = 2.5 V/A * Iload = 12.5 * V(load_ret) (1.0A -> 2.50V)
+R_fb1 vout vfb 30k
+R_fb2 vfb 0 10k
+B_isense isense 0 V = min(5.0, max(0.0, 12.5 * V(load_ret)))
+
+* ADC Bridges (2-pin syntax + dummy resistor)
+A_adc0 vfb adc_dummy0 adc_m0
+.model adc_m0 avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy0 adc_dummy0 0 1k
+
+A_adc1 isense adc_dummy1 adc_m1
+.model adc_m1 avr_adc_bridge(channel=17 chip=0)
+R_adc_dummy1 adc_dummy1 0 1k
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 2u 12m 0 4u uic
+
+.control
+run
+meas tran vout_cv AVG v(vout) FROM=3m TO=5.5m
+meas tran vret_cv AVG v(load_ret) FROM=3m TO=5.5m
+meas tran ccmode_cv AVG v(cc_mode) FROM=3m TO=5.5m
+meas tran vout_cc AVG v(vout) FROM=9m TO=11.8m
+meas tran vret_cc AVG v(load_ret) FROM=9m TO=11.8m
+meas tran ccmode_cc AVG v(cc_mode) FROM=9m TO=11.8m
+let iload_cv = vret_cv / 0.2
+let iload_cc = vret_cc / 0.2
+echo "SUMMARY: CV(vout=$&vout_cv V, iload=$&iload_cv A, cc_mode=$&ccmode_cv V) | CC(vout=$&vout_cc V, iload=$&iload_cc A, cc_mode=$&ccmode_cc V)"
+quit 0
+.endc
+
+.end

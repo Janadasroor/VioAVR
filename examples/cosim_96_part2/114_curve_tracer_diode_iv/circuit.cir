@@ -1,0 +1,67 @@
+* Automated Semiconductor Curve Tracer (Diode I-V Sweep & Knee Voltage Extractor)
+.title Automated Diode I-V Curve Tracer (ATmega328P @ 16 MHz)
+
+* -----------------------------------------------------------------------------
+* Staircase Sweep DAC (PB1 / do9 -> RC Filter -> Unity Buffer -> R_sense -> D_DUT)
+* -----------------------------------------------------------------------------
+A_dac_swp [do9] [swp_pwm] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+R_swp_f   swp_pwm v_rc 1k
+C_swp_f   v_rc    0    470n
+
+* Ideal unity buffer driving the sense resistor + diode test fixture
+B_buf     v_drive 0 V = v(v_rc)
+R_sense   v_drive v_dut 100
+D_dut     v_dut   0     D_SI
+.model D_SI D(Is=1e-14 N=1.0 Rs=0.5)
+
+* Latched VF_OUT PWM (PB2 / do10) filtered to analog voltage
+A_dac_vf  [do10] [vf_pwm] dac_m
+R_vf_f    vf_pwm vf_out 1k
+C_vf_f    vf_out 0      470n
+
+* KNEE_FOUND digital indicator (PB0 / do8) -> monitor node
+A_dac_kn  [do8] [knee_an] dac_m
+R_kn      knee_an 0 100k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC ADC Bridges
+* -----------------------------------------------------------------------------
+* ADC0 (channel=16): V_dut (diode anode voltage)
+A_adc0 v_dut adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+* ADC1 (channel=17): V_drive (top of R_sense)
+A_adc1 v_drive adc1_dummy adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dummy adc1_dummy 0 1k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 25m 0 10u uic
+
+.control
+run
+let i_dut = (v(v_drive) - v(v_dut)) / 100
+meas tran v_drive_max MAX v(v_drive)
+meas tran i_dut_max   MAX i_dut
+meas tran t_knee      WHEN v(knee_an)=2.5 RISE=1
+meas tran v_dut_knee  FIND v(v_dut)   WHEN v(knee_an)=2.5 RISE=1
+meas tran i_dut_knee  FIND i_dut      WHEN v(knee_an)=2.5 RISE=1
+meas tran vf_out_end  AVG  v(vf_out)  FROM=20m TO=25m
+quit 0
+.endc
+.end

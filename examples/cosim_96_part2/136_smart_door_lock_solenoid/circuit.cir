@@ -1,0 +1,62 @@
+* Smart Biometric Door Deadbolt Solenoid Driver (Jam-Current Protection + Auto-Relock)
+* VioAVR + VioMATRIXC Co-Simulation Example 136 (ATmega328P @ 16 MHz)
+
+* 12V Deadbolt Solenoid Power Supply
+V_sup v12 0 12
+
+* Deadbolt Actuator Coil (L = 4 mH, R = 6 ohm) + Freewheeling Diode
+L_sol v12    coil_m 4m ic=0
+R_sol coil_m drain  6
+D_fw  drain  v12    D_FW
+.model D_FW D(Is=1e-12 Rs=0.05 N=1.2)
+
+* Low-Side MOSFET Driver (PB1/do9 Timer1 PWM) + 0.5 ohm Current Sense Shunt
+S_mos   drain gate_s_ret gate_s 0 SW_MOS
+.model SW_MOS SW(Ron=0.05 Roff=1e6 Vt=2.5 Vh=0.2)
+R_shunt gate_s_ret 0 0.5
+
+* 4x Current Sense Amplifier (0.5 ohm * 4 = 2.0 V/A) -> ADC0 (channel=16)
+B_isense i_sense 0 V = max(0, min(4.95, 4.0 * v(gate_s_ret)))
+A_adc0 i_sense adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* Digital Unlock Command Pulse at t = 2 ms -> PD2 (di26)
+V_cmd cmd_v 0 PWL(0 0 1.99m 0 2.00m 5 2.50m 5 2.51m 0 16m 0)
+.model adc_dig_m adc_bridge(in_low=1.5 in_high=3.5)
+A_adc_cmd [cmd_v] [di26] adc_dig_m
+
+* Digital-to-Analog Bridges (PB0=do8 UNLOCKED, PB1=do9 MOSFET gate PWM)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_unl  [do8] [unlocked] dac_m
+A_dac_gate [do9] [gate_s]   dac_m
+R_unl  unlocked 0 100k
+R_gate gate_s   0 100k
+
+* ATmega328P MCU Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 16m 0 10u uic
+
+.control
+run
+let i_coil = i(L_sol)
+meas tran i_pull_avg   AVG i_coil      FROM=2.5m TO=4.5m
+meas tran i_pull_max   MAX i_coil      FROM=2.5m TO=4.5m
+meas tran i_hold_avg   AVG i_coil      FROM=6m   TO=11m
+meas tran i_relock_avg AVG i_coil      FROM=13m  TO=16m
+meas tran unl_hold_avg AVG v(unlocked) FROM=6m   TO=11m
+meas tran unl_relk_avg AVG v(unlocked) FROM=13m  TO=16m
+
+print i_pull_avg i_pull_max i_hold_avg i_relock_avg unl_hold_avg unl_relk_avg
+quit 0
+.endc
+.end

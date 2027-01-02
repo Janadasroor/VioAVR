@@ -1,0 +1,75 @@
+* VFD DC-Link Dynamic Braking Chopper (Regenerative Overvoltage Clamp)
+* VioAVR + VioMATRIXC Co-Simulation Example 167 (ATmega328P @ 16 MHz)
+.title VFD 48V DC-Link Dynamic Braking Chopper (5A Regen Clamp)
+
+* Diode-rectified 48V DC-link supply (prevents backfeeding into mains during regen)
+V_sup v_sup 0 DC 48.0
+D_rec v_sup v_dc D_REC
+.model D_REC d(is=1e-9 n=1.1 rs=0.05)
+
+* DC-link capacitor (220 uF) + light standby load (1k)
+C_dc v_dc 0 220u ic=47.3
+R_idle v_dc 0 1k
+
+* 5.0A regenerative motor-braking current pulse during t = 4ms..10ms
+I_regen 0 v_dc PULSE(0 5.0 4.0m 50u 50u 6.0m 20m)
+
+* Dynamic braking resistor (6 ohm) + chopper IGBT/MOSFET (PB1 / do9)
+R_brk v_dc brk_sw 6.0
+SW_BRK brk_sw 0 gate_brk 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.05 roff=10meg)
+
+* DC-link voltage divider: 190k / 10k -> V_dc / 20 (54V -> 2.70V)
+R_fb_top v_dc v_fb 190k
+R_fb_bot v_fb 0    10k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): divided DC-link bus V_dc / 20
+A_adc0 v_fb adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* Digital-to-Analog Bridges: PB0 (do8) -> BRAKE_ACT, PB1 (do9) -> SW_BRK gate
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e-12 t_rise=50n t_fall=50n)
+A_dac_act [do8] [brake_act] dac_m
+A_dac_brk [do9] [gate_brk]  dac_m
+R_act brake_act 0 100k
+R_gbrk gate_brk 0 100k
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=0.003 abstol=1e-6 vntol=1e-4 trtol=7
+.tran 2u 14m 0 4u uic
+
+.control
+run
+let p_brk = (v(v_dc, brk_sw) * v(v_dc, brk_sw)) / 6.0
+meas tran vdc_pre_avg  AVG v(v_dc)      from=1m  to=3.5m
+meas tran vdc_regen_pk MAX v(v_dc)      from=4m  to=10m
+meas tran vdc_reg_avg  AVG v(v_dc)      from=4.5m to=9.8m
+meas tran pbrk_pk      MAX p_brk        from=4m  to=10m
+meas tran pbrk_avg     AVG p_brk        from=4.5m to=9.8m
+meas tran brk_act_hi   MAX v(brake_act) from=4m  to=10m
+meas tran brk_act_pre  AVG v(brake_act) from=1m  to=3.5m
+meas tran brk_act_post AVG v(brake_act) from=11m to=14m
+print vdc_pre_avg vdc_regen_pk vdc_reg_avg pbrk_pk pbrk_avg brk_act_hi brk_act_pre brk_act_post
+quit 0
+.endc
+.end

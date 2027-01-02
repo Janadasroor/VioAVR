@@ -1,0 +1,85 @@
+* Example 185: Qi Wireless Power Receiver
+* 100 kHz Coupled Coil + Closed-Loop 5.0V Buck Post-Regulator (VioAVR + VioMATRIXC)
+
+.title Qi Wireless Power Receiver (100 kHz Coupled Coil + 5.0V Buck)
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* 100 kHz Qi Transmit Coil (12 Vpk resonant drive, L_tx = 24 uH)
+V_tx tx_src 0 SIN(0 12.0 100k 0 0 0)
+R_tx tx_src tx_c 4.2
+C_tx tx_c tx_l 105n
+L_tx tx_l 0 24u
+
+* Coupled Receiver Coil (L_rx = 10 uH, C_rx = 250 nF, K = 0.6)
+L_rx rx_l rx_n 10u
+R_rx rx_l rx_r 0.8
+C_rx rx_r rx_p 250n
+K_qi L_tx L_rx 0.6
+R_rx_ref rx_n 0 10k
+
+* Schottky Full-Bridge Rectifier -> V_rect (~9 V DC bus)
+.model D_SCH d(is=1e-6 n=1.05 rs=0.05 cjo=20p)
+D_r1 rx_p v_rect D_SCH
+D_r2 rx_n v_rect D_SCH
+D_r3 0 rx_p D_SCH
+D_r4 0 rx_n D_SCH
+
+C_rect v_rect v_rect_c 47u IC=0
+R_rect_esr v_rect_c 0 0.05
+
+* DAC bridges: PB1 (do9, Buck Gate PWM), PB0 (do8, QI_CHG_OK)
+A_dac_pwm [do9] [gate]      dac_bridge_m
+A_dac_ok  [do8] [qi_chg_ok] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=15n t_fall=15n)
+
+* AVR-Controlled Buck Post-Regulator (L = 100 uH, Cout = 100 uF, Rload = 10 ohm)
+.model S_BUCK sw(vt=2.5 vh=0.5 ron=0.08 roff=1meg)
+S_buck v_rect sw_node gate 0 S_BUCK
+D_fw 0 sw_node D_SCH
+L_buck sw_node l_out 100u
+R_dcr l_out vout 0.05
+C_out vout vout_c 100u IC=0
+R_esr vout_c 0 0.05
+R_load vout 0 10
+
+* Output Voltage Divider (Vout / 2.0 -> 5.0V maps to 2.50V)
+R_fb1 vout vfb 10k
+R_fb2 vfb 0 10k
+
+* ADC Bridge (2-pin syntax + dummy resistor)
+A_adc0 vfb adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 2u 10m 0 4u uic
+
+.control
+run
+meas tran vrect_avg AVG v(v_rect) FROM=6m TO=10m
+meas tran vout_avg AVG v(vout) FROM=6m TO=10m
+meas tran vout_min MIN v(vout) FROM=6m TO=10m
+meas tran vout_max MAX v(vout) FROM=6m TO=10m
+meas tran vout_pp PP v(vout) FROM=6m TO=10m
+meas tran qi_ok_avg AVG v(qi_chg_ok) FROM=6m TO=10m
+echo "SUMMARY: vrect_avg=$&vrect_avg V, vout_avg=$&vout_avg V, vout_min=$&vout_min V, vout_max=$&vout_max V, vout_pp=$&vout_pp V, qi_chg_ok=$&qi_ok_avg V"
+quit 0
+.endc
+
+.end

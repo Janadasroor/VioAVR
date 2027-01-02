@@ -1,0 +1,66 @@
+* BiPAP / CPAP Sleep-Apnea Respiratory Blower Pressure PID Controller
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 158
+*
+* Actuator: 12V blower motor driven by PB1 (OC1A / do9) Timer1 62.5 kHz PWM
+* Plant: RC airway mask plenum (v_cmh2o, target 2.50V = 10 cmH2O) with vent leak
+* Disturbance: Sinusoidal 50 Hz patient breathing flow (i_breath = 1.5 mApk)
+* Sensor: v_cmh2o -> avr_adc_bridge(channel=16 chip=0) -> PC0/ADC0
+
+.title CPAP Blower Pressure PI Controller (ATmega328P Co-Sim)
+
+* ===================================================================
+* 12V Blower Motor Drive & RC Airway Mask Plenum
+* ===================================================================
+B_blow p_12v 0 V = v(pwm_drv) * 2.4
+R_blw p_12v v_cmh2o 1000
+R_vent v_cmh2o 0 1000
+C_mask v_cmh2o 0 2.2u IC=2.5
+
+* Patient Breathing Flow Disturbance (50 Hz inhale/exhale cycle)
+* Uncompensated disturbance across R_th=500 ohm would be +/- 0.75 V (1.50 Vpp)
+I_breath 0 v_cmh2o SIN(0 1.5m 50)
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac [do9] [pwm_drv] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_adc0 v_cmh2o adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB1=do9), PORTC=16..23 (PC0=16), PORTD=24..31
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=2e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 5u 25m 0 10u uic
+
+.control
+run
+meas tran p_avg AVG v(v_cmh2o) from=10m to=25m
+meas tran p_min MIN v(v_cmh2o) from=10m to=25m
+meas tran p_max MAX v(v_cmh2o) from=10m to=25m
+let p_ripple = p_max - p_min
+print p_avg p_min p_max p_ripple
+quit 0
+.endc
+
+.end

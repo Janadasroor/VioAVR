@@ -1,0 +1,83 @@
+* High-Efficiency Synchronous Boost Converter (12V to 24V, 1.0A)
+* VioAVR + VioMATRIXC Co-Simulation Example 103 (ATmega328P @ 16 MHz)
+.title 12V to 24V Synchronous Boost Converter with Dead-Time Gate Drive
+
+* Input Supply (12V DC)
+V_in vin 0 DC 12.0
+
+* Boost Inductor (100 uH with 0.03 ohm DCR)
+L1 vin l_mid 100u
+R_l_dcr l_mid sw_node 0.03
+
+* Synchronous Boost Half-Bridge (40 kHz complementary PWM with 500 ns dead-time)
+*   SW_LS (PB1 / do9):  low-side main switch (sw_node -> GND)
+*   SW_HS (PB2 / do10): high-side synchronous rectifier (sw_node -> vout)
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.025 roff=1meg)
+.model D_BODY d(is=1e-9 n=1.15 rs=0.04)
+
+SW_LS sw_node 0    gate_ls 0 SW_MOS
+D_ls  0       sw_node D_BODY
+
+SW_HS sw_node vout gate_hs 0 SW_MOS
+D_hs  sw_node vout D_BODY
+
+* Output Capacitor (100 uF with 0.03 ohm ESR) + 24 ohm load (1.0A @ 24V = 24W)
+C_out vout c_esr 100u ic=12.0
+R_esr c_esr 0 0.03
+R_load vout 0 24
+
+* Feedback Voltage Divider: 70k / 10k -> Vfb = Vout / 8 (24.0V -> 3.00V)
+R_fb_top vout vfb 70k
+R_fb_bot vfb  0   10k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): output voltage feedback
+A_adc0 vfb adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* Digital-to-Analog Gate Drive Bridges (PB1=do9 -> SW_LS, PB2=do10 -> SW_HS)
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e-12 t_rise=25n t_fall=25n)
+A_dac_ls [do9]  [gate_ls] dac_m
+A_dac_hs [do10] [gate_hs] dac_m
+R_g_ls gate_ls 0 100k
+R_g_hs gate_hs 0 100k
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=0.003 abstol=1e-6 vntol=1e-4 trtol=7
+.tran 2u 10m 0 4u uic
+
+.control
+run
+meas tran vout_avg AVG v(vout) from=6m to=10m
+meas tran vout_max MAX v(vout) from=6m to=10m
+meas tran vout_min MIN v(vout) from=6m to=10m
+let vout_ripple = vout_max - vout_min
+meas tran il_avg AVG i(L1) from=6m to=10m
+meas tran iin_avg AVG i(V_in) from=6m to=10m
+let pin_avg = -12.0 * iin_avg
+let p_out = v(vout) * v(vout) / 24.0
+meas tran pout_avg AVG p_out from=6m to=10m
+let eff_pct = 100.0 * pout_avg / pin_avg
+print vout_avg vout_max vout_min vout_ripple il_avg pin_avg pout_avg eff_pct
+quit 0
+.endc
+.end

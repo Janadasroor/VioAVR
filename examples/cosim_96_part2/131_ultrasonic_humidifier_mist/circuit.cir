@@ -1,0 +1,71 @@
+* Ultrasonic Piezo Mist Humidifier Resonant Driver & Dry-Tank Auto-Shutoff
+.title Ultrasonic Piezo Mist Humidifier Co-Simulation
+
+* 12V DC Supply
+V_sup sup 0 DC 12.0
+
+* Resonant LC / Class-E Driver (f0 ≈ 50.3 kHz with L=100uH, C=100nF)
+L_res sup sw_n 100u
+S_mos sw_n 0 gate_an 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.08 roff=1meg)
+
+* Series Piezo Transducer & Water Acoustic Load
+C_piezo sw_n v_xdcr 100n
+R_water v_xdcr 0 25
+
+* Water-Level Float Sensor: 4.0V full (0..8ms), drops to 0.5V dry (8..14ms)
+V_water v_water 0 PWL(0 4.0 7.99m 4.0 8.0m 0.5 14m 0.5)
+
+* Loads on status outputs
+R_mist_load mist_on 0 100k
+R_dry_load dry_fault 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): water-level float sensor
+A_adc0 v_water adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* DAC bridges: PB0 (do8)=MIST_ON, PB1 (do9)=50 kHz PWM, PB2 (do10)=DRY_FAULT
+A_dac_mist [do8]  [mist_on]   dac_m
+A_dac_pwm  [do9]  [gate_an]   dac_m
+A_dac_dry  [do10] [dry_fault] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=30n t_fall=30n)
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 1u 14m 0 2u uic
+
+.control
+run
+meas tran vxdcr_full_rms RMS v(v_xdcr) from=3m to=7.5m
+meas tran mist_full      AVG v(mist_on) from=3m to=7.5m
+meas tran dry_full       AVG v(dry_fault) from=3m to=7.5m
+
+meas tran vxdcr_dry_rms  RMS v(v_xdcr) from=10m to=13.5m
+meas tran mist_dry       AVG v(mist_on) from=10m to=13.5m
+meas tran dry_dry        AVG v(dry_fault) from=10m to=13.5m
+
+print vxdcr_full_rms mist_full dry_full
+print vxdcr_dry_rms mist_dry dry_dry
+quit 0
+.endc
+.end

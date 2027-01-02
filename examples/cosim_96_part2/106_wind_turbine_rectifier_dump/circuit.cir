@@ -1,0 +1,85 @@
+* Small Wind Turbine 3-Phase Rectifier & PWM Dump-Load Overvoltage Brake
+.title Small Wind Turbine 3-Phase Rectifier & PWM Dump-Load Brake (ATmega328P @ 16 MHz)
+
+* Wind gust amplitude envelope: 10 Vpk (0..15ms) ramping to 22 Vpk (20..40ms)
+V_env env 0 PWL(0 10 15m 10 20m 22 40m 22)
+
+* 3-Phase PMSG wind generator (150 Hz, 120 deg phase shifts)
+B_pa pa_s 0 V = v(env) * sin(2 * 3.14159265 * 150 * time)
+B_pb pb_s 0 V = v(env) * sin(2 * 3.14159265 * 150 * time - 2.0943951)
+B_pc pc_s 0 V = v(env) * sin(2 * 3.14159265 * 150 * time + 2.0943951)
+
+* Stator winding impedance (2 ohm per phase)
+R_sa pa_s pa 2
+R_sb pb_s pb 2
+R_sc pc_s pc 2
+
+* 6-Diode 3-Phase Bridge Rectifier
+.model D_REC D(Is=1e-8 N=1.2 Rs=0.05)
+D_p1 pa vbus D_REC
+D_p2 pb vbus D_REC
+D_p3 pc vbus D_REC
+D_n1 0  pa   D_REC
+D_n2 0  pb   D_REC
+D_n3 0  pc   D_REC
+
+* DC Bus Capacitor (470 uF) & Primary Load (24 ohm)
+C_bus   vbus  c_esr 470u
+R_esr   c_esr 0     0.05
+R_load  vbus  0     24
+
+* PWM-Switched Resistive Dump Load (4 ohm)
+.model SW_DUMP SW(Ron=0.05 Roff=1e6 Vt=2.5 Vh=0.2)
+R_dump  vbus   dump_n 4
+S_dump  dump_n 0      gate_an 0 SW_DUMP
+
+* Bus Voltage Divider: Vfb = Vbus / 6 (50k / 10k)
+R_fb1   vbus vfb 50k
+R_fb2   vfb  0   10k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Bridges
+* -----------------------------------------------------------------------------
+A_adc0 vfb adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* Digital PB1 (do9 = OC1A) -> Analog dump-load switch gate
+A_dac_pwm [do9] [gate_an] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=50e-9 t_fall=50e-9)
+R_gate gate_an 0 100k
+
+* Digital PB0 (do8 = GUST_BRAKE) -> Analog monitor node
+A_dac_brk [do8] [brake_an] dac_m
+R_brk brake_an 0 100k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 20u 40m 0 40u uic
+
+.control
+run
+let p_dump = (v(vbus) - v(dump_n)) * (v(vbus) - v(dump_n)) / 4
+meas tran vbus_pre_avg   AVG v(vbus)     FROM=5m  TO=15m
+meas tran vbus_pre_max   MAX v(vbus)     FROM=5m  TO=15m
+meas tran vbus_gust_avg  AVG v(vbus)     FROM=25m TO=40m
+meas tran vbus_gust_max  MAX v(vbus)     FROM=25m TO=40m
+meas tran p_dump_pre     AVG p_dump      FROM=5m  TO=15m
+meas tran p_dump_gust    AVG p_dump      FROM=25m TO=40m
+meas tran brake_pre_avg  AVG v(brake_an) FROM=5m  TO=15m
+meas tran brake_gust_avg AVG v(brake_an) FROM=25m TO=40m
+quit 0
+.endc
+.end

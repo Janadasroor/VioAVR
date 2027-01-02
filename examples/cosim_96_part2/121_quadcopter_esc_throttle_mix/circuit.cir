@@ -1,0 +1,74 @@
+* Example 121: Quadcopter Pitch-Axis Dual-Motor Thrust Mixer & Attitude Stabilizer
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+
+.title Quadcopter Pitch-Axis Dual-Motor Thrust Mixer & Attitude Stabilizer
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* DAC bridges: PB1 (do9, Front M_F ESC PWM) and PB2 (do10, Rear M_R ESC PWM)
+A_dac_f [do9] [pwm_f] dac_bridge_m
+A_dac_r [do10] [pwm_r] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+* Filtered motor thrust signals (0..5V, 2.5V = 50% hover throttle)
+R_mf pwm_f mf_thrust 1k
+C_mf mf_thrust 0 150n IC=2.5
+R_mr pwm_r mr_thrust 1k
+C_mr mr_thrust 0 150n IC=2.5
+
+* Wind-gust disturbance torque pulse at t = 10 ms (+3.0 V equivalent nose-up torque)
+V_gust gust 0 PULSE(0 3.0 10m 200u 200u 3m 50m)
+
+* 2nd-order Pitch-Angle Rigid-Body Plant:
+*   1st pole (angular velocity omega): tau = R_damp * C_omega = 1k * 1u = 1 ms
+*   d(omega)/dt driven by differential thrust (M_R - M_F) + wind gust
+B_torq 0 omega I = 1m * (2.0 * (V(mr_thrust) - V(mf_thrust)) + V(gust))
+R_damp omega 0 1k
+C_omega omega 0 1u IC=0
+
+*   2nd pole (pitch angle theta, centered at 2.50 V = 0 deg level):
+V_level v_lvl 0 DC 2.5
+B_rate 0 theta I = 1m * V(omega)
+R_leak theta v_lvl 200k
+C_theta theta 0 1u IC=2.5
+
+* Clamp IMU pitch feedback into 0..5V range for ADC0 (channel = 16)
+B_imu imu_pitch 0 V = min(4.95, max(0.05, V(theta)))
+
+* ADC Bridge (2-pin syntax + dummy resistor)
+A_adc0 imu_pitch adc_dummy adc_m
+.model adc_m avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 5u 30m 0 10u uic
+
+.control
+run
+meas tran theta_pre AVG v(theta) FROM=4m TO=9.5m
+meas tran theta_peak MAX v(theta) FROM=10m TO=18m
+meas tran theta_rec AVG v(theta) FROM=22m TO=30m
+meas tran mf_gust AVG v(mf_thrust) FROM=10.5m TO=13.5m
+meas tran mr_gust AVG v(mr_thrust) FROM=10.5m TO=13.5m
+meas tran mf_rec AVG v(mf_thrust) FROM=22m TO=30m
+meas tran mr_rec AVG v(mr_thrust) FROM=22m TO=30m
+echo "SUMMARY: theta_pre=$&theta_pre V, theta_peak=$&theta_peak V, theta_rec=$&theta_rec V, gust(MF=$&mf_gust V, MR=$&mr_gust V), rec(MF=$&mf_rec V, MR=$&mr_rec V)"
+quit 0
+.endc
+
+.end

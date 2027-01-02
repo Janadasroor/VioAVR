@@ -1,0 +1,80 @@
+* Induction Cooktop Quasi-Resonant Coil Driver & Ferromagnetic Pan-Presence Detector
+.title Induction Cooktop Pan-Presence Detector Co-Simulation
+
+* 24V DC Bus Supply
+V_sup sup 0 DC 24.0
+
+* Quasi-Resonant Induction Work Coil (L = 100 uH, C = 220 nF, f0 ≈ 33.9 kHz)
+L_coil sup sw_n 100u
+C_res sup sw_n 220n
+
+* No-pan parasitic damping (high-Q: 500 ohm)
+R_nopan sup sw_n 500
+
+* Switched Ferromagnetic Pan Load (R_pan = 15 ohm present 0..7ms, lifted 7..14ms)
+V_pan pan_ctrl 0 PWL(0 5.0 6.99m 5.0 7.0m 0.0 14m 0.0)
+S_pan sup pan_n pan_ctrl 0 SW_PAN
+.model SW_PAN sw(vt=2.5 vh=0.2 ron=0.1 roff=10meg)
+R_pan pan_n sw_n 15
+
+* Low-Side Quasi-Resonant IGBT/MOSFET Switch driven by PB1 (OC1A / do9, 30 kHz PWM)
+S_mos sw_n 0 gate_an 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.1 roff=1meg)
+
+* Peak Resonant Ring Envelope Detector (V_ring / 20 -> ADC0)
+D_env sw_n ring_pk D_ENV
+.model D_ENV d(is=1e-6 n=1.05 rs=1.0)
+C_env ring_pk 0 100n
+R_env_top ring_pk v_env 19k
+R_env_bot v_env 0 1k
+
+* Load on NO_PAN_ERR status output (PB0 / do8)
+R_err_load no_pan_err 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): V_ring / 20 peak envelope
+A_adc0 v_env adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* DAC bridges: PB0 (do8)=NO_PAN_ERR, PB1 (do9)=30 kHz PWM
+A_dac_err [do8] [no_pan_err] dac_m
+A_dac_pwm [do9] [gate_an]    dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=30n t_fall=30n)
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 1u 14m 0 2u uic
+
+.control
+run
+meas tran env_pan_avg   AVG v(v_env) from=2m to=6.5m
+meas tran env_pan_max   MAX v(v_env) from=2m to=6.5m
+meas tran env_nopan_max MAX v(v_env) from=7.5m to=9m
+meas tran pwm_pan_avg   AVG v(gate_an) from=2m to=6.5m
+meas tran pwm_off_avg   AVG v(gate_an) from=10m to=13.5m
+meas tran err_pan_avg   AVG v(no_pan_err) from=2m to=6.5m
+meas tran err_off_avg   AVG v(no_pan_err) from=10m to=13.5m
+meas tran t_err_trip    WHEN v(no_pan_err)=2.5 RISE=1
+print env_pan_avg env_pan_max env_nopan_max pwm_pan_avg pwm_off_avg err_pan_avg err_off_avg t_err_trip
+quit 0
+.endc
+.end

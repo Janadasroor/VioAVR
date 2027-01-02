@@ -1,0 +1,59 @@
+* Pulse-Reverse Electroplating Bath Current Controller (Forward Deposition / Reverse De-Plate)
+.title Pulse-Reverse Electroplating Bath Current Controller (ATmega328P @ 16 MHz)
+
+* -----------------------------------------------------------------------------
+* 12 V H-Bridge (FWD = PB1/do9, REV = PB2/do10) & REV_PULSE (PB0/do8)
+* -----------------------------------------------------------------------------
+A_dac_fwd [do9]  [fwd_an] dac_m
+A_dac_rev [do10] [rev_an] dac_m
+A_dac_rp  [do8]  [rp_an]  dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+R_fwd fwd_an 0 100k
+R_rev rev_an 0 100k
+R_rp  rp_an  0 100k
+
+B_hbr cell_p 0 V = 12 * ((v(fwd_an) > 2.5) ? 1 : 0) - 12 * ((v(rev_an) > 2.5) ? 1 : 0)
+
+* Filter inductor + Electroplating cell (R_bath=4 ohm, C_dl=10 uF, R_shunt=0.5 ohm)
+L_flt   cell_p  bath_in 1m
+V_sense bath_in cell_r  0
+R_bath  cell_r  shunt_n 4
+C_dl    cell_r  shunt_n 10u
+R_shunt shunt_n 0       0.5
+
+* Bidirectional current sense: 2.5 V + 0.5 * I_bath -> ADC0 (channel=16)
+B_isns  isns 0 V = max(0, min(5, 2.5 + 0.5 * i(V_sense)))
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC ADC Bridge
+* -----------------------------------------------------------------------------
+A_adc0 isns adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 2u 12m 0 4u uic
+
+.control
+run
+meas tran i_fwd_avg   AVG  i(V_sense) FROM=1m   TO=3.5m
+meas tran i_rev_avg   AVG  i(V_sense) FROM=4.2m TO=4.8m
+meas tran t_rev_rise1 WHEN v(rp_an)=2.5 RISE=1
+meas tran t_rev_fall1 WHEN v(rp_an)=2.5 FALL=1
+meas tran t_rev_rise2 WHEN v(rp_an)=2.5 RISE=2
+quit 0
+.endc
+.end

@@ -1,0 +1,73 @@
+* Electro-Pneumatic Proportional Pressure Regulator (Fill/Exhaust Dual Solenoid Valves)
+* VioAVR + VioMATRIXC Co-Simulation Example 168 (ATmega328P @ 16 MHz)
+
+* Pneumatic Supply Pressure: 5.0 V = 100 PSI (50 mV / PSI)
+V_sup v_sup 0 5.0
+
+* Fill Solenoid Valve (SW_FILL PB0/do8) & Exhaust Solenoid Valve (SW_EXH PB1/do9)
+.model SW_VLV SW(Ron=10 Roff=1e8 Vt=2.5 Vh=0.2)
+S_fill v_sup   fill_n  gate_fill 0 SW_VLV
+R_fill fill_n  v_press 500
+
+S_exh  v_press exh_n   gate_exh  0 SW_VLV
+R_exh  exh_n   0       500
+
+* Pneumatic Chamber RC Equivalent (C_tank = 2.2 uF, tiny seal leakage = 100k)
+C_tank v_press 0 2.2u ic=0.5
+R_leak v_press 0 100k
+
+* Target Pressure Command: 3.5V (70 PSI, 0..10ms) -> 1.5V (30 PSI, 10..22ms)
+V_set v_set 0 PWL(0 3.5 9.99m 3.5 10.00m 1.5 22m 1.5)
+
+* Analog-to-AVR ADC Bridges (ADC0=channel 16 pressure, ADC1=channel 17 setpoint)
+A_adc0 v_press adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+A_adc1 v_set adc1_dummy adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dummy adc1_dummy 0 1k
+
+* Digital-to-Analog Valve Driver Bridges (PB0=do8 SW_FILL, PB1=do9 SW_EXH)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_fill [do8] [gate_fill] dac_m
+A_dac_exh  [do9] [gate_exh]  dac_m
+
+R_gf gate_fill 0 100k
+R_ge gate_exh  0 100k
+
+* ATmega328P MCU Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 22m 0 10u uic
+
+.control
+run
+* Settled high-target window (6m..9.5m, 3.5V = 70 PSI)
+meas tran p_hi_avg   AVG v(v_press)   FROM=6m  TO=9.5m
+meas tran p_hi_min   MIN v(v_press)   FROM=6m  TO=9.5m
+meas tran p_hi_max   MAX v(v_press)   FROM=6m  TO=9.5m
+
+* Settled low-target window (17m..21.5m, 1.5V = 30 PSI)
+meas tran p_lo_avg   AVG v(v_press)   FROM=17m TO=21.5m
+meas tran p_lo_min   MIN v(v_press)   FROM=17m TO=21.5m
+meas tran p_lo_max   MAX v(v_press)   FROM=17m TO=21.5m
+
+* Fill & Exhaust valve activity across pressurize / bleed windows
+meas tran fill_act   AVG v(gate_fill) FROM=0m  TO=5m
+meas tran fill_hold  AVG v(gate_fill) FROM=6m  TO=9.5m
+meas tran exh_act    AVG v(gate_exh)  FROM=10m TO=15m
+meas tran exh_hold   AVG v(gate_exh)  FROM=17m TO=21.5m
+
+print p_hi_avg p_hi_min p_hi_max p_lo_avg p_lo_min p_lo_max fill_act fill_hold exh_act exh_hold
+quit 0
+.endc
+.end
