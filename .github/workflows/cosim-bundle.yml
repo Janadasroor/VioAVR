@@ -199,6 +199,12 @@ jobs:
             zip
             unzip
 
+      - name: Fetch VioMATRIXC cosim headers
+        shell: bash
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/Janadasroor/VioMATRIXC.git .viomatrixc
+          git -C .viomatrixc sparse-checkout set src/include/ngspice
+
       - name: Assemble & Build viospice.cm
         env:
           VIOAVR_TAG: ${{ needs.resolve.outputs.vioavr_tag }}
@@ -225,8 +231,6 @@ jobs:
           done
 
           # Build viospice.cm against VioMATRIXC headers + Windows config.h
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/Janadasroor/VioMATRIXC.git .viomatrixc
-          git -C .viomatrixc sparse-checkout set src/include/ngspice
           gcc -O2 -shared \
             -I"${PWD}/.viomatrixc/src/include" \
             -I"${PWD}/work_mx/include" \

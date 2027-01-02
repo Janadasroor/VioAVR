@@ -160,6 +160,7 @@ jobs:
           key: dfp-windows-${{ hashFiles('CMakeLists.txt') }}
 
       - name: Fetch VioMATRIXC cosim headers
+        shell: bash
         run: |
           git clone --depth 1 --filter=blob:none --sparse https://github.com/Janadasroor/VioMATRIXC.git .viomatrixc
           git -C .viomatrixc sparse-checkout set src/include/ngspice

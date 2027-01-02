@@ -532,7 +532,11 @@ static int setup_chip(struct ChipState* chip, const char* mcu,
     chip->avr = vioavr_create(mcu);
     if (!chip->avr) return 0;
 
+#ifdef VIOAVR_HAVE_JIT
     vioavr_enable_jit(chip->avr, jit);
+#else
+    (void)jit;
+#endif
 
     const vioavr::core::DeviceDescriptor* desc = vioavr::core::DeviceCatalog::find(mcu);
     bool use_legacy_map = true;
