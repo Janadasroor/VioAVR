@@ -1,0 +1,62 @@
+* Closed-Loop Audio Automatic Gain Control (AGC) / Dynamic Range Compressor
+* ATmega328P @ 16 MHz
+.title Closed-Loop Audio AGC / Dynamic Range Compressor
+
+* 1 kHz audio input: 4x (+12 dB) jump at t=6ms (0.5 Vpk -> 2.0 Vpk)
+B_in v_in 0 V = ((time < 6m) ? 0.5 : 2.0) * sin(2 * 3.14159265358979 * 1000 * time)
+R_in v_in 0 100k
+
+* PWM DAC RC filter: PB1 (do9, 50 kHz) -> V_ctrl (tau = 0.22 ms)
+R_dac gate_an v_ctrl 4.7k
+C_dac v_ctrl  0      47n IC=3.0
+
+* Voltage-Controlled Amplifier (VCA): gain = 0.2 + 0.6 * V_ctrl
+B_vca v_out 0 V = V(v_in) * (0.2 + 0.6 * V(v_ctrl))
+R_out v_out 0 10k
+
+* Precision full-wave peak/envelope detector -> ADC0 (channel=16)
+B_rect v_rect 0 V = abs(V(v_out))
+.model D_ENV D(Is=1e-12 N=0.1 Rs=10)
+D_env  v_rect v_env D_ENV
+C_env  v_env  0     100n IC=0.9
+R_env  v_env  0     10k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Bridges
+* -----------------------------------------------------------------------------
+A_adc0 v_env adc0_d adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_d 0 1k
+
+A_dac_pwm [do9] [gate_an] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+R_gate gate_an 0 100k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 14m 0 10u uic
+
+.control
+run
+meas tran vin_quiet_rms  RMS v(v_in)  FROM=2.0m TO=5.5m
+meas tran vout_quiet_rms RMS v(v_out) FROM=2.0m TO=5.5m
+meas tran vin_loud_rms   RMS v(v_in)  FROM=10.0m TO=13.5m
+meas tran vout_loud_rms  RMS v(v_out) FROM=10.0m TO=13.5m
+let in_ratio  = vin_loud_rms  / vin_quiet_rms
+let out_ratio = vout_loud_rms / vout_quiet_rms
+print in_ratio out_ratio
+quit 0
+.endc
+.end

@@ -1,0 +1,91 @@
+* 12V -> 24V Closed-Loop Boost Converter with Current Limiting (ATmega328P @ 16 MHz)
+.title 12V to 24V Closed-Loop Boost Converter Co-Simulation
+
+* Input Supply (12V DC)
+V_in vin 0 DC 12.0
+
+* Current-Sense Shunt (0.1 ohm) + Boost Inductor (100 uH)
+R_shunt vin ind_s 0.1
+L1 ind_s sw 100u
+R_l_dcr sw sw_node 0.05
+
+* Low-Side Switching MOSFET (voltage-controlled switch driven by PB1 / OC1A)
+S_mos sw_node 0 gate_an 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.05 roff=1meg)
+
+* Schottky Boost Diode
+D_boost sw_node vout D_SCHOTTKY
+.model D_SCHOTTKY d(is=1e-6 n=1.05 rs=0.05)
+
+* Output Capacitor (100 uF with 0.05 ohm ESR)
+R_esr vout vout_c 0.05
+C_out vout_c 0 100u
+
+* Primary Load: 48 ohm (0.5 A @ 24V) + Switched Load Step (96 ohm, 0.25 A @ 24V)
+R_load vout 0 48
+V_step step_ctrl 0 PULSE(0 5 5.0m 1u 1u 1.0m 10m)
+S_step vout step_n step_ctrl 0 SW_STEP
+.model SW_STEP sw(vt=2.5 vh=0.2 ron=0.1 roff=10meg)
+R_load_step step_n 0 96
+
+* Feedback Voltage Divider: 70k / 10k -> Vout / 8 (24V -> 3.0V)
+R_fb_top vout vfb 70k
+R_fb_bot vfb 0 10k
+
+* Current-Sense Amplifier (B-source): 10 V/V across 0.1 ohm shunt -> 1.0 V/A, clamped [0, 5V]
+B_isense isense 0 V = min(max(10.0 * V(vin, ind_s), 0.0), 5.0)
+R_isense_load isense 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+
+* ADC0 (PC0 = channel 16): output voltage feedback
+A_adc0 vfb adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* ADC1 (PC1 = channel 17): inductor current sense
+A_adc1 isense adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+* DAC bridge on PB1 (do9): digital OC1A PWM -> analog gate drive
+A_dac [do9] [gate_an] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+* ATmega328P @ 16 MHz (PORTA=0..7, PORTB=8..15, PORTC=16..23, PORTD=24..31)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* Initial conditions near Vin for fast convergence
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 1u 8m 0 2u
+
+.control
+run
+meas tran vout_avg AVG v(vout) from=3.5m to=4.8m
+meas tran vout_max MAX v(vout) from=3.5m to=4.8m
+meas tran vout_min MIN v(vout) from=3.5m to=4.8m
+let vout_ripple = vout_max - vout_min
+print vout_avg vout_max vout_min vout_ripple
+meas tran vout_step_min MIN v(vout) from=5.0m to=6.0m
+meas tran vout_rec_avg AVG v(vout) from=6.8m to=8.0m
+meas tran il_avg AVG i(L1) from=3.5m to=4.8m
+meas tran il_pk MAX i(L1) from=0m to=8.0m
+print vout_step_min vout_rec_avg il_avg il_pk
+quit 0
+.endc
+.end

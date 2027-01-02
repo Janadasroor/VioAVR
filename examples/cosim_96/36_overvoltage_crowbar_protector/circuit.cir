@@ -1,0 +1,63 @@
+* Fast Overvoltage Crowbar & Series Disconnect Protection Circuit
+* ATmega328P @ 16 MHz
+.title Fast Overvoltage Crowbar & Series Disconnect Protector
+
+* 5V Supply with sudden regulator-failure surge to 12V at t=4ms
+V_sup vsup 0 PWL(0 5 3.99m 5 4.01m 12 8m 12)
+R_src vsup vsrc 1.0
+
+* Series disconnect switch (PB0 = do8, normally ON)
+.model SW_SER  SW(Ron=0.05 Roff=1e6 Vt=2.5 Vh=0.2)
+S_ser vsrc vload ser_gate 0 SW_SER
+
+* Shunt crowbar clamp switch (PB1 = do9, normally OFF)
+.model SW_CROW SW(Ron=0.10 Roff=1e6 Vt=2.5 Vh=0.2)
+S_crow vload 0 crow_gate 0 SW_CROW
+
+* Protected sensitive 5V load
+C_load vload 0 100u IC=4.8
+R_load vload 0 25
+
+* Feedback divider: V_load / 3 (20k / 10k)
+R_fb1 vload vfb 20k
+R_fb2 vfb   0   10k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Bridges
+* -----------------------------------------------------------------------------
+A_adc0 vfb adc0_d adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_d 0 1k
+
+* PB0 (do8) -> series disconnect gate, PB1 (do9) -> crowbar gate
+A_dac_ser  [do8] [ser_gate]  dac_m
+A_dac_crow [do9] [crow_gate] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+R_sg ser_gate  0 100k
+R_cg crow_gate 0 100k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 2u 8m 0 4u uic
+
+.control
+run
+meas tran vload_norm AVG v(vload) FROM=1.0m TO=3.8m
+meas tran vload_peak MAX v(vload) FROM=3.8m TO=6.0m
+meas tran t_peak     WHEN v(vload)=vload_peak FROM=3.8m TO=6.0m
+meas tran vload_post AVG v(vload) FROM=6.0m TO=8.0m
+quit 0
+.endc
+.end

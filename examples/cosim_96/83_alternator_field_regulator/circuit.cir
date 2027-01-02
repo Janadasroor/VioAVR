@@ -1,0 +1,70 @@
+* Example 83: Automotive 14.4V Alternator Rotor Field-Current Voltage Regulator
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+
+.title Automotive 14.4V Alternator Field Regulator
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* Digital-to-analog bridge for PB1 (do9 / OC1A) field PWM
+A_dac_fld [do9] [gate] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+* Rotor field coil (L_f = 10 mH, R_f = 4 ohm) + freewheel diode + low-side switch
+R_f v_bus f_mid 4
+L_f f_mid f_sw 10m
+D_fw f_sw v_bus D_SCH
+S_fld f_sw 0 gate 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.5 ron=0.05 roff=10meg)
+.model D_SCH d(is=1e-6 n=1.05 rs=0.05 cjo=20p)
+
+* Behavioral stator generator: V_gen = K_alt * I_field (K_alt = 8.0 V/A)
+B_gen v_gen 0 V = max(0.0, 8.0 * I(L_f))
+R_stator v_gen v_rect 0.1
+D_rect v_rect v_bus D_RECT
+.model D_RECT d(is=1e-6 n=1.05 rs=0.02 cjo=50p)
+
+* Vehicle 12V battery + bus capacitor (C_bus = 1000 uF, IC = 13.5 V)
+V_batt batt_src 0 DC 12.6
+R_batt batt_src v_bus 0.5
+C_bus v_bus 0 1000u IC=13.5
+
+* Electrical load stepping from 5 A to 20 A at t = 6 ms (headlights + blower ON)
+I_load v_bus 0 PWL(0 5 5.99m 5 6.01m 20 14m 20)
+
+* Bus voltage divider (V_bus / 4) feeding ADC0 (ch16)
+B_fb v_fb 0 V = min(4.95, max(0.0, V(v_bus) / 4.0))
+A_adc v_fb dummy_adc adc_bridge_m
+.model adc_bridge_m avr_adc_bridge(channel=16 chip=0)
+R_d dummy_adc 0 1k
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 5u 14m 0 10u uic
+
+.control
+run
+meas tran vbus_pre AVG v(v_bus) FROM=3m TO=5.5m
+meas tran ifld_pre AVG i(L_f) FROM=3m TO=5.5m
+meas tran vbus_post AVG v(v_bus) FROM=10m TO=13.5m
+meas tran ifld_post AVG i(L_f) FROM=10m TO=13.5m
+meas tran vbus_dip MIN v(v_bus) FROM=6m TO=10m
+let ifld_delta = ifld_post - ifld_pre
+echo "SUMMARY: vbus_pre=$&vbus_pre V, ifld_pre=$&ifld_pre A, vbus_dip=$&vbus_dip V, vbus_post=$&vbus_post V, ifld_post=$&ifld_post A, ifld_delta=$&ifld_delta A"
+quit 0
+.endc
+
+.end

@@ -1,0 +1,106 @@
+* Automotive Power Window H-Bridge Motor Controller with Anti-Pinch Auto-Reverse
+* Co-simulation: VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC (ngspice)
+*
+* 12V H-Bridge: PB0 (do8) = UP, PB1 (do9) = DOWN, PB2 (do10) = PINCH_TRIP
+* DC Motor: Ra=1.5 ohm, La=1mH, Ke=Kt=0.06, J=1e-5, B=2e-4
+* Low-side current shunt: 0.2 ohm -> ADC0 (PC0, channel 16)
+* Obstruction pinch torque: 0.25 Nm applied at t=5ms (released as window opens)
+
+.title Automotive Power Window Anti-Pinch Auto-Reverse (VioAVR + VioMATRIXC)
+
+.options method=gear reltol=1e-3 vntol=1e-4 chgtol=1e-12 gmin=1e-10
+
+* ===================================================================
+* 12V Automotive Bus & Low-Side Current Shunt
+* ===================================================================
+V_bat vbat 0 12
+R_shunt h_gnd 0 0.2
+
+* ===================================================================
+* Digital-to-Analog Control Bridges
+* ===================================================================
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=50e-9 t_fall=50e-9)
+A_up   [do8]  [drv_up]   dac_m
+A_dn   [do9]  [drv_dn]   dac_m
+A_trip [do10] [pinch_ok] dac_m
+
+R_up   drv_up   0 100k
+R_dn   drv_dn   0 100k
+R_trip pinch_ok 0 1k
+
+* ===================================================================
+* 12V H-Bridge (SW_MOS + body diodes)
+*   UP   (drv_up=5, drv_dn=0): vbat -> m_p -> motor -> m_n -> h_gnd
+*   DOWN (drv_up=0, drv_dn=5): vbat -> m_n -> motor -> m_p -> h_gnd
+* ===================================================================
+.model SW_MOS SW(Ron=0.05 Roff=1e6 Vt=3.0 Vh=-0.2)
+.model D_BODY D(Is=1e-8 N=1.1 Rs=0.05 Cjo=50p)
+
+S_ah vbat  m_p   drv_up 0 SW_MOS
+D_ah m_p   vbat  D_BODY
+S_al m_p   h_gnd drv_dn 0 SW_MOS
+D_al h_gnd m_p   D_BODY
+
+S_bh vbat  m_n   drv_dn 0 SW_MOS
+D_bh m_n   vbat  D_BODY
+S_bl m_n   h_gnd drv_up 0 SW_MOS
+D_bl h_gnd m_n   D_BODY
+
+* ===================================================================
+* DC Motor Electromechanical Model
+*   Electrical: Ra=1.5 ohm, La=1mH, Ke=0.06 V/(rad/s)
+*   Mechanical: Kt=0.06 Nm/A, J=1e-5 kg*m^2, B=2e-4 Nm/(rad/s)
+*   Pinch obstruction: T_pinch = 0.25 Nm during 5m..6m
+* ===================================================================
+R_a  m_p   m_r 1.5
+L_a  m_r   m_b 1m
+B_emf m_b  m_n V = 0.06 * v(omega)
+
+B_trq 0 omega I = 0.06 * i(L_a) - ((time >= 5m && v(drv_up) > 2.5 && v(omega) > 0) ? (0.25 + 0.02 * v(omega)) : 0)
+C_j   omega 0 1e-5 ic=0
+R_b   omega 0 5k
+
+* Note: 1 / B = 1 / 2e-4 = 5000 ohm -> R_b = 5k
+
+* ===================================================================
+* VioAVR Co-Simulation Bridges
+*   ADC0 (PC0) = channel 16, chip 0
+* ===================================================================
+A_adc h_gnd adc0_dummy adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_dummy 0 1k
+
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & Measurements
+* ===================================================================
+.tran 5u 12m 0 10u uic
+
+.control
+run
+let i_shunt = v(h_gnd) / 0.2
+meas tran omega_up_avg   AVG v(omega) from=2m to=4.5m
+meas tran i_pinch_pk     MAX i_shunt  from=5m to=6m
+meas tran omega_rev_avg  AVG v(omega) from=7m to=9m
+meas tran t_pinch_trip   WHEN v(pinch_ok)=2.5 RISE=1
+meas tran pinch_trip_v   AVG v(pinch_ok) from=7m to=12m
+print omega_up_avg i_pinch_pk omega_rev_avg t_pinch_trip pinch_trip_v
+quit 0
+.endc
+
+.end

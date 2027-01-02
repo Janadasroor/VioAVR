@@ -1,0 +1,105 @@
+* Dual-Rail OLED Display Bias Supply (+12V ELVDD & -5V ELVSS) Controller
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 47
+*
+* 3.7V battery -> two independent 62.5 kHz regulated stages:
+*   1) Boost (+12.0V ELVDD, L1=47uH, PB1/do9 OC1A, R_load=240 ohm -> 50mA)
+*      Sensed via 1/4 divider -> ADC0 (ch16)
+*   2) Inverting buck-boost (-5.0V ELVSS, L2=47uH, PB2/do10 OC1B, R_load=100 ohm -> 50mA)
+*      Level-shifted (2.5 + 0.3*V_elvss) -> ADC1 (ch17)
+
+.title Dual-Rail OLED Bias Supply +12V ELVDD / -5V ELVSS (ATmega328P Co-Sim)
+
+* ===================================================================
+* 3.7V Li-Ion Battery Input
+* ===================================================================
+V_bat vbat 0 DC 3.7
+
+.model SW_MOS SW(Vt=2.5 Vh=0.3 Ron=0.05 Roff=1e6)
+.model D_SCHOTTKY D(IS=1e-6 N=1.05 RS=0.04 CJO=150p VJ=0.45 M=0.5)
+
+* ===================================================================
+* Stage 1: +12.0V ELVDD Boost Converter (PB1 / OC1A / do9)
+* ===================================================================
+L1 vbat l1_mid 47u IC=0
+R_l1 l1_mid sw_boost 0.05
+
+S_boost sw_boost 0 gate_elvdd 0 SW_MOS
+C_ds1 sw_boost 0 220p
+
+D_boost sw_boost elvdd D_SCHOTTKY
+R_esr1 elvdd elvdd_c 0.05
+C_elvdd elvdd_c 0 22u IC=0
+R_load1 elvdd 0 240
+
+* 1/4 feedback divider (+12.0V -> 3.0V for ADC0)
+R_fb1a elvdd elvdd_fb 30k
+R_fb1b elvdd_fb 0 10k
+
+* ===================================================================
+* Stage 2: -5.0V ELVSS Inverting Buck-Boost (PB2 / OC1B / do10)
+* ===================================================================
+S_inv vbat inv_sw gate_elvss 0 SW_MOS
+C_ds2 inv_sw 0 220p
+
+L2 inv_sw l2_mid 47u IC=0
+R_l2 l2_mid 0 0.05
+
+D_inv elvss inv_sw D_SCHOTTKY
+R_esr2 elvss elvss_c 0.05
+C_elvss elvss_c 0 22u IC=0
+R_load2 elvss 0 100
+
+* Level-shifted feedback (2.5 + 0.3 * V_elvss -> -5.0V gives 1.0V for ADC1)
+B_elvss_fb elvss_fb 0 V = max(0.0, min(5.0, 2.5 + 0.3 * v(elvss)))
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac1 [do9] [gate_elvdd] dac_m
+A_dac2 [do10] [gate_elvss] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_adc0 elvdd_fb adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+A_adc1 elvss_fb adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB1=do9, PB2=do10), PORTC=16..23 (PC0=16, PC1=17)
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 2u 10m 0 4u uic
+
+.control
+run
+meas tran elvdd_avg AVG v(elvdd) from=6m to=10m
+meas tran elvdd_max MAX v(elvdd) from=6m to=10m
+meas tran elvdd_min MIN v(elvdd) from=6m to=10m
+meas tran elvss_avg AVG v(elvss) from=6m to=10m
+meas tran elvss_max MAX v(elvss) from=6m to=10m
+meas tran elvss_min MIN v(elvss) from=6m to=10m
+print elvdd_avg elvdd_max elvdd_min elvss_avg elvss_max elvss_min
+quit 0
+.endc
+
+.end

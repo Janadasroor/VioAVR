@@ -1,0 +1,56 @@
+* PT100 RTD Bridge with Callendar-Van Dusen Linearization & Analog Output (ATmega328P @ 16 MHz)
+.title PT100 RTD Callendar-Van Dusen Linearizer Co-Simulation
+
+* Temperature Profile (1 V = 1 degC): 0 C (0..3ms) -> 100 C (3..7ms) -> 200 C (7..12ms)
+V_temp temp_c 0 PWL(0 0 2.99m 0 3.01m 100 6.99m 100 7.01m 200 12m 200)
+
+* Precision 1 mA constant-current excitation across behavioral PT100 RTD
+* R(T) = 100 * (1 + 3.9083e-3*T - 5.775e-7*T^2)
+I_exc 0 rtd_p DC 1m
+B_rtd rtd_p 0 V = 1e-3 * 100.0 * (1.0 + 3.9083e-3 * V(temp_c) - 5.775e-7 * V(temp_c) * V(temp_c))
+
+* Differential Instrumentation Amplifier: G = 25, subtracting 100 mV (0 degC) offset
+B_amp v_amp 0 V = min(max(25.0 * (V(rtd_p) - 0.1), 0.0), 5.0)
+R_amp_load v_amp 0 100k
+
+* RC Low-Pass Filter for PB1 (do9) 10 kHz PWM DAC output
+R_dac pwm_an v_dac 3.3k
+C_dac v_dac 0 100n
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+A_adc0 v_amp adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+A_dac [do9] [pwm_an] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 12m 0 10u
+
+.control
+run
+meas tran vdac_0c   AVG v(v_dac) from=1.5m to=2.8m
+meas tran vdac_100c AVG v(v_dac) from=5.0m to=6.8m
+meas tran vdac_200c AVG v(v_dac) from=9.5m to=11.5m
+print vdac_0c vdac_100c vdac_200c
+quit 0
+.endc
+.end

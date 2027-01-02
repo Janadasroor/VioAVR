@@ -1,0 +1,95 @@
+* Bipolar Stepper Motor Dual-H-Bridge Sine/Cosine Microstepping Drive
+* ATmega328P @ 16 MHz, 16-microstep @ 200 electrical Hz (5 ms/cycle), 25 kHz PWM
+.title Bipolar Stepper Dual-H-Bridge Microstepping Drive
+
+* 12V Motor Supply
+V_bus vbus 0 DC 12
+
+.model SW_HB SW(Ron=0.05 Roff=1e6 Vt=2.9 Vh=0.1)
+.model D_BD  D(Is=1e-10 Rs=0.02 N=1.1)
+
+* Slow-decay H-bridge gate logic (break-before-make via Vt=2.9, Vh=0.1)
+* Phase A: dir_a = PB0 (do8), pwm_a = PB1 (do9)
+B_ga_ph ga_ph 0 V = (V(dir_a) < 2.5) ? V(pwm_a) : 0.0
+B_ga_pl ga_pl 0 V = 5.0 - V(ga_ph)
+B_ga_nh ga_nh 0 V = (V(dir_a) > 2.5) ? V(pwm_a) : 0.0
+B_ga_nl ga_nl 0 V = 5.0 - V(ga_nh)
+
+* Phase B: dir_b = PB3 (do11), pwm_b = PB2 (do10)
+B_gb_ph gb_ph 0 V = (V(dir_b) < 2.5) ? V(pwm_b) : 0.0
+B_gb_pl gb_pl 0 V = 5.0 - V(gb_ph)
+B_gb_nh gb_nh 0 V = (V(dir_b) > 2.5) ? V(pwm_b) : 0.0
+B_gb_nl gb_nl 0 V = 5.0 - V(gb_nh)
+
+* Phase A H-Bridge
+S_a1 vbus a_p ga_ph 0 SW_HB
+D_a1 a_p  vbus D_BD
+S_a2 a_p  0   ga_pl 0 SW_HB
+D_a2 0    a_p  D_BD
+
+S_a3 vbus a_n ga_nh 0 SW_HB
+D_a3 a_n  vbus D_BD
+S_a4 a_n  0   ga_nl 0 SW_HB
+D_a4 0    a_n  D_BD
+
+* Phase B H-Bridge
+S_b1 vbus b_p gb_ph 0 SW_HB
+D_b1 b_p  vbus D_BD
+S_b2 b_p  0   gb_pl 0 SW_HB
+D_b2 0    b_p  D_BD
+
+S_b3 vbus b_n gb_nh 0 SW_HB
+D_b3 b_n  vbus D_BD
+S_b4 b_n  0   gb_nl 0 SW_HB
+D_b4 0    b_n  D_BD
+
+* Bipolar Stepper Coils (R=4 ohm, L=2mH each)
+R_coil_a a_p a_m 4
+L_coil_a a_m a_n 2m
+
+R_coil_b b_p b_m 4
+L_coil_b b_m b_n 2m
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Bridges
+* -----------------------------------------------------------------------------
+A_dac_da [do8]  [dir_a] dac_m
+A_dac_pa [do9]  [pwm_a] dac_m
+A_dac_pb [do10] [pwm_b] dac_m
+A_dac_db [do11] [dir_b] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+
+R_da dir_a 0 100k
+R_pa pwm_a 0 100k
+R_pb pwm_b 0 100k
+R_db dir_b 0 100k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements (measure full 5 ms electrical cycle: 5ms -> 10ms)
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 2u 12m 0 5u
+
+.control
+run
+meas tran ia_rms RMS i(L_coil_a) FROM=5.0m TO=10.0m
+meas tran ia_max MAX i(L_coil_a) FROM=5.0m TO=10.0m
+meas tran ia_min MIN i(L_coil_a) FROM=5.0m TO=10.0m
+meas tran ib_rms RMS i(L_coil_b) FROM=5.0m TO=10.0m
+meas tran ib_max MAX i(L_coil_b) FROM=5.0m TO=10.0m
+meas tran ib_min MIN i(L_coil_b) FROM=5.0m TO=10.0m
+meas tran t_ia_pk WHEN i(L_coil_a)=ia_max FROM=5.0m TO=10.0m
+meas tran t_ib_pk WHEN i(L_coil_b)=ib_max FROM=5.0m TO=10.0m
+quit 0
+.endc
+.end

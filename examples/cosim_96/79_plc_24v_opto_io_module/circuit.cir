@@ -1,0 +1,94 @@
+* 24V Industrial PLC Opto-Isolated Digital I/O Module with Debounce & Relay Output
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 79
+*
+* 24V field sensor (50us EMI glitch @ 2ms, noisy bouncing press @ 5.0..5.45ms)
+* -> 24V->5V optocoupler stage -> PD2 (di26) -> 1.5ms firmware debounce
+* -> PB0 (do8) drives 24V relay coil + flyback diode -> isolated 24V PLC load.
+
+.title 24V Industrial PLC Opto-Isolated I/O Module (ATmega328P Co-Sim)
+
+* ===================================================================
+* 24V Field Sensor Input (50us glitch @ 2ms + bouncing press @ 5ms)
+* ===================================================================
+V_field v_field 0 PWL(
++ 0     0
++ 1.99m 0    2.00m 24   2.05m 24   2.06m 0
++ 4.99m 0    5.00m 24   5.09m 24   5.10m 0
++ 5.19m 0    5.20m 24   5.31m 24   5.32m 0
++ 5.44m 0    5.45m 24   12m   24)
+
+* ===================================================================
+* 24V -> 5V Optocoupler Isolation Stage + RC Filter
+* ===================================================================
+R_led v_field opto_a 2.2k
+D_opto opto_a opto_k D_LED
+.model D_LED D(IS=1e-18 N=1.8 RS=2.0)
+R_sense opto_k 0 100
+
+R_rc opto_k opto_rc 1k
+C_rc opto_rc 0 10n
+
+* Behavioral phototransistor output (0..5V active HIGH to PD2)
+B_opto pd2_an 0 V = min(5.0, max(0.0, 2.5 + 2.5 * tanh(10.0 * (v(opto_rc) - 0.5))))
+
+* ===================================================================
+* Isolated 24V PLC Relay Coil + Flyback Diode + Load Contact
+* ===================================================================
+V_plc24 v24_out 0 DC 24.0
+
+S_drv drv_n 0 drv_g 0 SW_MOS
+.model SW_MOS SW(Vt=2.5 Vh=0.3 Ron=0.1 Roff=1e6)
+C_ds drv_n 0 220p
+
+R_coil v24_out coil_mid 240
+L_coil coil_mid drv_n 5m IC=0
+D_fly drv_n v24_out D_FLY
+.model D_FLY D(IS=1e-12 N=1.1 RS=0.1 CJO=50p)
+
+* Relay contact closes when coil voltage > 12V
+S_relay v24_out plc_out v24_out drv_n SW_RELAY
+.model SW_RELAY SW(Vt=12.0 Vh=2.0 Ron=0.05 Roff=1e6)
+R_plc_load plc_out 0 100
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_adc_pd2 [pd2_an] [di26] adc_d_m
+.model adc_d_m adc_bridge(in_low=1.5 in_high=3.5)
+
+A_dac_pb0 [do8] [drv_g] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB0=do8), PORTC=16..23, PORTD=24..31 (PD2=di26)
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 5u 12m 0 10u uic
+
+.control
+run
+meas tran plc_glitch_max MAX v(plc_out) from=1.5m to=4.5m
+meas tran t_relay_on WHEN v(plc_out)=12.0 RISE=1
+meas tran plc_final_avg AVG v(plc_out) from=8m to=12m
+print plc_glitch_max t_relay_on plc_final_avg
+quit 0
+.endc
+
+.end

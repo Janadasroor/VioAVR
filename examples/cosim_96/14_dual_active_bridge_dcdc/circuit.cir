@@ -1,0 +1,96 @@
+* 48V <-> 12V Bidirectional Dual Active Bridge (DAB) DC-DC Converter
+* ATmega328P @ 16 MHz, Single-Phase-Shift (SPS) Control @ 25 kHz
+.title 48V-12V Bidirectional DAB DC-DC Converter
+
+* 48V Primary Input Bus
+V_in vbus 0 DC 48
+
+* Switch and body-diode models (break-before-make via Vt=2.9, Vh=0.1)
+.model SW_P SW(Ron=0.04 Roff=1e6 Vt=2.9 Vh=0.1)
+.model SW_S SW(Ron=0.02 Roff=1e6 Vt=2.9 Vh=0.1)
+.model D_BD D(Is=1e-10 Rs=0.02 N=1.1)
+
+* Complementary gate inverters (0-5V)
+B_pn gate_pn 0 V = 5.0 - V(gate_p)
+B_sn gate_sn 0 V = 5.0 - V(gate_s)
+R_pn gate_pn 0 100k
+R_sn gate_sn 0 100k
+
+* Primary H-Bridge (48V bus -> pri_a / pri_b)
+S_p1 vbus  pri_a gate_p  0 SW_P
+D_p1 pri_a vbus  D_BD
+S_p2 pri_a 0     gate_pn 0 SW_P
+D_p2 0     pri_a D_BD
+
+S_p3 vbus  pri_b gate_pn 0 SW_P
+D_p3 pri_b vbus  D_BD
+S_p4 pri_b 0     gate_p  0 SW_P
+D_p4 0     pri_b D_BD
+
+* Coupled 4:1 Transformer (Lp=400uH, Ls=25uH, K=0.99) + Series Inductor Lt=15uH
+L_p  pri_a pri_b 400u
+L_s  sec_a sec_b 25u
+K_tx L_p   L_s   0.99
+
+L_t  sec_a sec_sw 15u
+R_lt sec_sw sec_x 0.05
+
+* Secondary H-Bridge (sec_x / sec_b -> 12V output bus)
+S_s1 vout  sec_x gate_s  0 SW_S
+D_s1 sec_x vout  D_BD
+S_s2 sec_x 0     gate_sn 0 SW_S
+D_s2 0     sec_x D_BD
+
+S_s3 vout  sec_b gate_sn 0 SW_S
+D_s3 sec_b vout  D_BD
+S_s4 sec_b 0     gate_s  0 SW_S
+D_s4 0     sec_b D_BD
+
+* Output Capacitor (220 uF, IC=8 V) and 12 ohm Load (1 A @ 12 V = 12 W)
+C_out  vout 0 220u IC=8
+R_load vout 0 12
+
+* Feedback divider: 30k / 10k -> Vfb = Vout / 4 (12 V -> 3.0 V)
+R_fb1 vout vfb 30k
+R_fb2 vfb  0   10k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Bridges
+* -----------------------------------------------------------------------------
+A_adc0 vfb adc0_d adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_d 0 1k
+
+* Digital PB1 (do9) -> Primary gate, PB2 (do10) -> Secondary gate
+A_dac_p [do9]  [gate_p] dac_m
+A_dac_s [do10] [gate_s] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+R_gp gate_p 0 100k
+R_gs gate_s 0 100k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 1u 8m 0 2u uic
+
+.control
+run
+meas tran vout_avg AVG v(vout) FROM=5.0m TO=7.8m
+meas tran vout_min MIN v(vout) FROM=5.0m TO=7.8m
+meas tran vout_max MAX v(vout) FROM=5.0m TO=7.8m
+let vout_ripple = vout_max - vout_min
+print vout_ripple
+quit 0
+.endc
+.end

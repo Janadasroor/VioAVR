@@ -1,0 +1,77 @@
+* Differential-Drive Line-Follower Robot Lateral PID Steering Controller
+* VioAVR + VioMATRIXC Co-Simulation (ATmega328P @ 16 MHz)
+.title Differential-Drive Line-Follower Robot PID Steering
+
+.options method=gear reltol=1e-3 vntol=1e-5 chgtol=1e-13 trtol=7
+
+* ===================================================================
+* Dual 9V DC Wheel Motor Drive Bridges: PB1 (do9)=Left, PB2 (do10)=Right
+* ===================================================================
+A_dac_l [do9]  [gl] dac_bridge_m
+A_dac_r [do10] [gr] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=10n t_fall=10n)
+
+* 9V battery H-bridge/driver stages + motor mechanical inertia LPFs
+B_vl vl_pwm 0 V = (V(gl) > 2.5) ? 9.0 : 0.0
+B_vr vr_pwm 0 V = (V(gr) > 2.5) ? 9.0 : 0.0
+
+R_ml vl_pwm v_left  1k
+C_ml v_left 0       100n
+R_mr vr_pwm v_right 1k
+C_mr v_right 0      100n
+
+* ===================================================================
+* Lateral Track-Position Kinematic Plant
+*   Starts off-center at y = +1.5V error
+*   dy/dt = 100 * (V_left - V_right)
+* ===================================================================
+B_kin 0 y I = 100.0 * (V(v_left) - V(v_right))
+C_y y 0 1.0 IC=1.5
+R_y_dc y 0 1e9
+
+* ===================================================================
+* Differential IR Reflectance Sensor Pair -> ADC0 (PC0 = ch 16)
+*   V_err = 2.5V + y (clamped 0.05..4.95V)
+* ===================================================================
+B_ir v_err 0 V = min(4.95, max(0.05, 2.5 + V(y)))
+
+A_adc_ir v_err adc_dummy adc_m0
+.model adc_m0 avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* ===================================================================
+* ATmega328P Digital Co-Simulation Model
+*   PORTB=8..15 (PB1=9, PB2=10), PORTC=16..23 (PC0=16)
+* ===================================================================
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & Lateral Tracking / Motor Drive Measurements
+* ===================================================================
+.tran 5u 14m 0 10u uic
+
+.control
+run
+meas tran y_init     FIND v(y) AT=0.1m
+meas tran y_settled  AVG  v(y) FROM=10m TO=14m
+meas tran vleft_turn AVG  v(v_left)  FROM=1m TO=4m
+meas tran vright_turn AVG v(v_right) FROM=1m TO=4m
+let vdiff_turn = vleft_turn - vright_turn
+print vdiff_turn
+quit 0
+.endc
+
+.end

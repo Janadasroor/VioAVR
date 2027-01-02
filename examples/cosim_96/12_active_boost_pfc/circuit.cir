@@ -1,0 +1,91 @@
+* AC-DC Active Boost Power Factor Correction (PFC) Pre-Regulator (ATmega328P @ 16 MHz)
+.title AC-DC Active Boost PFC Pre-Regulator Co-Simulation
+
+* AC Input Source: 12 Vrms (16.97 Vpk) / 100 Hz
+V_ac ac_p ac_n SIN(0 16.97 100)
+R_ac_src ac_p ac_in 0.05
+
+* Full-Bridge Diode Rectifier
+.model D_RECT d(is=1e-6 n=1.05 rs=0.05)
+D_b1 ac_in vrect D_RECT
+D_b2 ac_n  vrect D_RECT
+D_b3 0     ac_in D_RECT
+D_b4 0     ac_n  D_RECT
+
+* Boost PFC Power Stage (200 uH inductor + 0.1 ohm shunt + low-side switch)
+R_shunt vrect ind_s 0.1
+L1 ind_s sw_mid 200u
+R_dcr sw_mid sw_node 0.05
+
+S_mos sw_node 0 gate_an 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.05 roff=1meg)
+
+D_boost sw_node vbus D_RECT
+
+* Output DC Bus Cap (220 uF, IC=24V) + ESR + 100 ohm Load
+R_esr vbus vbus_c 0.05
+C_bus vbus_c 0 220u IC=24
+R_load vbus 0 100
+
+* Feedback Dividers
+* ADC0: Vrect / 6 (50k / 10k)
+R_vr_top vrect vrect_fb 50k
+R_vr_bot vrect_fb 0 10k
+
+* ADC2: Vbus / 10 (90k / 10k)
+R_vb_top vbus vbus_fb 90k
+R_vb_bot vbus_fb 0 10k
+
+* ADC1: Inductor current sense amp (10 V/V across 0.1 ohm -> 1.0 V/A, clamped [0, 5V])
+B_isense isense 0 V = min(max(10.0 * V(vrect, ind_s), 0.0), 5.0)
+R_is_load isense 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+A_adc0 vrect_fb adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+A_adc1 isense adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+A_adc2 vbus_fb adc2_dum adc2_m
+.model adc2_m avr_adc_bridge(channel=18 chip=0)
+R_adc2_dum adc2_dum 0 1k
+
+A_dac [do9] [gate_an] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.ic v(vbus_c)=24 v(vbus)=24
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 2u 15m 0 4u
+
+.control
+run
+let iac_abs = abs(i(V_ac))
+meas tran vbus_avg AVG v(vbus) from=5m to=15m
+meas tran vbus_max MAX v(vbus) from=5m to=15m
+meas tran vbus_min MIN v(vbus) from=5m to=15m
+meas tran iac_pk MAX iac_abs from=5m to=15m
+meas tran iac_rms RMS i(V_ac) from=5m to=15m
+print vbus_avg vbus_max vbus_min iac_pk iac_rms
+quit 0
+.endc
+.end

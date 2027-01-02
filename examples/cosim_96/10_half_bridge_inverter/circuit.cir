@@ -1,0 +1,58 @@
+* ±15V Split-Rail Half-Bridge Sinusoidal Inverter with Dead-Time
+* VioAVR + VioMATRIXC Co-Simulation Example 10 (ATmega328P @ 16 MHz)
+
+* Split ±15 V DC Supply Rails
+V_pos vpos 0    DC 15
+V_neg 0    vneg DC 15
+
+* Half-Bridge Power Stage (25 kHz complementary SPWM with 625 ns dead-time)
+.model SW_MOS SW(Ron=0.08 Roff=1e6 Vt=2.5 Vh=0.2)
+.model D_BODY D(Is=1e-12 Rs=0.05 N=1.2)
+
+S_hs vpos sw   gate_hs 0 SW_MOS
+D_hs sw   vpos D_BODY
+
+S_ls sw   vneg gate_ls 0 SW_MOS
+D_ls vneg sw   D_BODY
+
+* Output LC Reconstruction Filter (2.2 mH + 10 uF, fc ~ 1.07 kHz)
+L1    sw    lf_a  2.2m
+R_l1  lf_a  vout  0.1
+C1    vout  c_esr 10u
+R_esr c_esr 0     0.05
+
+* AC Load: 20 ohm resistive
+R_load vout 0 20
+
+* Digital-to-Analog Gate Driver Bridges (PB1=do9 high-side, PB2=do10 low-side)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_hs [do9]  [gate_hs] dac_m
+A_dac_ls [do10] [gate_ls] dac_m
+
+R_g1 gate_hs 0 100k
+R_g2 gate_ls 0 100k
+
+* ATmega328P MCU Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 2u 15m 0 4u
+
+.control
+run
+meas tran vout_rms  RMS v(vout) FROM=5m TO=15m
+meas tran vout_max  MAX v(vout) FROM=5m TO=15m
+meas tran vout_min  MIN v(vout) FROM=5m TO=15m
+meas tran vout_avg  AVG v(vout) FROM=5m TO=15m
+let vout_pk = (vout_max - vout_min) / 2
+print vout_rms vout_max vout_min vout_pk vout_avg
+quit 0
+.endc
+.end

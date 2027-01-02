@@ -1,0 +1,91 @@
+* DC Motor Current / Torque Control Loop with Low-Side Shunt Sensing
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 23
+*
+* 24V chopper (Timer1 40 kHz PWM on PB1 / do9) driving DC motor armature
+* (Ra=1.5 ohm, La=2mH, back-EMF=6.0V) with 0.2 ohm low-side shunt + 5x amp (1.0 V/A).
+* Current sense -> ADC0 (channel=16). Reference PWL (1.5A -> 3.0A @ 5ms) -> ADC1 (channel=17).
+
+.title DC Motor Current/Torque Control Loop (ATmega328P Co-Sim)
+
+* ===================================================================
+* 24V Chopper Power Stage
+* ===================================================================
+V_sup vbus 0 DC 24.0
+
+* High-side chopper switch (driven by PB1 / OC1A via dac_bridge)
+S_ch vbus motor_p gate_an 0 SW_MOS
+.model SW_MOS SW(Vt=2.5 Vh=0.3 Ron=0.05 Roff=1e6)
+C_sw motor_p 0 220p
+
+* Freewheeling Schottky diode (returns to ground so shunt sees continuous current)
+D_fw 0 motor_p D_SCHOTTKY
+.model D_SCHOTTKY D(IS=1e-6 N=1.05 RS=0.04 CJO=150p VJ=0.45 M=0.5)
+
+* ===================================================================
+* DC Motor Armature Model (Ra=1.5 ohm, La=2mH, Back-EMF)
+* ===================================================================
+Ra motor_p motor_l 1.5
+La motor_l motor_n 2m IC=0
+B_emf motor_n shunt_node V = 6.0
+
+* Low-side current sense shunt (0.2 ohm) + 5x sense amp (1.0 V/A)
+R_shunt shunt_node 0 0.2
+B_csense i_sense 0 V = max(0.0, min(5.0, 5.0 * v(shunt_node)))
+
+* ===================================================================
+* Torque / Current Reference PWL (1.5A -> 3.0A step at t=5ms)
+* ===================================================================
+V_iref i_ref 0 PWL(0 1.5 4.99m 1.5 5.01m 3.0 10m 3.0)
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac [do9] [gate_an] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_adc0 i_sense adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+A_adc1 i_ref adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB1=do9), PORTC=16..23 (PC0=16, PC1=17)
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 2u 10m 0 4u
+
+.control
+run
+meas tran i_arm_lo AVG i(La) from=2.5m to=4.8m
+meas tran i_arm_hi AVG i(La) from=7.5m to=9.8m
+meas tran i_arm_lo_max MAX i(La) from=2.5m to=4.8m
+meas tran i_arm_lo_min MIN i(La) from=2.5m to=4.8m
+meas tran i_arm_hi_max MAX i(La) from=7.5m to=9.8m
+meas tran i_arm_hi_min MIN i(La) from=7.5m to=9.8m
+let rip_lo = i_arm_lo_max - i_arm_lo_min
+let rip_hi = i_arm_hi_max - i_arm_hi_min
+print i_arm_lo rip_lo i_arm_hi rip_hi
+quit 0
+.endc
+
+.end

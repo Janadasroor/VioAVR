@@ -1,0 +1,82 @@
+* Digitally Switched RLC Shunt Notch Filter Hum Suppressor (500 Hz)
+* Co-simulation: VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC (ngspice)
+*
+* Input: 1.0 Vpk @ 2 kHz (desired tone) + 1.0 Vpk @ 500 Hz (unwanted hum)
+* PD2 (di26): Digital notch enable (LOW for t < 6ms, HIGH for t >= 6ms)
+* PB0 (do8):  Notch shunt switch drive
+* PB1 (do9):  NOTCH_ACTIVE LED indicator
+* Shunt LC notch: L=100mH, C=1.013uF, R_ser=2 ohm (f0 ~ 500.05 Hz)
+
+.title Digitally Switched 500Hz Notch Filter Hum Suppressor (VioAVR + VioMATRIXC)
+
+.options method=gear reltol=1e-3 vntol=1e-4 chgtol=1e-12 gmin=1e-10
+
+* ===================================================================
+* Audio Signal Source: 1.0 Vpk 2 kHz Tone + 1.0 Vpk 500 Hz Hum
+* ===================================================================
+V_tone vin_m 0 SIN(0 1.0 2000)
+V_hum  vin   vin_m SIN(0 1.0 500)
+R_in   vin   vout 1k
+
+* ===================================================================
+* Bypassable Series-LC Shunt Notch Branch (tuned to 500.05 Hz)
+* ===================================================================
+L_n    vout   n_lc  100m
+C_n    n_lc   n_sw  1.013u
+R_ser  n_sw   n_gnd 2
+S_notch n_gnd 0 notch_drv 0 SW_NOTCH
+.model SW_NOTCH SW(Ron=0.5 Roff=1e6 Vt=2.5 Vh=-0.2)
+
+* Small bleed resistor to prevent floating node when switch is open
+R_bleed n_gnd 0 1e6
+
+* ===================================================================
+* Digital Command (PD2 / di26) & Output Bridges (PB0 / do8, PB1 / do9)
+* ===================================================================
+V_cmd v_cmd 0 PULSE(0 5 6m 10u 10u 10m 20m)
+A_in  [v_cmd] [di26] adc_d
+.model adc_d adc_bridge(in_low=1.5 in_high=3.5)
+
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=50e-9 t_fall=50e-9)
+A_sw  [do8] [notch_drv] dac_m
+R_sw  notch_drv 0 100k
+
+A_led [do9] [notch_led] dac_m
+R_led notch_led 0 1k
+
+* ===================================================================
+* VioAVR Co-Simulation Device (ATmega328P @ 16 MHz)
+* ===================================================================
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & Measurements
+* ===================================================================
+.tran 5u 14m 0 10u
+
+.control
+run
+meas tran vout_rms_before RMS v(vout) from=1m to=5m
+meas tran vout_rms_after  RMS v(vout) from=8m to=14m
+meas tran t_engage        WHEN v(notch_drv)=2.5 RISE=1
+meas tran led_after       AVG v(notch_led) from=8m to=14m
+let atten_pct = (1 - vout_rms_after / vout_rms_before) * 100
+print vout_rms_before vout_rms_after t_engage led_after atten_pct
+quit 0
+.endc
+
+.end

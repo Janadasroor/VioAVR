@@ -1,0 +1,73 @@
+* DC Bus Pre-Charge Resistor & Bypass Relay Soft-Start Controller
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* Bus:       48 V DC supply ramping in 10 us
+* Precharge: 10 ohm resistor limits peak inrush to < 5 A (4.8 A theoretical)
+* Bypass:    SW_RELAY (Ron=0.05 ohm) driven by PB0 (do8) closes at V_cap >= 43.2 V
+* Sense:     ADC0 (ch 16) reads V_cap / 12 (110k / 10k divider)
+* Load:      48 ohm (1 A @ 48 V), enabled once bypass relay closes
+
+.title DC Bus Pre-Charge Resistor & Bypass Relay Soft-Start
+
+* 48 V DC Bus
+V_bus bus 0 PWL(0 0 10u 48 15m 48)
+
+* Pre-charge resistor and main bypass relay in parallel
+R_pre   bus vcap 10
+S_relay bus vcap relay_g 0 SW_RELAY
+.model SW_RELAY SW(Ron=0.05 Roff=1e6 Vt=2.5 Vh=0.2)
+
+* 470 uF bulk capacitor bank (20 mOhm ESR)
+C_bulk vcap  c_esr 470u
+R_esr  c_esr 0     0.02
+
+* 48 ohm downstream load (enabled when bypass relay closes)
+S_load vcap   load_n relay_g 0 SW_RELAY
+R_load load_n 0      48
+
+* 1/12 voltage divider for ADC0 (48 V -> 4.00 V, 43.2 V -> 3.60 V)
+R_div1 vcap   vsense 110k
+R_div2 vsense 0      10k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 vsense adc0_d adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_d 0 1k
+
+A_dac_rly [do8] [relay_g] dac_m
+A_dac_rdy [do9] [ready_v] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+
+R_rg relay_g 0 100k
+R_rd ready_v 0 100k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 15m 0 10u
+
+.control
+run
+let i_bus = -i(V_bus)
+meas tran i_inrush_pk   max  i_bus      from=0 to=10m
+meas tran t_relay_close when v(relay_g)=2.5 rise=1
+meas tran vcap_at_close find v(vcap)    when v(relay_g)=2.5 rise=1
+meas tran vcap_final    avg  v(vcap)    from=13m to=15m
+meas tran vready_final  avg  v(ready_v) from=13m to=15m
+echo "SUMMARY: i_inrush_pk=" $&i_inrush_pk " t_relay_close=" $&t_relay_close " vcap_final=" $&vcap_final
+quit 0
+.endc
+.end

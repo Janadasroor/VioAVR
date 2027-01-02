@@ -1,0 +1,103 @@
+* Drive-by-Wire Electronic Throttle Control (ETC) H-Bridge Servo
+* with Dual-TPS Safety Check
+* VioAVR + VioMATRIXC Co-Simulation (ATmega328P @ 16 MHz)
+.title Electronic Throttle Control (ETC) H-Bridge Servo
+
+.options method=gear reltol=1e-3 vntol=1e-5 chgtol=1e-13 trtol=7
+
+* ===================================================================
+* Accelerator Pedal Command: 25% (1.5V) -> 75% (3.5V) at t=6ms
+* ===================================================================
+V_pedal pedal 0 PWL(0 1.5 5.95m 1.5 6.05m 3.5 14m 3.5)
+
+* ===================================================================
+* DAC Bridges: PB0 (do8)=TPS_OK, PB1 (do9)=FWD PWM, PB2 (do10)=REV PWM
+* ===================================================================
+A_dac_ok  [do8]  [tps_ok] dac_bridge_m
+A_dac_fwd [do9]  [ga]     dac_bridge_m
+A_dac_rev [do10] [gb]     dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=10n t_fall=10n)
+R_ok tps_ok 0 100k
+
+* ===================================================================
+* 12V H-Bridge Power Stage
+* ===================================================================
+B_leg_a va_raw 0 V = (V(ga) > 2.5) ? 12.0 : 0.0
+B_leg_b vb_raw 0 V = (V(gb) > 2.5) ? 12.0 : 0.0
+R_drv_a va_raw va 0.05
+R_drv_b vb_raw vb 0.05
+
+* ===================================================================
+* Throttle DC Motor (R_a = 2 ohm, L_a = 1 mH, Ke = Kt = 0.05)
+* ===================================================================
+R_a va n_ra 2.0
+L_a n_ra n_la 1m
+B_bemf n_la vb V = 0.05 * V(w_mech)
+
+* ===================================================================
+* Mechanical Throttle Plate & Limp-Home Return Spring
+*   J = 1e-6 kg*m^2, B = 5e-3 N*m*s/rad, K_spring = 0.08 N*m/rad
+*   theta: 0 rad (idle = 0.5V) -> 1.57 rad (WOT = 4.5V)
+* ===================================================================
+B_tmot    0 w_mech I = 0.05 * i(L_a)
+B_tspring w_mech 0 I = 0.08 * V(theta)
+C_j w_mech 0 1e-6
+R_b w_mech 0 1000
+
+B_int 0 theta I = V(w_mech)
+C_theta theta 0 1.0
+R_theta_dc theta 0 1e9
+
+* ===================================================================
+* Dual Redundant Complementary TPS Sensors
+*   TPS1 = 0.5..4.5V, TPS2 = 5.0 - TPS1
+* ===================================================================
+B_tps1 tps1 0 V = min(4.5, max(0.5, 0.5 + 4.0 * (V(theta) / 1.57)))
+B_tps2 tps2 0 V = 5.0 - V(tps1)
+
+* ===================================================================
+* ADC Bridges: TPS1 -> ADC0 (ch16), TPS2 -> ADC1 (ch17), Pedal -> ADC2 (ch18)
+* ===================================================================
+A_adc0 tps1  d0 adc_m0
+A_adc1 tps2  d1 adc_m1
+A_adc2 pedal d2 adc_m2
+.model adc_m0 avr_adc_bridge(channel=16 chip=0)
+.model adc_m1 avr_adc_bridge(channel=17 chip=0)
+.model adc_m2 avr_adc_bridge(channel=18 chip=0)
+R_d0 d0 0 1k
+R_d1 d1 0 1k
+R_d2 d2 0 1k
+
+* ===================================================================
+* ATmega328P Digital Co-Simulation Model
+*   PORTB=8..15 (PB0=8, PB1=9, PB2=10), PORTC=16..23 (PC0..PC2=16..18)
+* ===================================================================
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & TPS Tracking / Safety Measurements
+* ===================================================================
+.tran 5u 14m 0 10u
+
+.control
+run
+meas tran tps1_25pct AVG v(tps1)   FROM=3.5m TO=5.5m
+meas tran tps1_75pct AVG v(tps1)   FROM=11m  TO=13.5m
+meas tran tps_ok_avg AVG v(tps_ok) FROM=1m   TO=13.5m
+quit 0
+.endc
+
+.end

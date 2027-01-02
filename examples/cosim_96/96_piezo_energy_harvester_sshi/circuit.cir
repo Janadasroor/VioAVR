@@ -1,0 +1,85 @@
+* Piezoelectric Vibration Energy Harvester with Parallel-SSHI
+* Co-simulation: VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC (ngspice)
+
+.title Piezo Energy Harvester with SSHI (VioAVR + VioMATRIXC)
+
+.options method=gear reltol=1e-4 vntol=1e-5 chgtol=1e-13
+
+* ===================================================================
+* Piezoelectric Vibration Generator (500 Hz, 5 mA peak, C_p = 200 nF)
+* ===================================================================
+I_piezo pz_n pz_p SIN(0 5m 500)
+C_p     pz_p pz_n 200n
+R_p     pz_p pz_n 100k
+
+* ===================================================================
+* Parallel-SSHI Resonant Inversion Branch (L_sshi=500uH, t_p ~= 31us)
+* ===================================================================
+A_sshi [do8] [sshi_g 0] sshi_dac
+.model sshi_dac dac_bridge(out_low=0 out_high=5 input_load=1e12 t_rise=20n t_fall=20n)
+R_sshi_g sshi_g 0 100k
+
+L_sshi pz_p sshi_mid 500uH
+R_sshi sshi_mid sshi_sw 2.0
+SW_SSHI sshi_sw pz_n sshi_g 0 SSHI_SW
+.model SSHI_SW SW(Ron=0.5 Roff=1e7 Vt=2.5 Vh=0.2)
+
+* ===================================================================
+* Full-Wave Schottky Bridge Rectifier + Storage Cap & Load
+* ===================================================================
+D1 pz_p v_store SCHOTTKY
+D2 0    pz_p    SCHOTTKY
+D3 pz_n v_store SCHOTTKY
+D4 0    pz_n    SCHOTTKY
+.model SCHOTTKY D(Is=1e-6 N=1.05 Rs=0.05 Cjo=50p)
+
+C_store v_store 0 22u
+R_load  v_store 0 2k
+
+* ===================================================================
+* Extremum / Zero-Crossing Sync Trigger -> PD2 / INT0 (di26)
+* ===================================================================
+B_sync sync_v 0 V = (sin(6.2831853 * 500.0 * time) >= 0.0) ? 5.0 : 0.0
+R_sync_load sync_v 0 100k
+
+A_sync_adc [sync_v] [di26] sync_adc_br
+.model sync_adc_br adc_bridge(in_low=1.5 in_high=3.5)
+
+* ===================================================================
+* VioAVR Co-Simulation Device (ATmega328P @ 16 MHz)
+* ===================================================================
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & Harvested Power Measurements
+* ===================================================================
+.tran 2u 12m 0 4u
+
+.control
+run
+let vpz = abs(v(pz_p) - v(pz_n))
+meas tran vpz_pk     MAX  vpz
+meas tran vstore_avg AVG  v(v_store) from=10m to=12m
+meas tran sshi_r1    WHEN v(sshi_g)=2.5 RISE=1
+meas tran sshi_r6    WHEN v(sshi_g)=2.5 RISE=6
+meas tran sshi_r11   WHEN v(sshi_g)=2.5 RISE=11
+let p_load_mw = 1000.0 * vstore_avg * vstore_avg / 2000.0
+print vpz_pk vstore_avg p_load_mw sshi_r1 sshi_r6 sshi_r11
+quit 0
+.endc
+
+.end

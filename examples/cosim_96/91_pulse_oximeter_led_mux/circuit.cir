@@ -1,0 +1,79 @@
+* Example 91: SpO2 Pulse Oximeter Time-Division Red (660nm) & IR (940nm) LED Mux + TIA
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+
+.title SpO2 Pulse Oximeter LED Mux and TIA Receiver
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* Digital-to-analog bridges for MCU outputs
+A_dac_red   [do8]  [g_red]     dac_bridge_m
+A_dac_ir    [do9]  [g_ir]      dac_bridge_m
+A_dac_ratio [do10] [ratio_pwm] dac_bridge_m
+A_dac_valid [do11] [valid_sig] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=100n t_fall=100n)
+
+* 5V LED supply with Red (660nm, Vf~1.9V) and IR (940nm, Vf~1.2V) stages (~20mA peak each)
+V_led v5 0 DC 5.0
+
+R_red v5 red_a 155
+D_red red_a red_k D_RED
+.model D_RED d(is=1e-14 n=2.5 rs=1.0)
+S_red red_k 0 g_red 0 SW_LED
+
+R_ir v5 ir_a 190
+D_ir ir_a ir_k D_IR
+.model D_IR d(is=1e-12 n=1.8 rs=1.0)
+S_ir ir_k 0 g_ir 0 SW_LED
+
+.model SW_LED sw(vt=2.5 vh=0.5 ron=0.1 roff=10meg)
+
+* Optical tissue attenuation + ambient light + TIA (Rf=100k, Cf=220pF, tau=22us)
+* I_pd = I_amb (5uA) + k_red(t)*I_red + k_ir(t)*I_ir
+B_tia_src v_tia_raw 0 V = min(4.95, max(0.0, 100e3 * (5e-6 + 0.0007*(1.0 + 0.08*sin(6.28318*200*time))*I(R_red) + 0.0010*(1.0 + 0.12*sin(6.28318*200*time))*I(R_ir))))
+R_tia v_tia_raw v_tia 1k
+C_tia v_tia 0 22n
+
+* ADC0 (ch16) TIA receiver input
+A_adc v_tia dummy_adc adc_bridge_m
+.model adc_bridge_m avr_adc_bridge(channel=16 chip=0)
+R_d dummy_adc 0 1k
+
+* Low-pass RC filter on PB2 (do10 / OC1B) Red/IR ratio PWM DAC
+R_dac ratio_pwm ratio_dac 1k
+C_dac ratio_dac 0 220n
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 5u 12m 0 10u
+
+.control
+run
+let i_red = (v(v5) - v(red_a)) / 155.0
+let i_ir  = (v(v5) - v(ir_a)) / 190.0
+meas tran i_red_pk MAX i_red FROM=0 TO=6m
+meas tran i_ir_pk MAX i_ir FROM=0 TO=6m
+meas tran tia_red FIND v(v_tia) AT=6.35m
+meas tran tia_dark FIND v(v_tia) AT=6.85m
+meas tran tia_ir FIND v(v_tia) AT=7.35m
+meas tran valid_t WHEN v(valid_sig)=2.5 RISE=1 FROM=0 TO=6m
+meas tran ratio_dac_avg AVG v(ratio_dac) FROM=6m TO=12m
+meas tran valid_avg AVG v(valid_sig) FROM=6m TO=12m
+echo "SUMMARY: i_red_pk=$&i_red_pk A, i_ir_pk=$&i_ir_pk A, tia_red=$&tia_red V, tia_dark=$&tia_dark V, tia_ir=$&tia_ir V, valid_t=$&valid_t s, valid_avg=$&valid_avg V, ratio_dac_avg=$&ratio_dac_avg V"
+quit 0
+.endc
+
+.end

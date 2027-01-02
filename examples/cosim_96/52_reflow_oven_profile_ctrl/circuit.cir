@@ -1,0 +1,55 @@
+* SMD Solder Reflow Oven Multi-Stage Profile Controller
+* ATmega328P @ 16 MHz, time-compressed 16 ms lead-free reflow profile
+.title SMD Reflow Oven Multi-Stage Profile Controller
+
+* Ambient temperature reference: 0.25 V = 25 C (1 V = 100 C)
+V_amb v_amb 0 DC 0.25
+
+* Thermal plant (C_th = 2 uF, natural loss R_amb = 1k -> tau = 2.0 ms)
+C_th  v_temp 0     2u IC=0.25
+R_amb v_temp v_amb 1000
+
+* PWM Heater (PB1 = do9): 4 mA peak -> 200 C/ms max ramp rate
+B_heat 0 v_temp I = (V(pwm_gate) > 2.5) ? 4.0m : 0.0
+
+* Active cooling fan (PB0 = do8): adds 2k parallel path (tau ~ 1.33 ms)
+.model SW_FAN SW(Ron=2000 Roff=1e9 Vt=2.5 Vh=0.2)
+S_fan v_temp v_amb fan_gate 0 SW_FAN
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Bridges
+* -----------------------------------------------------------------------------
+A_adc0 v_temp adc0_d adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_d 0 1k
+
+A_dac_fan [do8] [fan_gate] dac_m
+A_dac_pwm [do9] [pwm_gate] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+R_fg fan_gate 0 100k
+R_pg pwm_gate 0 100k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 16m 0 10u uic
+
+.control
+run
+meas tran soak_avg   AVG v(v_temp) FROM=5.0m TO=7.5m
+meas tran reflow_pk  MAX v(v_temp) FROM=9.0m TO=12.5m
+meas tran cool_end   FIND v(v_temp) AT=15.5m
+quit 0
+.endc
+.end

@@ -1,0 +1,81 @@
+* DDS Sine Function Generator with 6-Bit R-2R Ladder DAC & Filter (ATmega328P @ 16 MHz)
+.title DDS Sine Generator with 6-Bit R-2R Ladder DAC
+
+* Frequency knob PWL on ADC0 (channel=16): 1.0V (500 Hz) -> 4.0V (1000 Hz) at t=4ms
+V_knob knob_v 0 PWL(0 1.0 3.99m 1.0 4.01m 4.0 8m 4.0)
+
+* 6-Bit R-2R Resistor Ladder DAC (R = 10k, 2R = 20k)
+* PB0=do8 (LSB) .. PB5=do13 (MSB)
+R_term n0 0 20k
+R_b0 b0 n0 20k
+R_s0 n0 n1 10k
+R_b1 b1 n1 20k
+R_s1 n1 n2 10k
+R_b2 b2 n2 20k
+R_s2 n2 n3 10k
+R_b3 b3 n3 20k
+R_s3 n3 n4 10k
+R_b4 b4 n4 20k
+R_s4 n4 dac_raw 10k
+R_b5 b5 dac_raw 20k
+
+* 2nd-Order Passive RC Reconstruction Filter (f_c ~ 4 kHz)
+* Stage 1 uses R-2R output impedance (10k) + 4nF (f_c = 3.98 kHz)
+C_f1 dac_raw 0 4n
+* Stage 2 high-Z section (100k + 390pF, f_c = 4.08 kHz)
+R_f2 dac_raw v_filt 100k
+C_f2 v_filt 0 390p
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+A_adc0 knob_v adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+A_dac0 [do8]  [b0] dac_m
+A_dac1 [do9]  [b1] dac_m
+A_dac2 [do10] [b2] dac_m
+A_dac3 [do11] [b3] dac_m
+A_dac4 [do12] [b4] dac_m
+A_dac5 [do13] [b5] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 2u 8m 0 4u
+
+.control
+run
+* 500 Hz window (1m..4m)
+meas tran v500_rms RMS v(v_filt) from=1m to=4m
+meas tran v500_pp PP v(v_filt) from=1m to=4m
+meas tran t500_r1 WHEN v(v_filt)=2.46 RISE=1 TD=1m
+meas tran t500_r2 WHEN v(v_filt)=2.46 RISE=2 TD=1m
+let f500_hz = 1.0 / (t500_r2 - t500_r1)
+
+* 1000 Hz window (5m..8m)
+meas tran v1000_rms RMS v(v_filt) from=5m to=8m
+meas tran v1000_pp PP v(v_filt) from=5m to=8m
+meas tran t1000_r1 WHEN v(v_filt)=2.46 RISE=1 TD=5m
+meas tran t1000_r2 WHEN v(v_filt)=2.46 RISE=2 TD=5m
+let f1000_hz = 1.0 / (t1000_r2 - t1000_r1)
+
+print v500_rms v500_pp f500_hz v1000_rms v1000_pp f1000_hz
+quit 0
+.endc
+.end

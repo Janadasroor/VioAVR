@@ -1,0 +1,54 @@
+* RC Charge-Time Capacitive Touch Button Sensor
+* ATmega328P @ 16 MHz
+.title RC Charge-Time Capacitive Touch Button Sensor
+
+* Charging resistor (100k) from PB0 drive to touch pad
+R_chg drive_v v_pad 100k
+
+* Base pad capacitance (1.0 nF -> tau = 100 us)
+C_pad v_pad 0 1n IC=0
+
+* Simulated finger touch (t = 4ms .. 8ms): adds 1.5 nF in parallel (tau = 250 us)
+V_finger finger_ctrl 0 PWL(0 0 3.99m 0 4.01m 5 7.99m 5 8.01m 0 12m 0)
+.model SW_FINGER SW(Ron=10 Roff=1e9 Vt=2.5 Vh=0.2)
+S_finger v_pad finger_n finger_ctrl 0 SW_FINGER
+C_finger finger_n 0 1.5n IC=0
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Bridges
+* -----------------------------------------------------------------------------
+* Pad voltage comparator/digital input -> PD2 (di26)
+A_pad_dig [v_pad] [di26] adc_dig_m
+.model adc_dig_m adc_bridge(in_low=2.0 in_high=3.0)
+
+* Digital PB0 (do8) -> drive_v, PB1 (do9) -> touch_det
+A_dac_drv [do8] [drive_v]   dac_m
+A_dac_det [do9] [touch_det] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+R_drv drive_v   0 100meg
+R_det touch_det 0 100k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 2u 12m 0 4u uic
+
+.control
+run
+meas tran det_pre   AVG v(touch_det) FROM=1.0m TO=3.5m
+meas tran det_touch AVG v(touch_det) FROM=5.0m TO=7.8m
+meas tran det_post  AVG v(touch_det) FROM=9.5m TO=11.5m
+quit 0
+.endc
+.end

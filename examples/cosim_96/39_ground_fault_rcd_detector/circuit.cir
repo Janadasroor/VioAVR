@@ -1,0 +1,86 @@
+* Differential Current Ground-Fault (GFCI / RCD) Trip Detector
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 39
+*
+* 24Vrms / 100Hz AC -> breaker (PB0 / do8) -> 24 ohm load (1A rms normal).
+* At t=6ms, a 240 ohm (100mA rms) ground-leakage fault connects Line to Earth.
+* Behavioral differential CT outputs 20 V/A * |I_line - I_neutral| to ADC0 (ch16).
+* Firmware trips breaker OFF within <2ms and latches TRIP LED on PB1 (do9).
+
+.title Differential Current GFCI/RCD Trip Detector (ATmega328P Co-Sim)
+
+* ===================================================================
+* 24Vrms / 100Hz AC Supply & Breaker Switch (PB0 / do8)
+* ===================================================================
+V_ac ac_src 0 SIN(0 33.941 100)
+
+S_brk ac_src line_bus brk_gate 0 SW_BRK
+.model SW_BRK SW(Vt=2.5 Vh=0.3 Ron=0.02 Roff=1e6)
+
+* ===================================================================
+* Line & Neutral Current Sensors + 24 Ohm Load
+* ===================================================================
+V_il line_bus load_p DC 0
+R_load load_p load_n 24
+V_in load_n 0 DC 0
+
+* ===================================================================
+* Ground-Leakage Fault (100mA rms at t=6ms, Line to Earth)
+* ===================================================================
+V_fctrl fault_g 0 PWL(0 0 5.99m 0 6.01m 5.0 15m 5.0)
+S_fault load_p fault_mid fault_g 0 SW_FLT
+.model SW_FLT SW(Vt=2.5 Vh=0.3 Ron=0.01 Roff=1e9)
+R_fault fault_mid 0 240
+
+* ===================================================================
+* Differential Current Transformer (20 V/A * |I_line - I_neutral|)
+* ===================================================================
+B_ct ct_out 0 V = min(5.0, 20.0 * abs(i(V_il) - i(V_in)))
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac_brk [do8] [brk_gate] dac_m
+A_dac_led [do9] [trip_led] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+R_led trip_led 0 1k
+
+A_adc0 ct_out adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB0=do8, PB1=do9), PORTC=16..23 (PC0=16)
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 5u 15m 0 10u
+
+.control
+run
+meas tran vload_rms_pre RMS v(load_p) from=0 to=6m
+meas tran t_trip WHEN v(trip_led)=2.5 RISE=1
+let trip_latency_ms = (t_trip - 6m) * 1000
+meas tran vload_rms_post RMS v(load_p) from=10m to=15m
+meas tran vct_max MAX v(ct_out) from=6m to=10m
+meas tran trip_led_end FIND v(trip_led) AT=15m
+print vload_rms_pre t_trip trip_latency_ms vload_rms_post vct_max trip_led_end
+quit 0
+.endc
+
+.end

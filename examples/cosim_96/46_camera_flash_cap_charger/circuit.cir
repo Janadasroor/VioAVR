@@ -1,0 +1,84 @@
+* Example 46: High-Voltage Photoflash Capacitor Flyback Charger (3.7V -> 150V)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC SPICE co-simulation
+
+.title 3.7V to 150V Photoflash Capacitor Flyback Charger (ATmega328P Co-Sim)
+
+* 3.7V Li-ion supply with realistic internal resistance
+Vbat vbat_src 0 DC 3.7
+Rbat vbat_src vbat 0.03
+Cin  vbat 0 100u IC=3.7
+
+* Flyback transformer (1:10 turns ratio: L_pri=8uH, L_sec=800uH, K=0.985)
+* Primary dot at vbat, secondary dot at 0 -> HV diode conducts during switch OFF
+Lpri vbat pri_sw 8u
+Rpri_esr pri_sw pri_drain 0.02
+Lsec 0 sec_ac 800u
+Kxfmr Lpri Lsec 0.985
+
+* Low-side MOSFET switch driven by PB1 (OC1A, do9)
+S_ls pri_drain 0 gate_pwm 0 SW_MOS
+.model SW_MOS SW(Vt=2.5 Vh=0.2 Ron=0.03 Roff=1e6)
+C_ds pri_drain 0 100p
+
+* Primary RCD clamp snubber to tame leakage inductance spike
+D_snub pri_drain snub_n DFAST
+R_snub snub_n vbat 2k
+C_snub snub_n vbat 10n IC=0
+
+* High-voltage secondary rectifier, 10uF photoflash capacitor, bleed resistor
+D_hv sec_ac vcap DHV
+C_flash vcap 0 10u IC=0
+R_bleed vcap 0 100k
+
+.model DFAST D(IS=1e-10 RS=0.2 N=1.4 CJO=50p)
+.model DHV   D(IS=1e-10 RS=0.5 N=1.6 CJO=20p)
+
+* 1/50 HV feedback divider (3.0V at 150V) -> ADC0 (PC0, channel=16)
+R_fb_top vcap vfb 490k
+R_fb_bot vfb 0 10k
+C_fb     vfb 0 1n
+
+* DAC bridges for PB0 (FLASH_READY, do8) and PB1 (OC1A PWM, do9)
+A_dac_rdy [do8] [flash_ready] dac_b
+A_dac_pwm [do9] [gate_pwm]    dac_b
+.model dac_b dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=10n t_fall=10n)
+R_rdy_load flash_ready 0 10k
+R_pwm_load gate_pwm    0 10k
+
+* Analog ADC bridge into PC0 / ADC0 (channel=16)
+A_adc0 vfb adc_dummy adc_bridge_ch0
+.model adc_bridge_ch0 avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* VioAVR ATmega328P co-simulation instance
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 2u 12m 0 4u uic
+
+.control
+run
+meas tran vcap_4ms    FIND v(vcap) AT=4m
+meas tran vcap_8ms    FIND v(vcap) AT=8m
+meas tran vcap_final  AVG  v(vcap) FROM=10m TO=12m
+meas tran vcap_max    MAX  v(vcap) FROM=0 TO=12m
+meas tran t_ready     WHEN v(flash_ready)=2.5 RISE=1
+meas tran ready_final AVG  v(flash_ready) FROM=10m TO=12m
+quit 0
+.endc
+
+.end

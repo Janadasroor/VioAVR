@@ -1,0 +1,80 @@
+* Series-Resonant Half-Bridge Induction Heater (50 kHz)
+* with Current-Sense Power Control
+* VioAVR + VioMATRIXC Co-Simulation (ATmega328P @ 16 MHz)
+.title 50 kHz Series-Resonant Half-Bridge Induction Heater
+
+.options method=gear reltol=1e-3 vntol=1e-5 chgtol=1e-13 trtol=7
+
+* ===================================================================
+* 48V DC Bus Supply
+* ===================================================================
+V_bus vbus 0 DC 48
+
+* ===================================================================
+* Half-Bridge Gate Drive Bridges: PB1 (do9)=HS, PB2 (do10)=LS
+* ===================================================================
+A_dac_hs [do9]  [g_hs] dac_bridge_m
+A_dac_ls [do10] [g_ls] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=10n t_fall=10n)
+
+* ===================================================================
+* Half-Bridge Inverter Switches
+* ===================================================================
+.model SW_HB sw(vt=2.5 vh=0.2 ron=0.05 roff=10meg)
+S_hs vbus n_hb g_hs 0 SW_HB
+S_ls n_hb 0    g_ls 0 SW_HB
+
+* ===================================================================
+* Series-Resonant Induction Work Coil (f_r ~ 50.3 kHz)
+*   L_coil = 40 uH, C_res = 250 nF, R_work = 2.0 ohm (pan load)
+* ===================================================================
+R_work n_hb n_coil 2.0
+L_coil n_coil n_cap 40u
+C_res  n_cap 0 250n
+
+* ===================================================================
+* Current Transformer + Envelope Rectifier -> ADC0 (PC0 = ch 16)
+* ===================================================================
+B_ct ct_raw 0 V = min(4.95, abs(i(L_coil)) * 0.25)
+R_env ct_raw v_isense 1k
+C_env v_isense 0 47n
+
+A_adc_i v_isense adc_dummy adc_m0
+.model adc_m0 avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* ===================================================================
+* ATmega328P Digital Co-Simulation Model
+*   PORTB=8..15 (PB1=9, PB2=10), PORTC=16..23 (PC0=16)
+* ===================================================================
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & Coil Current / Power Measurements
+* ===================================================================
+.tran 500n 6m 0 1u
+
+.control
+run
+meas tran i_rms_start RMS i(L_coil) FROM=0.5m TO=1.5m
+meas tran i_rms_reg   RMS i(L_coil) FROM=4m   TO=6m
+let p_start = i_rms_start * i_rms_start * 2.0
+let p_reg   = i_rms_reg   * i_rms_reg   * 2.0
+print p_start p_reg
+quit 0
+.endc
+
+.end

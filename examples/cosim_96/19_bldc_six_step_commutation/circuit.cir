@@ -1,0 +1,130 @@
+* Example 19: 3-Phase BLDC Motor Six-Step Trapezoidal Commutation Drive
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+
+.title 3-Phase BLDC Motor Six-Step Trapezoidal Commutation Drive
+
+.options method=trap reltol=0.005 trtol=7 chgtol=1e-13
+
+.param TWO_PI=6.283185307
+.param KE=0.05
+.param POLES_PAIR=2
+
+* 24V DC Bus
+V_dc vdc 0 DC 24.0
+
+* DAC bridges: PB0..PB5 (do8..do13) -> 0..5V gate drive signals
+A_dac_uh [do8]  [g_uh] dac_bridge_m
+A_dac_ul [do9]  [g_ul] dac_bridge_m
+A_dac_vh [do10] [g_vh] dac_bridge_m
+A_dac_vl [do11] [g_vl] dac_bridge_m
+A_dac_wh [do12] [g_wh] dac_bridge_m
+A_dac_wl [do13] [g_wl] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=200n t_fall=200n)
+
+* 3-Phase Inverter Bridge with anti-parallel freewheeling diodes
+.model S_INV sw(vt=2.5 vh=-0.5 ron=0.05 roff=1meg)
+.model D_FW  d(is=1e-7 n=1.1 rs=0.1)
+
+* Phase U (A)
+S_uh vdc ph_u g_uh 0 S_INV
+D_uh ph_u vdc D_FW
+S_ul ph_u 0 g_ul 0 S_INV
+D_ul 0 ph_u D_FW
+
+* Phase V (B)
+S_vh vdc ph_v g_vh 0 S_INV
+D_vh ph_v vdc D_FW
+S_vl ph_v 0 g_vl 0 S_INV
+D_vl 0 ph_v D_FW
+
+* Phase W (C)
+S_wh vdc ph_w g_wh 0 S_INV
+D_wh ph_w vdc D_FW
+S_wl ph_w 0 g_wl 0 S_INV
+D_wl 0 ph_w D_FW
+
+* Phase-node bleeder resistors for DC reference when both switches are OFF
+R_pu ph_u 0 100k
+R_pv ph_v 0 100k
+R_pw ph_w 0 100k
+
+* Y-Connected 3-Phase BLDC Motor Stator (Rs=1.0 ohm, Ls=0.5 mH)
+R_sa ph_u u1 1.0
+L_sa u1 u2 0.5m
+B_ea u2 neu V = KE * V(omega) * V(fa)
+
+R_sb ph_v v1 1.0
+L_sb v1 v2 0.5m
+B_eb v2 neu V = KE * V(omega) * V(fb)
+
+R_sc ph_w w1 1.0
+L_sc w1 w2 0.5m
+B_ec w2 neu V = KE * V(omega) * V(fc)
+
+R_neu neu 0 100k
+
+* Normalized electrical angle in cycles: xa, xb, xc in [0, 1)
+B_xa xa 0 V = (V(theta)/TWO_PI) - floor(V(theta)/TWO_PI)
+B_xb xb 0 V = (V(xa) - 1.0/3.0) - floor(V(xa) - 1.0/3.0)
+B_xc xc 0 V = (V(xa) - 2.0/3.0) - floor(V(xa) - 2.0/3.0)
+
+* Trapezoidal back-EMF shape functions (120 deg flat top, 60 deg ramps)
+B_fa fa 0 V = (V(xa) < 1.0/3.0) ? 1.0 : ((V(xa) < 0.5) ? (5.0 - 12.0*V(xa)) : ((V(xa) < 5.0/6.0) ? -1.0 : (12.0*V(xa) - 11.0)))
+B_fb fb 0 V = (V(xb) < 1.0/3.0) ? 1.0 : ((V(xb) < 0.5) ? (5.0 - 12.0*V(xb)) : ((V(xb) < 5.0/6.0) ? -1.0 : (12.0*V(xb) - 11.0)))
+B_fc fc 0 V = (V(xc) < 1.0/3.0) ? 1.0 : ((V(xc) < 0.5) ? (5.0 - 12.0*V(xc)) : ((V(xc) < 5.0/6.0) ? -1.0 : (12.0*V(xc) - 11.0)))
+
+* 120-deg shifted Hall sensor signals (0..5V)
+B_ha h_a 0 V = (V(xa) < 0.5) ? 5.0 : 0.0
+B_hb h_b 0 V = (V(xb) < 0.5) ? 5.0 : 0.0
+B_hc h_c 0 V = (V(xc) < 0.5) ? 5.0 : 0.0
+
+* ADC bridges converting analog Hall signals to digital PD2/PD3/PD4 (di26/di27/di28)
+A_ha [h_a] [di26] adc_hall_m
+A_hb [h_b] [di27] adc_hall_m
+A_hc [h_c] [di28] adc_hall_m
+.model adc_hall_m adc_bridge(in_low=1.5 in_high=3.5)
+
+* Mechanical rotor dynamics: J * d(omega)/dt + B * omega = T_em
+* C_j = 20 uF -> J = 2e-5 kg*m^2; R_damp = 5k -> B = 2e-4 N*m*s/rad
+* Phase currents computed from 1.0 ohm stator resistor drops: i_a = V(ph_u) - V(u1)
+B_torque 0 omega I = KE * (V(fa)*(V(ph_u)-V(u1)) + V(fb)*(V(ph_v)-V(v1)) + V(fc)*(V(ph_w)-V(w1)))
+C_j omega 0 20u ic=0
+R_damp omega 0 5k
+
+* Electrical angle integrator: d(theta)/dt = POLES_PAIR * omega
+B_theta 0 theta I = POLES_PAIR * V(omega)
+C_th theta 0 1 ic=0.5236
+R_th theta 0 1e9
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 5u 15m 0 10u
+
+.control
+run
+meas tran omega_start FIND v(omega) AT=0.5m
+meas tran omega_final FIND v(omega) AT=14.9m
+meas tran omega_max MAX v(omega) FROM=0m TO=15m
+meas tran ia_rms RMS i(l_sa) FROM=10m TO=15m
+meas tran ib_rms RMS i(l_sb) FROM=10m TO=15m
+meas tran ic_rms RMS i(l_sc) FROM=10m TO=15m
+let rpm_final = omega_final * 60 / (2 * 3.14159265)
+echo "SUMMARY: omega_final=$&omega_final rad/s ($&rpm_final RPM), omega_max=$&omega_max rad/s, ia_rms=$&ia_rms A, ib_rms=$&ib_rms A, ic_rms=$&ic_rms A"
+quit 0
+.endc
+
+.end

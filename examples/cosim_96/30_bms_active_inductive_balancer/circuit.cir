@@ -1,0 +1,87 @@
+* 2-Cell Active Inductive Charge-Shuttle Battery Balancer
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* Cells:    C_top = 1 mF (IC = 4.15 V), C_bot = 1 mF (IC = 3.65 V) -> 500 mV delta
+* Shuttle:  L_bal = 100 uH between sw and vmid, SW_MOS + Schottky diodes
+* Drive:    PB1 (do9) = top switch (30 kHz), PB2 (do10) = bottom switch
+* Sense:    ADC0 (ch 16) = V_bot, ADC1 (ch 17) = V_top (differential B-source)
+
+.title 2-Cell Active Inductive Charge-Shuttle Battery Balancer
+
+* -----------------------------------------------------------------------------
+* 2-Cell Scaled Li-Ion Stack (500 mV initial imbalance)
+* -----------------------------------------------------------------------------
+C_top  vpack vmid 1m IC=4.15
+C_bot  vmid  0    1m IC=3.65
+R_lkt  vpack vmid 100k
+R_lkb  vmid  0    100k
+
+* -----------------------------------------------------------------------------
+* Buck-Boost Inductive Charge Shuttle (L = 100 uH)
+* -----------------------------------------------------------------------------
+.model SW_MOS     SW(Ron=0.05 Roff=1e6 Vt=2.5 Vh=0.2)
+.model D_SCHOTTKY D(Is=1e-7 N=1.05 Rs=0.02 Cjo=100p)
+
+S_top vpack sw   gate_top 0 SW_MOS
+D_top sw    vpack D_SCHOTTKY
+
+S_bot sw    0    gate_bot 0 SW_MOS
+D_bot 0     sw   D_SCHOTTKY
+
+L_bal sw    vmid 100u IC=0
+R_l   sw    sw_i 1e-3
+
+* -----------------------------------------------------------------------------
+* Differential Top-Cell Voltage Sense (for ADC1)
+* -----------------------------------------------------------------------------
+B_vtop vtop_s 0 V = max(0, min(5.0, V(vpack, vmid)))
+R_vt   vtop_s 0 100k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 vmid   adc0_d adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_d 0 1k
+
+A_adc1 vtop_s adc1_d adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1 adc1_d 0 1k
+
+A_dac_top [do9]  [gate_top] dac_m
+A_dac_bot [do10] [gate_bot] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=25e-9 t_fall=25e-9)
+
+R_gt gate_top 0 100k
+R_gb gate_bot 0 100k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & Measurements (UIC preserves cell initial voltages)
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 2u 10m 0 4u uic
+
+.control
+run
+let vtop_vec = v(vpack) - v(vmid)
+let dv_vec   = vtop_vec - v(vmid)
+meas tran vtop_init find vtop_vec at=10u
+meas tran vbot_init find v(vmid)  at=10u
+meas tran dv_init   find dv_vec   at=10u
+meas tran vtop_fin  avg  vtop_vec from=9m to=10m
+meas tran vbot_fin  avg  v(vmid)  from=9m to=10m
+meas tran dv_fin    avg  dv_vec   from=9m to=10m
+echo "SUMMARY: vtop_init=" $&vtop_init " vbot_init=" $&vbot_init " dv_init=" $&dv_init " | vtop_fin=" $&vtop_fin " vbot_fin=" $&vbot_fin " dv_fin=" $&dv_fin
+quit 0
+.endc
+.end

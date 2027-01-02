@@ -1,0 +1,87 @@
+* 12V -> 3.3V Two-Phase 180-degree Interleaved Buck Converter
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* Phase A: PB1 (OC1A, do9)  non-inverting, centered at BOTTOM (0 deg)
+* Phase B: PB2 (OC1B, do10) inverting,     centered at TOP    (180 deg)
+* Shared output filter: 100 uF + 3.3 ohm load (1.0 A @ 3.3 V)
+* Feedback: Vout sampled directly on ADC0 (PC0, channel 16, chip 0)
+
+.title 12V to 3.3V Two-Phase 180-degree Interleaved Buck Converter
+
+* Input supply
+V_in vin 0 DC 12.0
+
+* Power device models
+.model SW_MOS   SW(Ron=0.08 Roff=1e6 Vt=2.5 Vh=0.2)
+.model D_SCHOTTKY D(Is=1e-7 N=1.05 Rs=0.02 Cjo=100p)
+
+* -----------------------------------------------------------------------------
+* Phase A (driven by PB1 / OC1A = do9)
+* -----------------------------------------------------------------------------
+A_dac_a [do9] [gate_a] dac_m
+R_ga    gate_a 0 100k
+
+S_a   vin   sw_a  gate_a 0 SW_MOS
+D_a   0     sw_a  D_SCHOTTKY
+L_a   sw_a  lf_a  68u
+R_la  lf_a  vout  0.05
+
+* -----------------------------------------------------------------------------
+* Phase B (driven by PB2 / OC1B = do10, 180 deg out of phase)
+* -----------------------------------------------------------------------------
+A_dac_b [do10] [gate_b] dac_m
+R_gb    gate_b 0 100k
+
+S_b   vin   sw_b  gate_b 0 SW_MOS
+D_b   0     sw_b  D_SCHOTTKY
+L_b   sw_b  lf_b  68u
+R_lb  lf_b  vout  0.05
+
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=25e-9 t_fall=25e-9)
+
+* -----------------------------------------------------------------------------
+* Shared Output Capacitor & Load (3.3 ohm -> 1.0 A @ 3.3 V)
+* -----------------------------------------------------------------------------
+C_out  vout   c_esr 100u
+R_esr  c_esr  0     0.03
+R_load vout   0     3.3
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 vout   adc0_d adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_d 0 1k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 1u 6m 0 2u
+
+.control
+run
+meas tran vout_avg avg v(vout) from=4.5m to=6m
+meas tran vout_min min v(vout) from=4.5m to=6m
+meas tran vout_max max v(vout) from=4.5m to=6m
+let vout_rip = vout_max - vout_min
+meas tran ila_avg  avg i(L_a) from=4.5m to=6m
+meas tran ilb_avg  avg i(L_b) from=4.5m to=6m
+meas tran ila_min  min i(L_a) from=4.5m to=6m
+meas tran ila_max  max i(L_a) from=4.5m to=6m
+meas tran ilb_min  min i(L_b) from=4.5m to=6m
+meas tran ilb_max  max i(L_b) from=4.5m to=6m
+echo "SUMMARY: vout_avg=" $&vout_avg " vout_rip=" $&vout_rip " ila_avg=" $&ila_avg " ilb_avg=" $&ilb_avg
+quit 0
+.endc
+.end

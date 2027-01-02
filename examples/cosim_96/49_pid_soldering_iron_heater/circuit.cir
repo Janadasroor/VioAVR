@@ -1,0 +1,62 @@
+* Closed-Loop PID Soldering Iron Heater with K-Type Thermocouple Thermal Plant
+* VioAVR + VioMATRIXC Co-Simulation Example 49 (ATmega328P @ 16 MHz)
+
+* 24V Heater Supply & 8 ohm Heater Element (72 W peak)
+V_in  bus 0 24
+R_htr bus htr_lo 8
+
+* Digital-to-Analog Bridges (PB1=do9 heater PWM, PB3=do11 heartbeat)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_pwm [do9]  [gate_hs] dac_m
+A_dac_hb  [do11] [hb_v]    dac_m
+
+R_g1 gate_hs 0 100k
+R_hb hb_v    0 100k
+
+* Low-Side Heater Switch
+.model SW_MOS SW(Ron=0.05 Roff=1e6 Vt=2.5 Vh=0.2)
+S_htr htr_lo 0 gate_hs 0 SW_MOS
+
+* Analog RC Thermal Plant (1 V = 100 degC, T_amb = 0.25 V = 25 degC)
+* R_th = 10 ohm, C_th = 200 uF (tau = 2.0 ms)
+V_amb amb 0 0.25
+R_th  tip amb 10
+C_th  tip 0   200u IC=0.25
+
+* Instantaneous Heater Power -> Thermal Current (0.01 A/W -> 0.72 A @ 72 W)
+B_pwr 0 tip I = 0.01 * ((V(bus) - V(htr_lo)) * (V(bus) - V(htr_lo)) / 8.0)
+
+* Cold Solder-Joint Thermal Load Disturbance at t = 10 ms (25 W for 1.2 ms)
+I_joint tip 0 PWL(0 0 9.99m 0 10.0m 0.25 11.2m 0.25 11.21m 0 16m 0)
+
+* K-Type Thermocouple Amplifier (10 mV/degC = 1.0 V / 100 degC -> 3.50 V @ 350 degC)
+B_tc tc_v 0 V = min(4.95, max(0, V(tip)))
+R_tc tc_v 0 10k
+
+* ADC0 (PC0, channel 16) Feedback Bridge
+A_adc_tc tc_v dummy_tc adc_tc_m
+.model adc_tc_m avr_adc_bridge(channel=16 chip=0)
+R_dtc dummy_tc 0 1k
+
+* ATmega328P Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 16m 0 10u uic
+
+.control
+run
+meas tran tip_ss_avg  AVG v(tip) FROM=7m TO=9.5m
+meas tran tip_dip_min MIN v(tip) FROM=10m TO=12m
+meas tran tip_rec_avg AVG v(tip) FROM=14m TO=16m
+print tip_ss_avg tip_dip_min tip_rec_avg
+quit 0
+.endc
+.end

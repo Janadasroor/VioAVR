@@ -1,0 +1,72 @@
+* 12V Smart eFuse / Hot-Swap Controller with Inrush Slew & Overcurrent Trip
+* VioAVR + VioMATRIXC Co-Simulation Example 33 (ATmega328P @ 16 MHz)
+
+* 12V Backplane Bus
+V_in bus 0 12
+
+* Digital-to-Analog Bridges (PB1=do9 gate PWM, PB0=do8 FAULT latch)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_gate  [do9] [gate_dig] dac_m
+A_dac_fault [do8] [fault_v]  dac_m
+
+R_gd gate_dig 0 100k
+R_fv fault_v  0 100k
+
+* RC Slew Gate Driver (tau = 22 us: averages 40 kHz PWM, discharges fast on OCP trip)
+R_gate gate_dig gate_rc 220
+C_gate gate_rc  0 100n
+
+* Floating High-Side Charge-Pump Gate Drive (V_gs = 0..6 V)
+B_pump gate_drv pass_out V = 1.2 * V(gate_rc)
+
+* Series Pass Power MOSFET
+M_pass bus gate_drv pass_out pass_out M_EFUSE
+.model M_EFUSE VDMOS(Vto=1.8 Kp=8 Rd=0.05 Rs=0.02 Rds=1e6)
+
+* 0.1 ohm Current-Sense Shunt
+R_shunt pass_out vload 0.1
+
+* Output Bulk Capacitor & Nominal 12 ohm Load (1.0 A @ 12 V)
+C_bulk vload c_esr 100u
+R_esr  c_esr 0     0.05
+R_load vload 0     12
+
+* Short-Circuit Fault at t = 6.0 ms (1.5 ohm across load -> >6 A spike)
+V_fault_ctrl fault_ctrl 0 PWL(0 0 5.99m 0 6.00m 5 10m 5)
+S_fault vload fault_n fault_ctrl 0 SW_FAULT
+R_fault fault_n 0 1.5
+.model SW_FAULT SW(Ron=0.02 Roff=1e6 Vt=2.5 Vh=0.2)
+
+* 10x Current-Sense Amplifier across 0.1 ohm shunt (1.0 V/A, clamped 0..4.95 V)
+B_isense i_sense 0 V = min(4.95, max(0, 10.0 * (V(pass_out) - V(vload))))
+R_isense i_sense 0 100k
+
+* ADC0 (PC0, channel 16) Feedback Bridge
+A_adc_i i_sense dummy_i adc_i_m
+.model adc_i_m avr_adc_bridge(channel=16 chip=0)
+R_di dummy_i 0 1k
+
+* ATmega328P Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 2u 10m 0 5u
+
+.control
+run
+let i_shunt = (v(pass_out) - v(vload)) / 0.1
+meas tran vload_norm_avg AVG v(vload)  FROM=3m TO=5.5m
+meas tran ifault_peak    MAX i_shunt   FROM=5.9m TO=7.0m
+meas tran vload_post_avg AVG v(vload)  FROM=8m TO=10m
+meas tran fault_flag_avg AVG v(fault_v) FROM=8m TO=10m
+print vload_norm_avg ifault_peak vload_post_avg fault_flag_avg
+quit 0
+.endc
+.end

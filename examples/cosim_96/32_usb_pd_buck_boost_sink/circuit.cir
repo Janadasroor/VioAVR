@@ -1,0 +1,89 @@
+* Programmable 5V / 9V / 12V USB-PD Variable Output Buck Power Stage
+* Co-simulation: VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC (ngspice)
+
+.title Programmable 5V/9V/12V USB-PD Buck Stage (VioAVR + VioMATRIXC)
+
+.options method=gear reltol=1e-4 vntol=1e-5 chgtol=1e-13
+
+* ===================================================================
+* 20V USB-PD Input Bus
+* ===================================================================
+V_in vin 0 20
+
+* ===================================================================
+* 50 kHz Synchronous Buck Power Stage
+*   HS switch: PB1 (OC1A / do9), LS switch: PB2 (OC1B / do10)
+* ===================================================================
+A_hs [do9]  [gate_hs 0] drv_dac
+A_ls [do10] [gate_ls 0] drv_dac
+.model drv_dac dac_bridge(out_low=0 out_high=5 input_load=1e12 t_rise=20n t_fall=20n)
+
+SW_HS vin sw gate_hs 0 BUCK_SW
+SW_LS sw  0  gate_ls 0 BUCK_SW
+.model BUCK_SW SW(Ron=0.05 Roff=1e6 Vt=2.5 Vh=0.5)
+
+* Catch Schottky diode for dead-time commutation
+D_catch 0 sw SCHOTTKY
+.model SCHOTTKY D(Is=1e-6 N=1.05 Rs=0.02 Cjo=150p)
+
+* Output LC Filter & 24 Ohm Load (with realistic DCR/ESR damping)
+L_out sw sw_l 100uH
+R_dcr sw_l vout 0.1
+C_out vout c_esr 100uF
+R_esr c_esr 0 0.1
+R_load vout 0 24
+
+* ===================================================================
+* Feedback Divider (30k / 10k -> Vout/4) -> ADC0 (channel=16)
+* ===================================================================
+R_fb_top vout vfb 30k
+R_fb_bot vfb  0   10k
+
+A_adc0 vfb adc0_dummy adc0_br
+.model adc0_br avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+* ===================================================================
+* PDO Profile Select (PWL: 1.0V -> 2.5V @ 4ms -> 4.0V @ 8ms) -> ADC1 (channel=17)
+* ===================================================================
+V_pdo pdo_sel 0 PWL(0 1.0 3.95m 1.0 4.0m 2.5 7.95m 2.5 8.0m 4.0 12m 4.0)
+R_pdo_load pdo_sel 0 100k
+
+A_adc1 pdo_sel adc1_dummy adc1_br
+.model adc1_br avr_adc_bridge(channel=17 chip=0)
+R_adc1_dummy adc1_dummy 0 1k
+
+* ===================================================================
+* VioAVR Co-Simulation Device (ATmega328P @ 16 MHz)
+* ===================================================================
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & PDO Window Measurements
+* ===================================================================
+.tran 2u 12m 0 4u
+
+.control
+run
+meas tran vout_5v  AVG v(vout) from=2.5m  to=3.8m
+meas tran vout_9v  AVG v(vout) from=6.5m  to=7.8m
+meas tran vout_12v AVG v(vout) from=10.5m to=11.8m
+print vout_5v vout_9v vout_12v
+quit 0
+.endc
+
+.end

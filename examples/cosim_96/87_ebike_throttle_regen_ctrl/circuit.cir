@@ -1,0 +1,102 @@
+* E-Bike 36V Traction Controller with Hall Throttle & Regenerative Braking
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 87
+*
+* 36V battery (R_bat=0.2 ohm, C_bus=220uF) -> bidirectional half-bridge
+* (SW_HS PB1/do9, SW_LS PB2/do10) -> hub motor (Ra=1.0, La=1.5mH, Ke=Kt=0.15, J=4e-5).
+* Hall throttle on ADC0 (ch16): 3.8V (0..6ms) -> 0.8V idle (6..12ms).
+* Brake lever on PD2 (di26): LOW (0..6ms) -> HIGH (6..12ms, regen braking).
+
+.title E-Bike 36V Traction Controller w/ Hall Throttle & Regen Braking
+
+* ===================================================================
+* 36V Battery Pack & DC Bus Capacitor
+* ===================================================================
+V_bat bat_oc 0 DC 36.0
+R_bat bat_oc vbus 0.2
+C_bus vbus 0 220u IC=36.0
+
+* ===================================================================
+* Bidirectional Half-Bridge Power Stage (PB1=HS, PB2=LS)
+* ===================================================================
+.model SW_MOS SW(Vt=2.5 Vh=0.3 Ron=0.04 Roff=1e6)
+.model D_BODY D(IS=1e-8 N=1.05 RS=0.05 CJO=150p)
+
+S_hs vbus sw gate_hs 0 SW_MOS
+D_hs sw vbus D_BODY
+
+S_ls sw 0 gate_ls 0 SW_MOS
+D_ls 0 sw D_BODY
+
+C_sw sw 0 220p
+
+* ===================================================================
+* E-Bike Hub Motor Electromechanical Model (Ra=1.0, La=1.5mH, Ke=Kt=0.15, J=4e-5)
+* ===================================================================
+L_a sw m_l 1.5m IC=0
+R_a m_l m_n 1.0
+B_emf m_n 0 V = 0.15 * v(omega)
+
+* Mechanical node: v(omega) = angular velocity [rad/s]
+C_j omega 0 4e-5 IC=0
+R_fric omega 0 10000
+B_torque 0 omega I = 0.15 * i(L_a)
+
+* ===================================================================
+* Rider Inputs: Hall Throttle (ADC0) & Brake Lever (PD2)
+* ===================================================================
+V_thr thr_in 0 PWL(0 3.8 5.99m 3.8 6.01m 0.8 12m 0.8)
+V_brk brk_in 0 PWL(0 0.0 5.99m 0.0 6.01m 5.0 12m 5.0)
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac_hs [do9]  [gate_hs] dac_m
+A_dac_ls [do10] [gate_ls] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_adc_brk [brk_in] [di26] adc_d_m
+.model adc_d_m adc_bridge(in_low=1.5 in_high=3.5)
+
+A_adc0 thr_in adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB1=do9, PB2=do10), PORTC=16..23 (PC0=16), PORTD=24..31 (PD2=di26)
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 5u 12m 0 10u uic
+
+.control
+run
+* Battery discharge current is positive when supplying power: -i(V_bat)
+let i_bat_disch = -i(V_bat)
+meas tran omega_peak FIND v(omega) AT=5.5m
+meas tran omega_end  FIND v(omega) AT=11.5m
+meas tran ibat_motor AVG i_bat_disch from=2m to=5.5m
+meas tran ibat_regen AVG i_bat_disch from=6.5m to=10m
+meas tran vbus_motor AVG v(vbus) from=2m to=5.5m
+meas tran vbus_regen AVG v(vbus) from=6.5m to=10m
+meas tran vbus_regen_max MAX v(vbus) from=6m to=10m
+print omega_peak omega_end ibat_motor ibat_regen vbus_motor vbus_regen vbus_regen_max
+quit 0
+.endc
+
+.end

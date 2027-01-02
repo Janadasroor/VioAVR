@@ -1,0 +1,85 @@
+* Dual-Rail 12V Active Ideal-Diode OR-ing Redundant Power Switch (ATmega328P @ 16 MHz)
+.title Dual-Rail 12V Ideal-Diode OR-ing Co-Simulation
+
+* Redundant 12V Input Rails
+* Rail A: 12.2V healthy, drops to 0V fault at t=5ms
+V_a va_raw 0 PWL(0 12.2 4.99m 12.2 5.01m 0 10m 0)
+R_src_a va_raw va_s 0.05
+
+* Rail B: 12.0V constant backup rail
+V_b vb_raw 0 DC 12.0
+R_src_b vb_raw vb_s 0.05
+
+* Ideal-Diode MOSFET Switches + Body Diodes
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.02 roff=1meg)
+.model D_BODY d(is=1e-6 n=1.05 rs=0.05)
+
+S_a va_s vbus gate_a 0 SW_MOS
+D_body_a va_s vbus D_BODY
+
+S_b vb_s vbus gate_b 0 SW_MOS
+D_body_b vb_s vbus D_BODY
+
+* Shared 12V Load Bus
+C_bus vbus 0 220u IC=12.0
+R_load vbus 0 10
+
+* Feedback Dividers (30k / 10k -> V / 4)
+R_a_top va_s va_fb 30k
+R_a_bot va_fb 0 10k
+
+R_b_top vb_s vb_fb 30k
+R_b_bot vb_fb 0 10k
+
+R_bus_top vbus vbus_fb 30k
+R_bus_bot vbus_fb 0 10k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+A_adc0 va_fb adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+A_adc1 vb_fb adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+A_adc2 vbus_fb adc2_dum adc2_m
+.model adc2_m avr_adc_bridge(channel=18 chip=0)
+R_adc2_dum adc2_dum 0 1k
+
+A_dac_a [do9]  [gate_a] dac_m
+A_dac_b [do10] [gate_b] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.ic v(vbus)=12.0
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 2u 10m 0 5u
+
+.control
+run
+meas tran vbus_pre_avg AVG v(vbus) from=2m to=4.8m
+meas tran vbus_droop_min MIN v(vbus) from=4.95m to=6.0m
+meas tran vbus_post_avg AVG v(vbus) from=7m to=10m
+meas tran gate_a_post FIND v(gate_a) AT=9.9m
+meas tran gate_b_post FIND v(gate_b) AT=9.9m
+print vbus_pre_avg vbus_droop_min vbus_post_avg gate_a_post gate_b_post
+quit 0
+.endc
+.end

@@ -1,0 +1,72 @@
+* Industrial 4-20 mA Current-Loop Receiver with NAMUR NE43 Faults (ATmega328P @ 16 MHz)
+.title 4-20mA Current-Loop Receiver (NAMUR NE43) Co-Simulation
+
+* 4-20mA transmitter current source:
+*   0..3ms:  2.0 mA (wire-break fault, < 3.6 mA) -> 0.4 V
+*   3..6ms: 12.0 mA (healthy 50%)                -> 2.4 V
+*   6..9ms: 18.0 mA (healthy 87.5%)              -> 3.6 V
+*   9..12ms: 22.5 mA (overrange fault, > 21 mA)  -> 4.5 V
+I_loop 0 loop_n PWL(0 2m 2.99m 2m 3.01m 12m 5.99m 12m 6.01m 18m 8.99m 18m 9.01m 22.5m 12m 22.5m)
+
+* Precision 200 ohm burden resistor + RC anti-alias filter (tau = 0.1 ms)
+R_burden loop_n 0 200
+R_filt loop_n adc0_in 1k
+C_filt adc0_in 0 100n
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+A_adc0 adc0_in adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+* Status outputs: PB0 (do8) = LOOP_OK, PB1 (do9) = WIRE_BREAK, PB2 (do10) = OVERRANGE
+A_dac_ok  [do8]  [st_ok]    dac_m
+A_dac_brk [do9]  [st_break] dac_m
+A_dac_ovr [do10] [st_over]  dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 12m 0 10u
+
+.control
+run
+* Window 1 (1m..2.5m): 2.0 mA wire-break
+meas tran w1_ok    AVG v(st_ok)    from=1m to=2.5m
+meas tran w1_break AVG v(st_break) from=1m to=2.5m
+meas tran w1_over  AVG v(st_over)  from=1m to=2.5m
+
+* Window 2 (4m..5.5m): 12.0 mA healthy 50%
+meas tran w2_ok    AVG v(st_ok)    from=4m to=5.5m
+meas tran w2_break AVG v(st_break) from=4m to=5.5m
+meas tran w2_over  AVG v(st_over)  from=4m to=5.5m
+
+* Window 3 (7m..8.5m): 18.0 mA healthy 87.5%
+meas tran w3_ok    AVG v(st_ok)    from=7m to=8.5m
+meas tran w3_break AVG v(st_break) from=7m to=8.5m
+meas tran w3_over  AVG v(st_over)  from=7m to=8.5m
+
+* Window 4 (10m..11.5m): 22.5 mA overrange
+meas tran w4_ok    AVG v(st_ok)    from=10m to=11.5m
+meas tran w4_break AVG v(st_break) from=10m to=11.5m
+meas tran w4_over  AVG v(st_over)  from=10m to=11.5m
+
+print w1_ok w1_break w1_over w2_ok w2_break w2_over w3_ok w3_break w3_over w4_ok w4_break w4_over
+quit 0
+.endc
+.end

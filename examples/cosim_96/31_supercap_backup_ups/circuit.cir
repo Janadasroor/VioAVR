@@ -1,0 +1,105 @@
+* 5V Supercapacitor Backup UPS with Automatic Switchover & Boost
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation example 31
+*
+* Main 5V rail drops out to 0V at t=3ms (PWL).
+* Pre-charged supercap (20mF, IC=2.7V) feeds 40 kHz boost stage (PB1 / do9, 47uH, Schottky)
+* into 5V protected load rail (C_out=100uF, R_load=25 ohm).
+* ADC0 (ch16) = V_main/2, ADC1 (ch17) = V_load/2, PB0 (do8) = main isolation switch.
+
+.title 5V Supercapacitor Backup UPS (ATmega328P Co-Sim)
+
+* ===================================================================
+* Main 5V Input Rail (drops out at t=3ms) & Isolation Switch (PB0)
+* ===================================================================
+V_main vmain 0 PWL(0 5.0 2.99m 5.0 3.01m 0.0 10m 0.0)
+
+* Reverse-blocking ideal-diode controller prevents C_out back-feed during switchover latency
+S_or vmain vmain_sw vmain vload SW_OR
+.model SW_OR SW(Vt=0.0 Vh=0.01 Ron=0.02 Roff=1e6)
+
+S_main vmain_sw vload sw_main_g 0 SW_MAIN
+.model SW_MAIN SW(Vt=2.5 Vh=0.3 Ron=0.05 Roff=1e6)
+
+* ===================================================================
+* Supercapacitor (20mF, IC=2.7V) & 40 kHz Boost Converter (PB1)
+* ===================================================================
+C_sc sc_int 0 20m IC=2.7
+R_sc_esr sc_int vsc 0.05
+
+L_boost vsc l_mid 47u IC=0
+R_l_esr l_mid sw_node 0.05
+
+S_boost sw_node 0 gate_boost 0 SW_BOOST
+.model SW_BOOST SW(Vt=2.5 Vh=0.3 Ron=0.05 Roff=1e6)
+C_ds sw_node 0 220p
+
+D_boost sw_node vload D_SCHOTTKY
+.model D_SCHOTTKY D(IS=1e-6 N=1.05 RS=0.04 CJO=150p VJ=0.45 M=0.5)
+
+* ===================================================================
+* Protected 5V Load Rail (C_out=100uF, R_load=25 ohm -> 0.2A @ 5V)
+* ===================================================================
+R_out_esr vload vout_c 0.05
+C_out vout_c 0 100u IC=5.0
+R_load vload 0 25
+
+* ===================================================================
+* Feedback Dividers (V_main/2 -> ADC0 ch16, V_load/2 -> ADC1 ch17)
+* ===================================================================
+R_m1 vmain vmain_fb 10k
+R_m2 vmain_fb 0 10k
+
+R_l1 vload vload_fb 10k
+R_l2 vload_fb 0 10k
+
+* ===================================================================
+* VioAVR ATmega328P Co-Simulation & Bridges
+* ===================================================================
+A_dac_main [do8] [sw_main_g] dac_m
+A_dac_boost [do9] [gate_boost] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+A_adc0 vmain_fb adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+A_adc1 vload_fb adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+* 32-pin vectors: PORTA=0..7, PORTB=8..15 (PB0=do8, PB1=do9), PORTC=16..23 (PC0=16, PC1=17)
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Simulation Control & Measurements
+* ===================================================================
+.options method=gear reltol=0.005 trtol=7 chgtol=1e-13
+.tran 2u 10m 0 4u uic
+
+.control
+run
+meas tran vload_pre AVG v(vload) from=1m to=2.8m
+meas tran vload_min MIN v(vload) from=2.8m to=6m
+meas tran vload_bak AVG v(vload) from=6m to=9.5m
+meas tran vload_bak_max MAX v(vload) from=6m to=9.5m
+meas tran vload_bak_min MIN v(vload) from=6m to=9.5m
+meas tran vsc_end FIND v(vsc) AT=9.5m
+print vload_pre vload_min vload_bak vload_bak_max vload_bak_min vsc_end
+quit 0
+.endc
+
+.end

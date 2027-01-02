@@ -1,0 +1,84 @@
+* Brushed DC Motor H-Bridge Speed Controller with Tachometer PI
+* VioAVR + VioMATRIXC Co-Simulation Example 17 (ATmega328P @ 16 MHz)
+
+* 24V DC Bus
+V_in bus 0 24
+
+* Digital-to-Analog Gate Bridges (PB1=do9 forward, PB2=do10 reverse/brake, PB3=do11 heartbeat)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_fwd [do9]  [gate_fwd] dac_m
+A_dac_rev [do10] [gate_rev] dac_m
+A_dac_hb  [do11] [hb_v]     dac_m
+
+R_gf gate_fwd 0 100k
+R_gr gate_rev 0 100k
+R_hb hb_v     0 100k
+
+* Inverted Low-Side Gate Drives for H-Bridge
+B_f_ls gate_f_ls 0 V = 5.0 - V(gate_fwd)
+B_r_ls gate_r_ls 0 V = 5.0 - V(gate_rev)
+
+* Complementary H-Bridge Switches + Body Diodes
+.model SW_MOS SW(Ron=0.08 Roff=1e6 Vt=2.5 Vh=0.2)
+.model D_BODY D(Is=1e-12 Rs=0.05 N=1.2)
+
+* Left Leg (Forward)
+S_fh bus   mot_p gate_fwd  0 SW_MOS
+D_fh mot_p bus   D_BODY
+S_fl mot_p 0     gate_f_ls 0 SW_MOS
+D_fl 0     mot_p D_BODY
+
+* Right Leg (Reverse / Brake)
+S_rh bus   mot_n gate_rev  0 SW_MOS
+D_rh mot_n bus   D_BODY
+S_rl mot_n 0     gate_r_ls 0 SW_MOS
+D_rl 0     mot_n D_BODY
+
+* Electromechanical Brushed DC Motor Model
+* Ra = 1.2 ohm, La = 1.5 mH, Ke = 0.05 V/(rad/s), Kt = 0.05 N*m/A
+* J = 1e-5 kg*m^2, B = 2e-4 N*m*s/rad
+R_a     mot_p m1    1.2
+L_a     m1    m2    1.5m
+V_is    m2    m3    0
+B_bemf  m3    mot_n V = 0.05 * V(omega)
+
+* Mechanical Analogy (node omega voltage = angular velocity in rad/s)
+B_torque 0     omega I = 0.05 * I(V_is)
+C_j      omega 0     1e-5
+R_b      omega 0     5k
+
+* Load Torque Step at t = 10 ms (0 -> 0.15 N*m)
+I_load omega 0 PWL(0 0 9.99m 0 10.0m 0.15 20m 0.15)
+
+* Tachometer Feedback (V_tach = omega / 100, clamped 0..4.95 V) -> ADC0 (PC0)
+B_tach tach 0 V = min(4.95, max(0, V(omega) / 100.0))
+R_tach tach 0 10k
+
+A_adc_fb tach dummy_fb adc_fb_m
+.model adc_fb_m avr_adc_bridge(channel=16 chip=0)
+R_dummy_fb dummy_fb 0 1k
+
+* ATmega328P Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 20m 0 10u
+
+.control
+run
+meas tran omega_pre_avg  AVG v(omega) FROM=8m TO=9.9m
+meas tran omega_dip_min  MIN v(omega) FROM=10m TO=15m
+meas tran omega_post_avg AVG v(omega) FROM=17m TO=19.9m
+meas tran ia_pre_avg     AVG i(v_is)  FROM=8m TO=9.9m
+meas tran ia_post_avg    AVG i(v_is)  FROM=17m TO=19.9m
+print omega_pre_avg omega_dip_min omega_post_avg ia_pre_avg ia_post_avg
+quit 0
+.endc
+.end

@@ -1,0 +1,78 @@
+* 24V -> 5.0V Synchronous Buck Converter with Digital PI Voltage-Mode Control & Soft-Start
+* VioAVR + VioMATRIXC Co-Simulation Example 01 (ATmega328P @ 16 MHz)
+
+* Input Bus: 24 V DC
+V_in bus 0 24
+
+* Complementary Synchronous Buck Power Stage (40 kHz)
+.model SW_MOS SW(Ron=0.08 Roff=1e6 Vt=2.5 Vh=0.2)
+.model D_BODY D(Is=1e-12 Rs=0.05 N=1.2)
+
+S_hs bus sw gate_hs 0 SW_MOS
+D_hs sw  bus D_BODY
+
+S_ls sw  0  gate_ls 0 SW_MOS
+D_ls 0   sw D_BODY
+
+* Output LC Filter (100 uH + 100 uF with ESR)
+L1    sw    lf_a  100u
+R_l1  lf_a  vout  0.08
+C1    vout  c_esr 100u
+R_esr c_esr 0     0.05
+
+* Base Load: 10 ohm (0.5 A @ 5.0 V)
+R_load vout 0 10
+
+* Dynamic Load Step at t=3.5 ms (10 ohm || 10 ohm = 5 ohm, 1.0 A @ 5.0 V)
+V_step_ctrl step_ctrl 0 PWL(0 0 3.49m 0 3.50m 5 6.0m 5)
+S_step vout step_n step_ctrl 0 SW_LOAD
+R_step step_n 0 10
+.model SW_LOAD SW(Ron=0.02 Roff=1e6 Vt=2.5 Vh=0.2)
+
+* 10k / 10k Feedback Divider: vfb = vout / 2 (5.0 V -> 2.50 V = 512 ADC counts)
+R_fb1 vout vfb 10k
+R_fb2 vfb  0   10k
+
+* Analog-to-AVR ADC0 (PC0) Bridge
+A_adc_fb vfb dummy_fb adc_fb_m
+.model adc_fb_m avr_adc_bridge(channel=16 chip=0)
+R_dummy_fb dummy_fb 0 1k
+
+* Digital-to-Analog Gate & Heartbeat Bridges (PB1=do9, PB2=do10, PB3=do11)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_hs [do9]  [gate_hs] dac_m
+A_dac_ls [do10] [gate_ls] dac_m
+A_dac_hb [do11] [hb_v]    dac_m
+
+R_g1 gate_hs 0 100k
+R_g2 gate_ls 0 100k
+R_hb hb_v    0 100k
+
+* ATmega328P MCU Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 1u 6m 0 2u
+
+.control
+run
+meas tran vout_ss_avg  AVG v(vout) FROM=2.8m TO=3.45m
+meas tran vout_ss_max  MAX v(vout) FROM=2.8m TO=3.45m
+meas tran vout_ss_min  MIN v(vout) FROM=2.8m TO=3.45m
+let vout_ss_ripple = vout_ss_max - vout_ss_min
+meas tran vout_step_min MIN v(vout) FROM=3.5m TO=4.5m
+meas tran vout_rec_avg  AVG v(vout) FROM=5.2m TO=5.95m
+meas tran vout_rec_max  MAX v(vout) FROM=5.2m TO=5.95m
+meas tran vout_rec_min  MIN v(vout) FROM=5.2m TO=5.95m
+let vout_rec_ripple = vout_rec_max - vout_rec_min
+print vout_ss_avg vout_ss_ripple vout_step_min vout_rec_avg vout_rec_ripple
+quit 0
+.endc
+.end

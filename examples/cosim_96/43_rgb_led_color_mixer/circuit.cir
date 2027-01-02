@@ -1,0 +1,89 @@
+* Example 43: 3-Channel Gamma-Corrected RGB LED Color Mixer with Independent Current Stages
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+
+.title 3-Channel Gamma-Corrected RGB LED Color Mixer
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* 5V LED Supply
+V_led vcc 0 DC 5.0
+
+* Hue Control Input: 0..5V linear PWL ramp over 10 ms -> ADC0 (ch16)
+V_hue hue_v 0 PWL(0 0.0 10m 5.0)
+
+A_adc_hue hue_v dummy_hue adc_hue_m
+.model adc_hue_m avr_adc_bridge(channel=16 chip=0)
+R_dh dummy_hue 0 1k
+
+* DAC bridges: Red=PD6 (do30), Green=PD5 (do29), Blue=PB1 (do9)
+A_dac_r [do30] [g_red] dac_bridge_m
+A_dac_g [do29] [g_grn] dac_bridge_m
+A_dac_b [do9]  [g_blu] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+* Low-side switches and independent current-limited LED channels (~20 mA peak each)
+.model S_LED sw(vt=2.5 vh=0.5 ron=0.5 roff=1meg)
+.model D_RED d(is=1e-18 n=1.9 rs=1.0)
+.model D_GRN d(is=1e-18 n=2.9 rs=1.0)
+.model D_BLU d(is=1e-18 n=3.0 rs=1.0)
+
+* Red Channel (Vf ~= 2.0V, R = 150 ohm -> 20 mA peak)
+R_r vcc r_a 150
+D_r r_a r_k D_RED
+S_r r_k 0 g_red 0 S_LED
+
+* Green Channel (Vf ~= 3.1V, R = 95 ohm -> 20 mA peak)
+R_g vcc g_a 95
+D_g g_a g_k D_GRN
+S_g g_k 0 g_grn 0 S_LED
+
+* Blue Channel (Vf ~= 3.2V, R = 90 ohm -> 20 mA peak)
+R_b vcc b_a 90
+D_b b_a b_k D_BLU
+S_b b_k 0 g_blu 0 S_LED
+
+* Sense node voltages representing channel currents (A)
+B_ir i_red 0 V = (V(vcc) - V(r_a)) / 150.0
+B_ig i_grn 0 V = (V(vcc) - V(g_a)) / 95.0
+B_ib i_blu 0 V = (V(vcc) - V(b_a)) / 90.0
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+.tran 2u 10m 0 5u
+
+.control
+run
+* Window 1 (1m..3m): Red-dominant
+meas tran r_w1 AVG v(i_red) FROM=1m TO=3m
+meas tran g_w1 AVG v(i_grn) FROM=1m TO=3m
+meas tran b_w1 AVG v(i_blu) FROM=1m TO=3m
+
+* Window 2 (4m..6m): Green-dominant
+meas tran r_w2 AVG v(i_red) FROM=4m TO=6m
+meas tran g_w2 AVG v(i_grn) FROM=4m TO=6m
+meas tran b_w2 AVG v(i_blu) FROM=4m TO=6m
+
+* Window 3 (7.5m..9.5m): Blue-dominant
+meas tran r_w3 AVG v(i_red) FROM=7.5m TO=9.5m
+meas tran g_w3 AVG v(i_grn) FROM=7.5m TO=9.5m
+meas tran b_w3 AVG v(i_blu) FROM=7.5m TO=9.5m
+
+echo "SUMMARY: W1(R/G/B)=($&r_w1, $&g_w1, $&b_w1) A | W2(R/G/B)=($&r_w2, $&g_w2, $&b_w2) A | W3(R/G/B)=($&r_w3, $&g_w3, $&b_w3) A"
+quit 0
+.endc
+
+.end

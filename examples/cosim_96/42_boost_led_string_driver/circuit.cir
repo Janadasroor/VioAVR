@@ -1,0 +1,77 @@
+* Boost Constant-Current LED Backlight String Driver (12V -> ~24V @ 100mA) with Open-LED OVP
+.title Boost Constant-Current LED String Driver Co-Simulation
+
+* 12V DC Input Supply
+V_in vin 0 DC 12.0
+
+* Boost Stage (100 uH inductor, 62.5 kHz low-side SW_LS, Schottky diode, 47 uF cap)
+L1 vin sw_node 100u
+R_l_dcr sw_node sw_s 0.05
+
+S_ls sw_s 0 gate_an 0 SW_LS
+.model SW_LS sw(vt=2.5 vh=0.2 ron=0.05 roff=1meg)
+
+D_boost sw_s vout D_SCHOTTKY
+.model D_SCHOTTKY d(is=1e-6 n=1.05 rs=0.05)
+
+R_esr vout vout_c 0.05
+C_out vout_c 0 47u
+
+* 7-LED Series String (Vf ~ 3.2 V each -> ~22.4 V @ 100 mA) + 10 ohm current-sense resistor
+.model D_LED d(is=1e-18 n=3.1 rs=0.6)
+D_l1 vout n_l1 D_LED
+D_l2 n_l1 n_l2 D_LED
+D_l3 n_l2 n_l3 D_LED
+D_l4 n_l3 n_l4 D_LED
+D_l5 n_l4 n_l5 D_LED
+D_l6 n_l5 n_l6 D_LED
+D_l7 n_l6 isense D_LED
+R_sense isense 0 10
+
+* Output OVP Voltage Divider: V_out / 8 (70k / 10k)
+R_ovp_top vout vovp_fb 70k
+R_ovp_bot vovp_fb 0 10k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+A_adc0 isense adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+A_adc1 vovp_fb adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+A_dac [do9] [gate_an] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 2u 10m 0 4u
+
+.control
+run
+let i_led = v(isense) / 10.0
+meas tran i_led_avg AVG i_led from=6m to=9.5m
+meas tran vout_avg AVG v(vout) from=6m to=9.5m
+meas tran vout_max MAX v(vout) from=6m to=9.5m
+meas tran vout_min MIN v(vout) from=6m to=9.5m
+print i_led_avg vout_avg vout_max vout_min
+quit 0
+.endc
+.end

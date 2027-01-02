@@ -1,0 +1,98 @@
+* Example 13: 48V -> 12V Phase-Shifted Full-Bridge (PSFB) ZVS DC-DC Converter
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+
+.title 48V to 12V Phase-Shifted Full-Bridge (PSFB) ZVS Converter
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* 48V DC Input Bus
+V_in vin 0 DC 48.0
+
+* DAC bridges: PB1 (do9, leading leg) and PB2 (do10, lagging leg) -> 0..5V gate signals
+A_dac_a [do9] [leg_a_g] dac_bridge_m
+A_dac_b [do10] [leg_b_g] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+* Complementary gate drive behavioral sources (2.5V threshold)
+B_ga_hi ga_hi 0 V = (V(leg_a_g) > 2.5) ? 5.0 : 0.0
+B_ga_lo ga_lo 0 V = (V(leg_a_g) <= 2.5) ? 5.0 : 0.0
+B_gb_hi gb_hi 0 V = (V(leg_b_g) > 2.5) ? 5.0 : 0.0
+B_gb_lo gb_lo 0 V = (V(leg_b_g) <= 2.5) ? 5.0 : 0.0
+
+* Full-Bridge (H-Bridge) switches with anti-parallel body diodes for ZVS clamping
+.model S_HB sw(vt=2.5 vh=0.5 ron=0.04 roff=1meg)
+.model D_BODY d(is=1e-7 n=1.1 rs=0.05)
+
+* Leading leg (A)
+S_a_hi vin va ga_hi 0 S_HB
+D_a_hi va vin D_BODY
+S_a_lo va 0 ga_lo 0 S_HB
+D_a_lo 0 va D_BODY
+
+* Lagging leg (B)
+S_b_hi vin vb gb_hi 0 S_HB
+D_b_hi vb vin D_BODY
+S_b_lo vb 0 gb_lo 0 S_HB
+D_b_lo 0 vb D_BODY
+
+* Leakage inductance (5 uH) + 2:1 Transformer (Lp=200 uH, Ls=50 uH, K=0.99)
+L_lk va pri_p 5u
+Lp pri_p vb 200u
+Ls sec_p sec_n 50u
+K1 Lp Ls 0.99
+
+* Ground reference resistor for floating secondary
+R_sec_ref sec_n 0 100k
+
+* Full-Bridge Schottky Rectifier
+.model D_SCH d(is=1e-7 n=1.05 rs=0.03)
+D_r1 sec_p rect_p D_SCH
+D_r2 sec_n rect_p D_SCH
+D_r3 0 sec_p D_SCH
+D_r4 0 sec_n D_SCH
+
+* Output LC Filter (68 uH, 100 uF with 0.05 ohm ESR) + 12 ohm Load (1A, 12W)
+L_out rect_p vout 68u
+C_out vout vout_c 100u
+R_esr vout_c 0 0.05
+R_load vout 0 12
+
+* Feedback Voltage Divider (Vfb = Vout / 4.0 -> 12V maps to 3.0V)
+R_fb1 vout vfb 30k
+R_fb2 vfb 0 10k
+
+* ADC Bridge: inject Vfb into ATmega328P ADC0 (PC0 = channel 16, chip 0)
+A_adc vfb dummy_adc adc_bridge_m
+.model adc_bridge_m avr_adc_bridge(channel=16 chip=0)
+R_dummy dummy_adc 0 1k
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 1u 8m 0 2u
+
+.control
+run
+meas tran vout_avg AVG v(vout) FROM=6m TO=8m
+meas tran vout_min MIN v(vout) FROM=6m TO=8m
+meas tran vout_max MAX v(vout) FROM=6m TO=8m
+meas tran vout_pp PP v(vout) FROM=6m TO=8m
+meas tran vfb_avg AVG v(vfb) FROM=6m TO=8m
+echo "SUMMARY: vout_avg=$&vout_avg V, vout_min=$&vout_min V, vout_max=$&vout_max V, vout_pp=$&vout_pp V, vfb_avg=$&vfb_avg V"
+quit 0
+.endc
+
+.end

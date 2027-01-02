@@ -1,0 +1,84 @@
+* Example 51: NTC Thermistor Bang-Bang Thermostat with Hysteresis & Thermal RC Plant
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+
+.title NTC Thermistor Bang-Bang Thermostat with Hysteresis
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* Thermal RC Plant (1V = 20 degC, T_amb = 20 degC = 1.0V)
+* C_th = 100 uF, R_th = 20 ohm -> tau_cool = 2.0 ms
+V_amb v_amb 0 DC 1.0
+R_th v_amb t_node 20
+C_th t_node 0 100u
+
+* Relay-switched heater controlled by PB0 (do8)
+A_dac_htr [do8] [g_htr] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=1u t_fall=1u)
+
+V_heat v_heat 0 DC 5.0
+S_htr v_heat htr_sw g_htr 0 SW_HTR
+.model SW_HTR sw(vt=2.5 vh=0.5 ron=0.1 roff=1meg)
+R_htr htr_sw t_node 10
+
+* Temperature in degrees C for measurement
+B_temp temp_c 0 V = 20.0 * V(t_node)
+
+* Behavioral 5V NTC Voltage Divider (10k pull-up + 10k NTC B=3950 to GND)
+B_rntc r_ntc 0 V = 10000.0 * exp(3950.0 * (1.0 / (max(0.0, V(temp_c)) + 273.15) - 1.0 / 298.15))
+B_vntc v_ntc 0 V = min(4.95, max(0.0, 5.0 * V(r_ntc) / (10000.0 + V(r_ntc))))
+
+* ADC Bridge: feed NTC divider voltage into ATmega328P ADC0 (ch16)
+A_adc v_ntc dummy_adc adc_bridge_m
+.model adc_bridge_m avr_adc_bridge(channel=16 chip=0)
+R_d dummy_adc 0 1k
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+.tran 5u 20m 0 10u
+
+.control
+run
+meas tran temp_min MIN v(temp_c) FROM=8m TO=20m
+meas tran temp_max MAX v(temp_c) FROM=8m TO=20m
+meas tran temp_avg AVG v(temp_c) FROM=8m TO=20m
+* Count rising and falling relay edges in 8m..20m via direct vector scan
+let g_vec = v(g_htr)
+let t_vec = time
+let n_len = length(t_vec)
+let idx = 1
+let n_rise = 0
+let n_fall = 0
+while idx < n_len
+  let t_now = t_vec[idx]
+  if t_now >= 8m and t_now <= 20m
+    let g_prev = g_vec[idx - 1]
+    let g_now = g_vec[idx]
+    if g_prev < 2.5 and g_now >= 2.5
+      let n_rise = n_rise + 1
+    end
+    if g_prev >= 2.5 and g_now < 2.5
+      let n_fall = n_fall + 1
+    end
+  end
+  let idx = idx + 1
+end
+let n_trans = n_rise + n_fall
+echo "SUMMARY: temp_min=$&temp_min C, temp_max=$&temp_max C, temp_avg=$&temp_avg C, rise=$&n_rise, fall=$&n_fall, transitions=$&n_trans"
+quit 0
+.endc
+
+.end

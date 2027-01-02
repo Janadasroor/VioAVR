@@ -1,0 +1,69 @@
+* Automotive 12V Single-Wire LIN Bus Physical-Layer Transceiver & Frame Tx/Rx Node
+* Co-simulation: VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC (ngspice)
+
+.title 12V Single-Wire LIN Bus Transceiver (VioAVR + VioMATRIXC)
+
+.options method=gear reltol=1e-4 vntol=1e-5 chgtol=1e-13
+
+* ===================================================================
+* 12V Single-Wire LIN Bus (1k master pull-up + 1nF bus capacitance)
+* ===================================================================
+V_bat vbat 0 12
+R_pu  vbat lin_bus 1k
+C_bus lin_bus 0 1n IC=12
+
+* Open-drain TX switch driven by PB0 (do8, active-high TXD)
+A_txd [do8] [txd_v 0] io_dac
+A_ok  [do9] [frame_ok_v 0] io_dac
+.model io_dac dac_bridge(out_low=0 out_high=5 input_load=1e12 t_rise=20n t_fall=20n)
+R_txd_load txd_v 0 100k
+R_ok_load  frame_ok_v 0 10k
+
+SW_lin lin_bus 0 txd_v 0 LIN_OD
+.model LIN_OD SW(Ron=25 Roff=1e7 Vt=2.5 Vh=0.2)
+
+* Comparator RX stage (V_th = 6.0V) feeding PD2 (di26)
+B_rx rx_v 0 V = (v(lin_bus) > 6.0) ? 5.0 : 0.0
+R_rx_load rx_v 0 100k
+
+A_rx_adc [rx_v] [di26] rx_adc_br
+.model rx_adc_br adc_bridge(in_low=1.5 in_high=3.5)
+
+* ===================================================================
+* VioAVR Co-Simulation Device (ATmega328P @ 16 MHz)
+* ===================================================================
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & LIN Bus Measurements
+* ===================================================================
+.tran 2u 4m 0 4u uic
+
+.control
+run
+meas tran vlin_rec     MAX  v(lin_bus)
+meas tran vlin_dom     MIN  v(lin_bus)
+meas tran t_fall1      WHEN v(lin_bus)=6.0 FALL=1
+meas tran t_fall6      WHEN v(lin_bus)=6.0 FALL=6
+meas tran t_fall8      WHEN v(lin_bus)=6.0 FALL=8
+meas tran t_frame_ok   WHEN v(frame_ok_v)=2.5 RISE=1
+meas tran frame_ok_avg AVG  v(frame_ok_v) from=3m to=4m
+print vlin_rec vlin_dom t_fall1 t_fall6 t_fall8 t_frame_ok frame_ok_avg
+quit 0
+.endc
+
+.end

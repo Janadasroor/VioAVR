@@ -1,0 +1,64 @@
+* Charge-Balanced Biphasic TENS Biomedical Nerve Stimulator
+* ATmega328P @ 16 MHz, 24V H-Bridge into Randles Skin-Electrode RC Model
+.title Charge-Balanced Biphasic TENS Stimulator
+
+* 24V Compliance Rail
+V_rail v24 0 DC 24
+
+* Complementary gate inverters (break-before-make via Vt=2.9, Vh=0.1)
+B_an an_n 0 V = 5.0 - V(an_g)
+B_ca ca_n 0 V = 5.0 - V(ca_g)
+R_an an_n 0 100k
+R_ca ca_n 0 100k
+
+.model SW_HB SW(Ron=0.1 Roff=1e6 Vt=2.9 Vh=0.1)
+
+* H-Bridge: PB0 (do8) = anodic (+24V), PB1 (do9) = cathodic (-24V)
+S_p_hi v24 e_p an_g 0 SW_HB
+S_p_lo e_p 0   an_n 0 SW_HB
+S_n_hi v24 e_n ca_g 0 SW_HB
+S_n_lo e_n 0   ca_n 0 SW_HB
+
+* Randles Skin-Electrode Tissue Load: R_series=500 ohm + (R_tissue=2k || C_dl=100nF)
+R_series e_p t_mid 500
+R_tissue t_mid e_n 2k
+C_dl     t_mid e_n 100n
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Bridges
+* -----------------------------------------------------------------------------
+A_dac_an [do8] [an_g] dac_m
+A_dac_ca [do9] [ca_g] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+R_ag an_g 0 100k
+R_cg ca_g 0 100k
+
+* ATmega328P MCU
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Simulation & Measurements (2m..8m = 3 exact biphasic cycles)
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 2u 8m 0 4u
+
+.control
+run
+let v_stim = v(e_p) - v(e_n)
+let i_stim = (v(e_p) - v(t_mid)) / 500.0
+meas tran vstim_pos MAX v_stim FROM=2.0m TO=8.0m
+meas tran vstim_neg MIN v_stim FROM=2.0m TO=8.0m
+meas tran istim_pos MAX i_stim FROM=2.0m TO=8.0m
+meas tran istim_neg MIN i_stim FROM=2.0m TO=8.0m
+meas tran vstim_dc  AVG v_stim FROM=2.0m TO=8.0m
+meas tran istim_dc  AVG i_stim FROM=2.0m TO=8.0m
+quit 0
+.endc
+.end

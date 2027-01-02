@@ -1,0 +1,94 @@
+* Analog RC Servo Closed-Loop Position Controller with Potentiometer Feedback
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+*
+* ADC0 (ch 16): Position setpoint PWL (1.5 V -> 3.5 V at t = 8 ms)
+* ADC1 (ch 17): Servo shaft potentiometer feedback (clamp(0, 5, theta))
+* PB1  (do9):   20 kHz CW PWM drive to 6 V H-bridge
+* PB2  (do10):  20 kHz CCW PWM drive to 6 V H-bridge
+
+.title Analog RC Servo Closed-Loop Position Controller
+
+* 6 V motor supply and position setpoint command (1.5 V -> 3.5 V at 8 ms)
+V_sup v_sup 0 DC 6.0
+V_set vset  0 PWL(0 1.5 7.99m 1.5 8.01m 3.5 20m 3.5)
+
+* -----------------------------------------------------------------------------
+* 6 V H-Bridge (SW_MOS pairs driven by PB1=CW, PB2=CCW)
+* -----------------------------------------------------------------------------
+.model SW_MOS SW(Ron=0.10 Roff=1e6 Vt=2.5 Vh=0.2)
+
+S_cw_hi  v_sup mot_p gate_cw  0 SW_MOS
+S_cw_lo  mot_n 0     gate_cw  0 SW_MOS
+S_ccw_hi v_sup mot_n gate_ccw 0 SW_MOS
+S_ccw_lo mot_p 0     gate_ccw 0 SW_MOS
+
+R_mp_b mot_p 0 10k
+R_mn_b mot_n 0 10k
+
+* -----------------------------------------------------------------------------
+* Geared DC Motor Model (armature + back-EMF + inertia + shaft integrator)
+* -----------------------------------------------------------------------------
+R_arm   mot_p m_int 4.0
+L_arm   m_int m_emf 0.5m
+B_emf   m_emf m_sen V = 2.0 * V(omega)
+V_sense m_sen mot_n DC 0
+
+* Mechanical dynamics: torque -> angular velocity omega
+B_tau   0     omega I = 0.1 * I(V_sense)
+C_j     omega 0     100u
+R_damp  omega 0     10
+
+* Shaft position integrator: d(theta)/dt = 1000 * omega (scaled for ms servo)
+B_theta 0     theta I = 1.0 * V(omega)
+C_theta theta 0     1m
+R_thlk  theta 0     1G
+
+* Feedback potentiometer: V_pot = clamp(0, 5, theta)
+B_pot vpot 0 V = min(5.0, max(0.0, V(theta)))
+R_pot vpot 0 100k
+
+* -----------------------------------------------------------------------------
+* VioAVR <-> VioMATRIXC Co-Simulation Bridges
+* -----------------------------------------------------------------------------
+A_adc0 vset adc0_d adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0 adc0_d 0 1k
+
+A_adc1 vpot adc1_d adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1 adc1_d 0 1k
+
+A_dac_cw  [do9]  [gate_cw]  dac_m
+A_dac_ccw [do10] [gate_ccw] dac_m
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+
+R_gcw  gate_cw  0 100k
+R_gccw gate_ccw 0 100k
+
+* ATmega328P MCU Instance (32-pin digital vectors)
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* -----------------------------------------------------------------------------
+* Transient Analysis & Measurements
+* -----------------------------------------------------------------------------
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 20m 0 10u
+
+.control
+run
+meas tran vpot_pre  avg v(vpot) from=5m to=8m
+meas tran vpot_post avg v(vpot) from=16m to=20m
+meas tran vpot_max  max v(vpot) from=8m to=20m
+meas tran vset_pre  avg v(vset) from=5m to=8m
+meas tran vset_post avg v(vset) from=16m to=20m
+echo "SUMMARY: vpot_pre=" $&vpot_pre " vpot_post=" $&vpot_post " vpot_max=" $&vpot_max
+quit 0
+.endc
+.end

@@ -1,0 +1,78 @@
+* Closed-Loop Constant-Current (CC) Programmable Electronic Load
+* VioAVR + VioMATRIXC Co-Simulation (ATmega328P @ 16 MHz)
+.title Closed-Loop CC Programmable Electronic Load
+
+.options method=gear reltol=1e-3 vntol=1e-5 chgtol=1e-13 trtol=7
+
+* ===================================================================
+* DUT Power Supply: steps 12V -> 18V at t=6ms (line rejection test)
+* ===================================================================
+V_dut dut 0 PWL(0 12 5.95m 12 6.05m 18 10m 18)
+
+* ===================================================================
+* Current Setpoint: steps 1.0A (0.5V) -> 2.0A (1.0V) at t=4ms
+* ===================================================================
+V_set vset 0 PWL(0 0.5 3.95m 0.5 4.05m 1.0 10m 1.0)
+
+* ===================================================================
+* 62.5 kHz PWM DAC Filter: PB1 (do9) -> 2-pole RC LPF -> linear gate
+* ===================================================================
+A_dac [do9] [pwm_an] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=10n t_fall=10n)
+
+R_lpf1 pwm_an v_dac1 1k
+C_lpf1 v_dac1 0 100n
+R_lpf2 v_dac1 v_dac 1k
+C_lpf2 v_dac 0 100n
+
+* ===================================================================
+* Linear MOSFET Electronic Load + 0.5 ohm Precision Shunt
+*   Small Vds conductance (0.02 A/V) exercises active line rejection
+* ===================================================================
+B_sink dut shunt I = max(0, (V(v_dac) - 0.5) * 1.0 + 0.02 * (V(dut) - V(shunt)))
+R_shunt shunt 0 0.5
+
+* ===================================================================
+* ADC Bridges: shunt -> ADC0 (ch 16), setpoint -> ADC1 (ch 17)
+* ===================================================================
+A_adc_fb  shunt d_fb  adc_m0
+A_adc_set vset  d_set adc_m1
+.model adc_m0 avr_adc_bridge(channel=16 chip=0)
+.model adc_m1 avr_adc_bridge(channel=17 chip=0)
+R_dfb  d_fb  0 1k
+R_dset d_set 0 1k
+
+* ===================================================================
+* ATmega328P Digital Co-Simulation Model
+*   PORTB=8..15 (PB1=9), PORTC=16..23 (PC0=16, PC1=17)
+* ===================================================================
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & Sink Current Measurements (I = V(shunt) / 0.5)
+* ===================================================================
+.tran 2u 10m 0 5u
+
+.control
+run
+let i_sink = v(shunt) / 0.5
+meas tran i_1a_12v AVG i_sink FROM=2m TO=3.8m
+meas tran i_2a_12v AVG i_sink FROM=5m TO=5.9m
+meas tran i_2a_18v AVG i_sink FROM=8m TO=9.8m
+quit 0
+.endc
+
+.end

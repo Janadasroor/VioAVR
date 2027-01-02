@@ -1,0 +1,63 @@
+* Wheatstone Bridge Load-Cell Instrumentation Amp & Digital Tare/Weight Scale
+* VioAVR + VioMATRIXC Co-Simulation Example 57 (ATmega328P @ 16 MHz)
+
+* 5V Bridge Excitation
+V_exc exc 0 5.0
+
+* Wheatstone Strain-Gauge Bridge (1 kOhm nominal)
+* Applied weight profile: 0 kg (dR=0.8 ohm offset, 0..3 ms),
+*                         2.5 kg (dR=7.2 ohm, 3..7 ms),
+*                         5.0 kg (dR=13.6 ohm, 7..12 ms)
+V_dr dr_ctrl 0 PWL(0 0.8 2.99m 0.8 3.00m 7.2 6.99m 7.2 7.00m 13.6 12m 13.6)
+R_dr_load dr_ctrl 0 100k
+
+R_b1 exc vp 1000
+R_b2 vp  0  1000
+R_b3 exc vn 1000
+B_b4 vn  0  I = V(vn) / (1000.0 - V(dr_ctrl))
+
+* Instrumentation Amplifier (G = 200, V_ref = 0.50 V, clamped 0..4.95 V)
+B_ina ina_out 0 V = min(4.95, max(0, 0.50 + 200.0 * (V(vp) - V(vn))))
+R_ina ina_out 0 10k
+
+* ADC0 (PC0, channel 16) Feedback Bridge
+A_adc_wt ina_out dummy_wt adc_wt_m
+.model adc_wt_m avr_adc_bridge(channel=16 chip=0)
+R_dwt dummy_wt 0 1k
+
+* Digital-to-Analog Bridges (PB1=do9 PWM DAC, PB0=do8 OVERLOAD flag)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=25e-9 t_fall=25e-9)
+A_dac_pwm [do9] [pwm_v]  dac_m
+A_dac_ovl [do8] [ovl_v]  dac_m
+
+R_ovl ovl_v 0 100k
+
+* RC Low-Pass Filter for PWM DAC (tau = 100 us -> 0.5 V/kg analog weight output)
+R_dac pwm_v    wt_dac 1k
+C_dac wt_dac   0      100n
+R_dac_ld wt_dac 0     100k
+
+* ATmega328P Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 5u 12m 0 10u
+
+.control
+run
+meas tran dac_0kg_avg  AVG v(wt_dac) FROM=1.5m TO=2.8m
+meas tran dac_2p5_avg  AVG v(wt_dac) FROM=5.0m TO=6.8m
+meas tran dac_5p0_avg  AVG v(wt_dac) FROM=9.5m TO=11.5m
+meas tran ovl_0kg_avg  AVG v(ovl_v)  FROM=1.5m TO=2.8m
+meas tran ovl_5p0_avg  AVG v(ovl_v)  FROM=9.5m TO=11.5m
+print dac_0kg_avg dac_2p5_avg dac_5p0_avg ovl_0kg_avg ovl_5p0_avg
+quit 0
+.endc
+.end

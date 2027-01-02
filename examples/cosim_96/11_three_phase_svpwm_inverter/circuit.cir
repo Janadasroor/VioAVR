@@ -1,0 +1,90 @@
+* 24V DC Three-Phase 6-Switch SVPWM / 3rd-Harmonic PWM Inverter
+* VioAVR + VioMATRIXC Co-Simulation Example 11 (ATmega328P @ 16 MHz)
+
+* 24V DC Bus
+V_in bus 0 24
+
+* Switch & Body Diode Models
+.model SW_MOS SW(Ron=0.08 Roff=1e6 Vt=2.5 Vh=0.2)
+.model D_BODY D(Is=1e-12 Rs=0.05 N=1.2)
+
+* Digital-to-Analog Gate Bridges (PD6=do30 -> U, PB1=do9 -> V, PB3=do11 -> W)
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=30e-9 t_fall=30e-9)
+A_dac_u [do30] [gate_uh] dac_m
+A_dac_v [do9]  [gate_vh] dac_m
+A_dac_w [do11] [gate_wh] dac_m
+
+R_guh gate_uh 0 100k
+R_gvh gate_vh 0 100k
+R_gwh gate_wh 0 100k
+
+* Inverted Low-Side Gate Drives
+B_ul gate_ul 0 V = 5.0 - V(gate_uh)
+B_vl gate_vl 0 V = 5.0 - V(gate_vh)
+B_wl gate_wl 0 V = 5.0 - V(gate_wh)
+
+* Phase U Half-Bridge
+S_uh bus  sw_u gate_uh 0 SW_MOS
+D_uh sw_u bus  D_BODY
+S_ul sw_u 0    gate_ul 0 SW_MOS
+D_ul 0    sw_u D_BODY
+
+* Phase V Half-Bridge
+S_vh bus  sw_v gate_vh 0 SW_MOS
+D_vh sw_v bus  D_BODY
+S_vl sw_v 0    gate_vl 0 SW_MOS
+D_vl 0    sw_v D_BODY
+
+* Phase W Half-Bridge
+S_wh bus  sw_w gate_wh 0 SW_MOS
+D_wh sw_w bus  D_BODY
+S_wl sw_w 0    gate_wl 0 SW_MOS
+D_wl 0    sw_w D_BODY
+
+* 3-Phase LC Filter (2.2 mH, 10 uF)
+L_u sw_u lu_a 2.2m
+R_lu lu_a out_u 0.2
+C_u out_u neu 10u
+
+L_v sw_v lv_a 2.2m
+R_lv lv_a out_v 0.2
+C_v out_v neu 10u
+
+L_w sw_w lw_a 2.2m
+R_lw lw_a out_w 0.2
+C_w out_w neu 10u
+
+* Balanced Y-Connected 20 ohm Load
+R_load_u out_u neu 20
+R_load_v out_v neu 20
+R_load_w out_w neu 20
+R_neu    neu   0   1Meg
+
+* ATmega328P Co-Simulation Instance
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7 di8 di9 di10 di11 di12 di13 di14 di15 di16 di17 di18 di19 di20 di21 di22 di23 di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7 do8 do9 do10 do11 do12 do13 do14 do15 do16 do17 do18 do19 do20 do21 do22 do23 do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.options method=gear reltol=2e-3 vntol=1e-3 abstol=1e-6
+.tran 2u 15m 0 4u
+
+.control
+run
+let v_uv = v(out_u) - v(out_v)
+let v_vw = v(out_v) - v(out_w)
+let v_wu = v(out_w) - v(out_u)
+meas tran vuv_rms RMS v_uv FROM=5m TO=15m
+meas tran vvw_rms RMS v_vw FROM=5m TO=15m
+meas tran vwu_rms RMS v_wu FROM=5m TO=15m
+meas tran vuv_max MAX v_uv FROM=5m TO=15m
+meas tran vvw_max MAX v_vw FROM=5m TO=15m
+meas tran vwu_max MAX v_wu FROM=5m TO=15m
+print vuv_rms vvw_rms vwu_rms vuv_max vvw_max vwu_max
+quit 0
+.endc
+.end

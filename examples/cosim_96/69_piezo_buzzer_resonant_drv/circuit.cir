@@ -1,0 +1,66 @@
+* BTL H-Bridge Resonant Piezo Transducer Alarm Driver (4 kHz)
+* with Butterworth-Van Dyke (BVD) Equivalent Model
+* VioAVR + VioMATRIXC Co-Simulation (ATmega328P @ 16 MHz)
+.title 4 kHz BTL Resonant Piezo Buzzer Driver (BVD Model)
+
+.options method=gear reltol=1e-3 vntol=1e-5 chgtol=1e-13 trtol=7
+
+* ===================================================================
+* BTL Push-Pull Drive Bridges: PB1 (do9) & PB2 (do10) anti-phase 0..5V
+* ===================================================================
+A_dac_a [do9]  [piezo_p] dac_bridge_m
+A_dac_b [do10] [piezo_n] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=10n t_fall=10n)
+
+* Small driver series resistance (typical MCU pin + wiring)
+R_drv_p piezo_p vp 20
+R_drv_n piezo_n vn 20
+
+* ===================================================================
+* Butterworth-Van Dyke (BVD) Piezo Transducer Equivalent Model
+*   C_0 = 20 nF (static capacitance)
+*   Motional branch: L_m = 158 mH, C_m = 10 nF, R_m = 150 ohm (f_s ~ 4.00 kHz)
+* ===================================================================
+C_0 vp vn 20n
+
+L_m vp n_m1 158m
+C_m n_m1 n_m2 10n
+R_m n_m2 vn 150
+
+* ===================================================================
+* ATmega328P Digital Co-Simulation Model
+*   PORTB=8..15 (PB1=9, PB2=10)
+* ===================================================================
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & BTL / Motional Current Measurements
+* ===================================================================
+.tran 2u 10m 0 4u
+
+.control
+run
+let v_btl = v(piezo_p) - v(piezo_n)
+meas tran vbtl_max MAX v_btl FROM=0 TO=10m
+meas tran vbtl_min MIN v_btl FROM=0 TO=10m
+let vbtl_pp = vbtl_max - vbtl_min
+print vbtl_pp
+meas tran im_rms_tone   RMS i(L_m) FROM=1.5m TO=3.8m
+meas tran im_rms_silent RMS i(L_m) FROM=4.5m TO=5.8m
+quit 0
+.endc
+
+.end

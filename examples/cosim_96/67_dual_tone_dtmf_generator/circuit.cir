@@ -1,0 +1,52 @@
+* Example 67: Dual-Tone Multi-Frequency (DTMF) Telephone Dialer (Key '5': 770 Hz + 1336 Hz)
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+
+.title DTMF Dual-DDS PWM Generator (Key 5)
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* Digital-to-analog bridge on PB1 (do9 / OC1A)
+A_dac [do9] [pwm_out] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=20n t_fall=20n)
+
+* 2nd-order 3.4 kHz telecom voice-band low-pass filter (R=1k, C=47nF)
+R_lpf1 pwm_out lpf_mid 1k
+C_lpf1 lpf_mid 0 47n
+R_lpf2 lpf_mid lpf_out 1k
+C_lpf2 lpf_out 0 47n
+
+* AC-coupling capacitor and 600 ohm telephone line load
+C_ac lpf_out line_out 470n
+R_line line_out 0 600
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 2u 10m 0 4u
+
+.control
+run
+meas tran line_rms RMS v(line_out) FROM=4m TO=10m
+meas tran line_avg AVG v(line_out) FROM=4m TO=10m
+meas tran line_min MIN v(line_out) FROM=4m TO=10m
+meas tran line_max MAX v(line_out) FROM=4m TO=10m
+let line_pp = line_max - line_min
+meas tran lpf_avg AVG v(lpf_out) FROM=4m TO=10m
+echo "SUMMARY: line_rms=$&line_rms V, line_pp=$&line_pp V, line_avg=$&line_avg V, lpf_dc_avg=$&lpf_avg V"
+quit 0
+.endc
+
+.end

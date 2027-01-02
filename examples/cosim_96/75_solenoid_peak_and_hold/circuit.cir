@@ -1,0 +1,65 @@
+* Example 75: 24V Industrial Solenoid Peak-and-Hold Driver with Flyback Freewheeling
+* VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC co-simulation
+
+.title 24V Solenoid Peak-and-Hold Driver
+
+.options method=gear reltol=1e-3 trtol=1 chgtol=1e-13
+
+* 24V supply and industrial solenoid coil (L=20mH, R=12 ohm)
+V_sup v24 0 DC 24.0
+R_sol v24 sol_mid 12
+L_sol sol_mid sw_node 20m
+
+* Schottky freewheel diode across solenoid coil
+D_fw sw_node v24 D_SCH
+.model D_SCH d(is=1e-6 n=1.05 rs=0.1 cjo=20p)
+
+* Low-side MOSFET switch driven by PB1 (do9 / OC1A) and 0.5 ohm shunt
+A_dac_pwm [do9] [gate] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+S_mos sw_node shunt_n gate 0 SW_MOS
+.model SW_MOS sw(vt=2.5 vh=0.5 ron=0.05 roff=10meg)
+R_shunt shunt_n 0 0.5
+
+* ADC0 (ch16) shunt current sense
+A_adc shunt_n dummy_adc adc_bridge_m
+.model adc_bridge_m avr_adc_bridge(channel=16 chip=0)
+R_d dummy_adc 0 1k
+
+* Trigger pulse on PD2 (di26) at t = 1 ms
+V_trig trig_v 0 PULSE(0 5 1m 1u 1u 20m 30m)
+A_adc_trig [trig_v] [di26] trig_bridge_m
+.model trig_bridge_m adc_bridge(in_low=1.5 in_high=3.5 rise_delay=100n fall_delay=100n)
+
+* VioAVR ATmega328P MCU co-simulation model
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.tran 5u 12m 0 10u
+
+.control
+run
+meas tran i_peak MAX i(L_sol) FROM=1m TO=5m
+meas tran i_hold_avg AVG i(L_sol) FROM=7m TO=11.5m
+meas tran i_hold_min MIN i(L_sol) FROM=7m TO=11.5m
+meas tran i_hold_max MAX i(L_sol) FROM=7m TO=11.5m
+let p_ratio = (i_hold_avg / i_peak) * (i_hold_avg / i_peak)
+let p_savings_pct = (1.0 - p_ratio) * 100.0
+echo "SUMMARY: i_peak=$&i_peak A, i_hold_avg=$&i_hold_avg A, i_hold_min=$&i_hold_min A, i_hold_max=$&i_hold_max A, p_ratio=$&p_ratio, savings=$&p_savings_pct %"
+quit 0
+.endc
+
+.end

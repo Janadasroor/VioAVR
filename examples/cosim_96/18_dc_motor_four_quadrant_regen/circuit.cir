@@ -1,0 +1,91 @@
+* 4-Quadrant Brushed DC Motor Drive with Regenerative Braking (ATmega328P @ 16 MHz)
+.title 4-Quadrant DC Motor Drive with Regenerative Braking
+
+* 24V DC Supply with series blocking diode so regen energy visibly elevates Vbus
+V_sup vsup 0 DC 24.0
+D_bus vsup vbus D_FAST
+.model D_FAST d(is=1e-6 n=1.05 rs=0.05)
+
+* DC Bus Capacitor (1000 uF)
+C_bus vbus 0 1000u IC=24
+
+* 4-Switch H-Bridge (complementary Leg A: PB1/do9, Leg B: PB2/do10)
+.model SW_HI sw(vt=2.7 vh=0.1 ron=0.05 roff=1meg)
+.model SW_LO sw(vt=2.3 vh=0.1 ron=1meg roff=0.05)
+
+* Leg A (sw_a)
+S_ah vbus sw_a gate_a 0 SW_HI
+S_al sw_a 0    gate_a 0 SW_LO
+D_ah sw_a vbus D_FAST
+D_al 0    sw_a D_FAST
+
+* Leg B (sw_b)
+S_bh vbus sw_b gate_b 0 SW_HI
+S_bl sw_b 0    gate_b 0 SW_LO
+D_bh sw_b vbus D_FAST
+D_bl 0    sw_b D_FAST
+
+* Electromechanical Brushed DC Motor Model
+* Ra = 1.0 ohm, La = 1 mH, Ke = Kt = 0.06, C_j = 2e-5 (J), R_b = 5k (viscous damping)
+V_sense sw_a m_r DC 0.0
+R_a m_r m_l 1.0
+L_a m_l m_emf 1m
+B_emf m_emf sw_b V = 0.06 * V(omega)
+
+B_torque 0 omega I = 0.06 * I(V_sense)
+C_j omega 0 2e-5
+R_b omega 0 5k
+
+* Speed command PWL on ADC0 (channel=16):
+*   0..8ms:  +200 rad/s -> 2.5 + 0.005*200 = 3.50V
+*   8..18ms: -150 rad/s -> 2.5 - 0.005*150 = 1.75V
+V_cmd cmd_v 0 PWL(0 3.50 7.99m 3.50 8.01m 1.75 18m 1.75)
+
+* Tachometer feedback on ADC1 (channel=17): 2.5V centered at 0 rad/s
+B_tach tach_v 0 V = min(max(2.5 + 0.005 * V(omega), 0.0), 5.0)
+R_tach tach_v 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+A_adc0 cmd_v adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+A_adc1 tach_v adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+A_dac_a [do9]  [gate_a] dac_m
+A_dac_b [do10] [gate_b] dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.ic v(vbus)=24 v(omega)=0
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 5u 18m 0 10u
+
+.control
+run
+meas tran omega_fwd_pk MAX v(omega) from=0m to=8m
+meas tran omega_rev_min MIN v(omega) from=8m to=18m
+meas tran omega_rev_end FIND v(omega) AT=17.9m
+meas tran vbus_regen_pk MAX v(vbus) from=8m to=18m
+print omega_fwd_pk omega_rev_min omega_rev_end vbus_regen_pk
+quit 0
+.endc
+.end

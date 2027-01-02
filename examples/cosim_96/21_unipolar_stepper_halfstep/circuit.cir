@@ -1,0 +1,89 @@
+* Unipolar 4-Phase Stepper Motor Half-Step Chopper Drive
+* VioAVR + VioMATRIXC Co-Simulation (ATmega328P @ 16 MHz)
+.title Unipolar 4-Phase Stepper Motor Half-Step Chopper Drive
+
+.options method=gear reltol=1e-3 vntol=1e-5 chgtol=1e-13 trtol=7
+
+* ===================================================================
+* 12V Center-Tapped Stepper Supply
+* ===================================================================
+V_sup v12 0 DC 12
+
+* ===================================================================
+* Gate Drive Bridges: PB0..PB3 (do8..do11) -> 0..5V MOSFET gates
+* ===================================================================
+A_dac_a [do8]  [ga] dac_bridge_m
+A_dac_b [do9]  [gb] dac_bridge_m
+A_dac_c [do10] [gc] dac_bridge_m
+A_dac_d [do11] [gd] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=10n t_fall=10n)
+
+* ===================================================================
+* 4-Coil Unipolar Stepper (R = 8 ohm, L = 3 mH per coil)
+* + Low-side MOSFET Switches + Flyback Catch Diodes to 12V
+* ===================================================================
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.08 roff=1meg)
+.model D_FLY  d(is=1e-7 n=1.05 rs=0.05 cjo=100p)
+
+* Phase A (PB0 / do8)
+R_a v12 na_m 8
+L_a na_m na_sw 3m
+S_a na_sw 0 ga 0 SW_MOS
+D_a na_sw v12 D_FLY
+
+* Phase B (PB1 / do9)
+R_b v12 nb_m 8
+L_b nb_m nb_sw 3m
+S_b nb_sw 0 gb 0 SW_MOS
+D_b nb_sw v12 D_FLY
+
+* Phase C (PB2 / do10)
+R_c v12 nc_m 8
+L_c nc_m nc_sw 3m
+S_c nc_sw 0 gc 0 SW_MOS
+D_c nc_sw v12 D_FLY
+
+* Phase D (PB3 / do11)
+R_d v12 nd_m 8
+L_d nd_m nd_sw 3m
+S_d nd_sw 0 gd 0 SW_MOS
+D_d nd_sw v12 D_FLY
+
+* ===================================================================
+* ATmega328P Digital Co-Simulation Model
+*   PORTA=0..7, PORTB=8..15 (PB0..PB3 = 8..11), PORTC=16..23, PORTD=24..31
+* ===================================================================
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & 4-Coil Current Measurements
+* ===================================================================
+.tran 2u 10m 0 5u
+
+.control
+run
+meas tran ia_pk  MAX i(L_a) FROM=0 TO=10m
+meas tran ia_avg AVG i(L_a) FROM=0 TO=10m
+meas tran ib_pk  MAX i(L_b) FROM=0 TO=10m
+meas tran ib_avg AVG i(L_b) FROM=0 TO=10m
+meas tran ic_pk  MAX i(L_c) FROM=0 TO=10m
+meas tran ic_avg AVG i(L_c) FROM=0 TO=10m
+meas tran id_pk  MAX i(L_d) FROM=0 TO=10m
+meas tran id_avg AVG i(L_d) FROM=0 TO=10m
+quit 0
+.endc
+
+.end

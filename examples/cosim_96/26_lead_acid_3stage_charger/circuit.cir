@@ -1,0 +1,81 @@
+* 12V Lead-Acid 3-Stage Bulk/Absorption/Float Charger (ATmega328P @ 16 MHz)
+.title 12V Lead-Acid 3-Stage Charger Co-Simulation
+
+* 24V DC Input Supply
+V_in vin 0 DC 24.0
+
+* Buck Charger Power Stage (40 kHz high-side switch, 100 uH, 0.2 ohm shunt, 47 uF)
+S_hs vin sw_node gate_an 0 SW_BUCK
+.model SW_BUCK sw(vt=2.5 vh=0.2 ron=0.05 roff=1meg)
+
+D_fw 0 sw_node D_SCHOTTKY
+.model D_SCHOTTKY d(is=1e-6 n=1.05 rs=0.05)
+
+L1 sw_node ind_s 100u
+R_shunt ind_s v_batt 0.2
+
+R_esr v_batt v_out_c 0.05
+C_out v_out_c 0 47u
+
+* Scaled 12V Lead-Acid Battery Model (C_batt = 1mF IC=12.2V, R_int = 0.2 ohm)
+R_int v_batt v_oc 0.2
+C_batt v_oc 0 1m IC=12.2
+* Standby load/self-discharge path so Absorption tapers & Float settles cleanly within 12 ms
+R_load v_batt 0 80
+
+* Sensing
+* ADC0 (PC0 = channel 16): V_batt / 4 (30k / 10k)
+R_fb_top v_batt vfb 30k
+R_fb_bot vfb 0 10k
+
+* ADC1 (PC1 = channel 17): I_chg across 0.2 ohm shunt * 5 V/V -> 1.0 V/A, clamped [0, 5V]
+B_isense isense 0 V = min(max(5.0 * V(ind_s, v_batt), 0.0), 5.0)
+R_is_load isense 0 100k
+
+* -------------------------------------------------------------------
+* Co-Simulation Bridges & ATmega328P MCU
+* -------------------------------------------------------------------
+A_adc0 vfb adc0_dum adc0_m
+.model adc0_m avr_adc_bridge(channel=16 chip=0)
+R_adc0_dum adc0_dum 0 1k
+
+A_adc1 isense adc1_dum adc1_m
+.model adc1_m avr_adc_bridge(channel=17 chip=0)
+R_adc1_dum adc1_dum 0 1k
+
+* PB1 (do9): 40 kHz PWM; PB0 (do8) & PB2 (do10): active stage indicator bits
+A_dac_pwm [do9]  [gate_an] dac_m
+A_dac_s0  [do8]  [stage0]  dac_m
+A_dac_s1  [do10] [stage1]  dac_m
+.model dac_m dac_bridge(out_low=0.0 out_high=5.0 out_undef=0.0 input_load=1e12 t_rise=50n t_fall=50n)
+
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+.ic v(v_oc)=12.2 v(v_batt)=12.2 v(v_out_c)=12.2
+.options reltol=0.005 abstol=1e-6 vntol=1e-4 method=gear trtol=7 chgtol=1e-13
+.tran 2u 12m 0 4u
+
+.control
+run
+meas tran i_bulk_avg AVG i(L1) from=0.3m to=1.2m
+meas tran v_abs_pk MAX v(v_batt) from=0m to=12m
+meas tran v_float_avg AVG v(v_batt) from=10m to=12m
+meas tran s0_end FIND v(stage0) AT=11.9m
+meas tran s1_end FIND v(stage1) AT=11.9m
+print i_bulk_avg v_abs_pk v_float_avg s0_end s1_end
+quit 0
+.endc
+.end

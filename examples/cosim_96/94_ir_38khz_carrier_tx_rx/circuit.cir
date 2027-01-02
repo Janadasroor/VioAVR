@@ -1,0 +1,92 @@
+* 38 kHz Infrared Remote Control Carrier Modulator (NEC Burst) & Bandpass Receiver
+* Co-simulation: VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC (ngspice)
+*
+* TX: PB1 (OC1A, do9) 38 kHz carrier (33% duty) -> IR LED (5V, ~100 mA pk)
+* RX: 38 kHz RLC bandpass -> Schottky envelope detector -> active-low comparator
+*     -> PD2 (di26). Firmware echoes decoded valid pulse flag to PB0 (do8).
+
+.title 38kHz IR Carrier Modulator & Bandpass Receiver (VioAVR + VioMATRIXC)
+
+.options method=gear reltol=1e-3 vntol=1e-4 chgtol=1e-12 gmin=1e-10
+
+* ===================================================================
+* IR Transmitter Stage (5V Supply, ~100 mA Peak Pulses)
+* ===================================================================
+V_cc vcc 0 5
+
+.model dac_m dac_bridge(out_low=0 out_high=5 out_undef=0 input_load=1e-12 t_rise=25e-9 t_fall=25e-9)
+A_tx  [do9] [tx_drv] dac_m
+R_tx  tx_drv 0 100k
+
+A_flg [do8] [rx_flag] dac_m
+R_flg rx_flag 0 1k
+
+* IR LED + series resistor + low-side driver switch
+R_ir vcc led_a 38
+D_ir led_a led_k D_IR_LED
+.model D_IR_LED D(Is=1e-14 N=1.5 Rs=0.2)
+
+S_ir led_k 0 tx_drv 0 SW_IR
+.model SW_IR SW(Ron=0.2 Roff=1e6 Vt=2.5 Vh=-0.2)
+
+* ===================================================================
+* TSOP-Style IR Receiver Front-End
+*   1. Photodiode coupling (100 mA -> 1.0 Vpk pulse train)
+*   2. 38 kHz RLC Bandpass Filter (L=1mH, C=17.54nF, R=30 ohm, Q~8)
+*   3. Envelope Detector (Schottky diode + 2k / 47nF, tau=94us)
+*   4. Active-Low Comparator -> PD2 (di26)
+* ===================================================================
+B_pd pd_in 0 V = 10.0 * ((v(vcc) - v(led_a)) / 38.0)
+
+L_bp pd_in  bp_1   1m
+C_bp bp_1   bp_out 17.54n
+R_bp bp_out 0      30
+
+D_env bp_out env_v D_SCHOTTKY
+.model D_SCHOTTKY D(Is=1e-7 N=1.05 Rs=0.5)
+R_env env_v  0     2k
+C_env env_v  0     47n
+
+B_tsop tsop_out 0 V = (v(env_v) > 0.12) ? 0.0 : 5.0
+R_tsop tsop_out 0 1k
+
+A_in [tsop_out] [di26] adc_d
+.model adc_d adc_bridge(in_low=1.5 in_high=3.5)
+
+* ===================================================================
+* VioAVR Co-Simulation Device (ATmega328P @ 16 MHz)
+* ===================================================================
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & Measurements
+* ===================================================================
+.tran 1u 6m 0 2u
+
+.control
+run
+let i_ir = (v(vcc) - v(led_a)) / 38.0
+meas tran i_ir_pk      MAX i_ir       from=0.2m to=1.5m
+meas tran env_burst    AVG v(env_v)   from=0.5m to=1.5m
+meas tran env_space    AVG v(env_v)   from=1.8m to=2.2m
+meas tran flag_burst   AVG v(rx_flag) from=0.5m to=1.5m
+meas tran flag_space   AVG v(rx_flag) from=1.8m to=2.2m
+print i_ir_pk env_burst env_space flag_burst flag_space
+quit 0
+.endc
+
+.end

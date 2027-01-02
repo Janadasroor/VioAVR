@@ -1,0 +1,68 @@
+* True-RMS AC Voltmeter with Mid-Rail Biasing & Digital Square-Mean-Root
+* Co-simulation: VioAVR (ATmega328P @ 16 MHz) + VioMATRIXC (ngspice)
+
+.title True-RMS AC Voltmeter (VioAVR + VioMATRIXC)
+
+.options method=gear reltol=1e-4 vntol=1e-5 chgtol=1e-13
+
+* ===================================================================
+* 500 Hz AC Input Signal with 25% 3rd Harmonic Distortion (1500 Hz)
+*   0..8ms:  1.00 Vrms  (A1=1.3720V, A3=0.3430V)
+*   8..16ms: 2.00 Vrms  (A1=2.7440V, A3=0.6860V)
+* ===================================================================
+B_ac v_ac 0 V = (time < 8m ? 1.0 : 2.0) * (1.3720*sin(6.2831853*500*time) + 0.3430*sin(6.2831853*1500*time))
+R_ac_load v_ac 0 100k
+
+* 1:2 attenuation + 2.5V mid-rail bias feeding ADC0 (channel=16)
+B_bias v_adc 0 V = 2.5 + 0.5 * v(v_ac)
+R_bias_load v_adc 0 100k
+
+A_adc0 v_adc adc0_dummy adc0_br
+.model adc0_br avr_adc_bridge(channel=16 chip=0)
+R_adc0_dummy adc0_dummy 0 1k
+
+* ===================================================================
+* RC-Filtered PWM DAC Output on PB1 (do9), scaled 1.0V per 1.0 Vrms
+* ===================================================================
+A_pwm [do9] [pwm_v 0] pwm_dac
+.model pwm_dac dac_bridge(out_low=0 out_high=5 input_load=1e12 t_rise=20n t_fall=20n)
+R_pwm_load pwm_v 0 100k
+
+R_dac pwm_v v_rms_out 2k
+C_dac v_rms_out 0 0.25u
+
+* ===================================================================
+* VioAVR Co-Simulation Device (ATmega328P @ 16 MHz)
+* ===================================================================
+A_avr
++ [di0 di1 di2 di3 di4 di5 di6 di7
++  di8 di9 di10 di11 di12 di13 di14 di15
++  di16 di17 di18 di19 di20 di21 di22 di23
++  di24 di25 di26 di27 di28 di29 di30 di31]
++ [do0 do1 do2 do3 do4 do5 do6 do7
++  do8 do9 do10 do11 do12 do13 do14 do15
++  do16 do17 do18 do19 do20 do21 do22 do23
++  do24 do25 do26 do27 do28 do29 do30 do31]
++ avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=1024 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & True-RMS Measurements
+* ===================================================================
+.tran 5u 16m 0 10u
+
+.control
+run
+meas tran vin_rms_1  RMS v(v_ac)      from=4m  to=7.5m
+meas tran vdac_rms_1 AVG v(v_rms_out) from=4m  to=7.5m
+meas tran vin_rms_2  RMS v(v_ac)      from=12m to=15.5m
+meas tran vdac_rms_2 AVG v(v_rms_out) from=12m to=15.5m
+print vin_rms_1 vdac_rms_1 vin_rms_2 vdac_rms_2
+quit 0
+.endc
+
+.end

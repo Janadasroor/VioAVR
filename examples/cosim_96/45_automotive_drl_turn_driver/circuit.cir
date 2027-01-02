@@ -1,0 +1,99 @@
+* Automotive DRL / Turn-Signal Dual-Mode LED Driver with Open-Load Detection
+* VioAVR + VioMATRIXC Co-Simulation (ATmega328P @ 16 MHz)
+.title Automotive DRL/Turn-Signal LED Driver with Open-Load Detection
+
+.options method=gear reltol=1e-3 vntol=1e-5 chgtol=1e-13 trtol=7
+
+* ===================================================================
+* 13.8V Automotive Battery Rail
+* ===================================================================
+V_bat vbat 0 DC 13.8
+
+* ===================================================================
+* Turn-Signal Command Input: goes HIGH at t=4ms -> PD2 (di26)
+* ===================================================================
+V_turn_cmd turn_cmd_an 0 PWL(0 0 3.99m 0 4.01m 5 14m 5)
+A_turn_in [turn_cmd_an] [di26] in_bridge_m
+.model in_bridge_m adc_bridge(in_low=1.5 in_high=3.5 rise_delay=1e-8 fall_delay=1e-8)
+
+* ===================================================================
+* DAC Bridges: PB0 (do8)=Turn, PB1 (do9)=DRL PWM, PB2 (do10)=LAMP_FAULT
+* ===================================================================
+A_dac_turn  [do8]  [turn_gate]  dac_bridge_m
+A_dac_drl   [do9]  [drl_gate]   dac_bridge_m
+A_dac_fault [do10] [lamp_fault] dac_bridge_m
+.model dac_bridge_m dac_bridge(out_low=0.0 out_high=5.0 input_load=1e12 t_rise=10n t_fall=10n)
+R_flt lamp_fault 0 100k
+
+.model SW_MOS sw(vt=2.5 vh=0.2 ron=0.05 roff=10meg)
+
+* ===================================================================
+* White DRL LED Array (3x series white LEDs + 12 ohm ballast)
+* ===================================================================
+.model LED_WHITE d(is=1e-20 n=3.5 rs=0.3)
+R_drl vbat n_drl1 12
+D_w1 n_drl1 n_drl2 LED_WHITE
+D_w2 n_drl2 n_drl3 LED_WHITE
+D_w3 n_drl3 n_drl_sw LED_WHITE
+S_drl n_drl_sw 0 drl_gate 0 SW_MOS
+
+* ===================================================================
+* Amber Turn-Signal LED Array + Open-Load Fault Switch + 1 ohm Shunt
+*   Open-load fault occurs at t=9ms (V_flt_ctrl drops 5V -> 0V)
+* ===================================================================
+.model LED_AMBER d(is=1e-18 n=2.5 rs=0.3)
+R_turn vbat n_t1 10
+D_a1 n_t1 n_t2 LED_AMBER
+D_a2 n_t2 n_t3 LED_AMBER
+D_a3 n_t3 n_t_flt LED_AMBER
+
+V_flt_ctrl flt_ctrl 0 PWL(0 5 8.99m 5 9.01m 0 14m 0)
+S_fault n_t_flt n_t_sw flt_ctrl 0 SW_FLT
+.model SW_FLT sw(vt=2.5 vh=0.2 ron=0.05 roff=10meg)
+
+S_turn n_t_sw turn_shunt turn_gate 0 SW_MOS
+R_shunt turn_shunt 0 1
+
+* ===================================================================
+* ADC Bridge: 1 ohm turn-signal shunt -> ADC0 (PC0 = ch 16, chip 0)
+* ===================================================================
+A_adc_shunt turn_shunt adc_dummy adc_m0
+.model adc_m0 avr_adc_bridge(channel=16 chip=0)
+R_adc_dummy adc_dummy 0 1k
+
+* ===================================================================
+* ATmega328P Digital Co-Simulation Model
+*   PORTB=8..15 (PB0=8, PB1=9, PB2=10), PORTC=16..23 (PC0=16), PORTD=24..31 (PD2=26)
+* ===================================================================
+A_avr [di0 di1 di2 di3 di4 di5 di6 di7
++      di8 di9 di10 di11 di12 di13 di14 di15
++      di16 di17 di18 di19 di20 di21 di22 di23
++      di24 di25 di26 di27 di28 di29 di30 di31]
++     [do0 do1 do2 do3 do4 do5 do6 do7
++      do8 do9 do10 do11 do12 do13 do14 do15
++      do16 do17 do18 do19 do20 do21 do22 do23
++      do24 do25 do26 do27 do28 do29 do30 do31]
++     avr_m
+
+.model avr_m d_cosim(
++ simulation="../../../build/cosim/libavr_cosim.so"
++ sim_args=["atmega328p" "firmware.hex" "0" "step=1e-6"]
++ queue_size=2048 irreversible=1 delay=1e-9)
+
+* ===================================================================
+* Transient Analysis & DRL / Turn / Fault Measurements
+* ===================================================================
+.tran 5u 14m 0 10u
+
+.control
+run
+let i_drl  = (v(vbat) - v(n_drl1)) / 12
+let i_turn = v(turn_shunt) / 1.0
+meas tran idrl_full_avg  AVG i_drl  FROM=1m  TO=3.5m
+meas tran idrl_dim_avg   AVG i_drl  FROM=5m  TO=8m
+meas tran iturn_avg      AVG i_turn FROM=5m  TO=8m
+meas tran fault_after_9m AVG v(lamp_fault) FROM=11m TO=14m
+quit 0
+.endc
+
+.end
